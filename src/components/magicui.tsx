@@ -414,9 +414,9 @@ interface DockProps {
 export const Dock: React.FC<DockProps> = ({
   children,
   className = '',
-  iconSize = 38,
-  iconMagnification = 52,
-  iconDistance = 120,
+  iconSize = 36,
+  iconMagnification = 60,
+  iconDistance = 115,
 }) => {
   const mouseX = useMotionValue(Infinity);
 
@@ -464,9 +464,9 @@ interface DockIconProps {
 }
 
 export const DockIcon: React.FC<DockIconProps> = ({
-  size = 38,
-  magnification = 52,
-  distance = 120,
+  size = 36,
+  magnification = 60,
+  distance = 115,
   mouseX,
   className = '',
   children,
@@ -497,6 +497,10 @@ export const DockIcon: React.FC<DockIconProps> = ({
     damping: 14,
   });
 
+  const maxIconScale =
+    maxMag > size ? Math.min(2.1, Math.max(1.42, (maxMag / Math.max(1, size)) * 1.15)) : 1;
+  const iconScale = useTransform(width, [size, maxMag], [1, maxIconScale]);
+
   const [hovered, setHovered] = useState(false);
 
   const dotClass =
@@ -512,6 +516,7 @@ export const DockIcon: React.FC<DockIconProps> = ({
     <motion.button
       ref={ref}
       type="button"
+      data-slot="dock-icon"
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -524,11 +529,16 @@ export const DockIcon: React.FC<DockIconProps> = ({
       } ${className}`}
     >
       {hovered && title && (
-        <span className="pointer-events-none absolute -top-8 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-200/70 bg-white/95 px-2 py-0.5 text-[11px] font-medium text-slate-800 shadow-md dark:border-white/15 dark:bg-slate-900/95 dark:text-slate-100">
+        <span className="pointer-events-none absolute -top-9 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-200/70 bg-white/95 px-2 py-0.5 text-[11px] font-medium text-slate-800 shadow-md dark:border-white/15 dark:bg-slate-900/95 dark:text-slate-100">
           {title}
         </span>
       )}
-      {children}
+      <motion.span
+        style={{ scale: iconScale }}
+        className="inline-flex items-center justify-center origin-center will-change-transform"
+      >
+        {children}
+      </motion.span>
       {(active || statusDot) && (
         <span
           aria-hidden="true"

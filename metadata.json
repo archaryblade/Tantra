@@ -2,7 +2,5 @@
   "name": "Island 1st & V-Taper OS",
   "description": "Smart A/L Combined Maths, Physics, Chemistry & V-Taper study planner with NIE 2017 syllabus tracking, exam sprint builder, and gamified XP discipline.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

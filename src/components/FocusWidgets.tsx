@@ -188,7 +188,7 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
     const remPct = Math.max(0, Math.min(100, Math.round((breakRemainingSec / totalBrkSec) * 100)));
 
     return (
-      <div className="glass-panel fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border-emerald-500/40 p-4 shadow-xl">
+      <div className="glass-overlay fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border-emerald-500/40 p-4 shadow-xl">
         <BorderBeam size={58} duration={5} colorFrom="#10b981" colorTo="#34d399" />
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
           <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -254,7 +254,7 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
   const minUnit = t('common.minutesShort');
 
   return (
-    <div className="glass-panel fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl p-4 shadow-2xl">
+    <div className="glass-overlay fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl p-4 shadow-2xl">
       {block.status === 'running' && (
         <BorderBeam size={58} duration={5} borderWidth={1.5} />
       )}
@@ -461,7 +461,7 @@ export const MiniTimerDock: React.FC<MiniTimerDockProps> = ({
       className="fixed bottom-20 left-4 z-30 flex flex-wrap items-center gap-2 print:hidden"
     >
       {hasWakeful && wakeful && (
-        <div className="glass-panel flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
+        <div className="glass-overlay flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
           <button
             type="button"
             onClick={() => onOpenTool('sleep_detector')}
@@ -487,7 +487,7 @@ export const MiniTimerDock: React.FC<MiniTimerDockProps> = ({
       )}
 
       {hasChime && (
-        <div className="glass-panel flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
+        <div className="glass-overlay flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
           <button
             type="button"
             onClick={() => onOpenTool('ambient_mixer')}
@@ -506,7 +506,7 @@ export const MiniTimerDock: React.FC<MiniTimerDockProps> = ({
       )}
 
       {hasSleepFade && (
-        <div className="glass-panel flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
+        <div className="glass-overlay flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
           <button
             type="button"
             onClick={() => onOpenTool('ambient_mixer')}
@@ -525,7 +525,7 @@ export const MiniTimerDock: React.FC<MiniTimerDockProps> = ({
       )}
 
       {hasAmbient && (
-        <div className="glass-panel flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
+        <div className="glass-overlay flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
           <button
             type="button"
             onClick={() => onOpenTool('ambient_mixer')}
@@ -541,7 +541,7 @@ export const MiniTimerDock: React.FC<MiniTimerDockProps> = ({
       )}
 
       {hasRoomTimer && (
-        <div className="glass-panel flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
+        <div className="glass-overlay flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-lg">
           <button
             type="button"
             onClick={() => onOpenTool('body_doubling')}
@@ -659,7 +659,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         <X className="h-5 w-5" />
       </button>
 
-      <div className="glass-panel relative w-full max-w-xl overflow-hidden rounded-3xl p-8 text-center shadow-2xl">
+      <div className="glass-overlay relative w-full max-w-xl overflow-hidden rounded-3xl p-8 text-center shadow-2xl">
         {isRunning && <BorderBeam size={110} duration={7} borderWidth={1.5} />}
         <p className="accent-text relative z-10 text-xs font-medium">
           {formatMin12(block.start, lang)} – {formatMin12(block.end, lang)} · {isSi ? 'ඉලක්කය' : 'Target'}{' '}

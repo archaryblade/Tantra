@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Dialog, Popover, Select, Switch, Tabs } from 'radix-ui';
 import {
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -13,6 +14,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Trash2,
   Trophy,
   Volume2,
   VolumeX,
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile } from '../types.ts';
 import type { Language } from '../lib/i18n.ts';
+import { processAvatarImageFile } from '../lib/avatar.ts';
 
 // -----------------------------------------------------------------------------
 // Radix UI Primitives (AppDialog, AppPopover, AppSelect, AppSwitch, AppTabs)
@@ -54,7 +57,7 @@ export const AppDialog: React.FC<AppDialogProps> = ({
           aria-describedby={description ? undefined : undefined}
           className={`fixed left-1/2 z-50 w-[calc(100%-2rem)] ${maxWidthClass} -translate-x-1/2 ${
             alignTop ? 'top-14 sm:top-16' : 'top-1/2 -translate-y-1/2'
-          } glass-panel max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-2xl focus:outline-none`}
+          } glass-overlay max-h-[90vh] overflow-y-auto rounded-2xl p-6 shadow-2xl focus:outline-none`}
         >
           {hideHeader ? (
             title ? (
@@ -116,7 +119,7 @@ export const AppPopover: React.FC<AppPopoverProps> = ({
           align={align}
           sideOffset={sideOffset}
           collisionPadding={12}
-          className={`z-50 ${widthClass} glass-panel rounded-2xl border border-slate-300/60 p-4 shadow-2xl focus:outline-none dark:border-white/15`}
+          className={`z-50 ${widthClass} glass-overlay rounded-2xl p-4 shadow-2xl focus:outline-none`}
         >
           {children}
         </Popover.Content>
@@ -213,7 +216,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
           sideOffset={6}
           align={align}
           collisionPadding={12}
-          className={`app-select-content glass-panel z-[140] max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(92vw,360px)] overflow-hidden rounded-xl border border-slate-300/60 p-1 shadow-2xl dark:border-white/15 ${contentClassName}`}
+          className={`app-select-content glass-overlay z-[140] max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(92vw,360px)] overflow-hidden rounded-xl p-1 shadow-2xl ${contentClassName}`}
         >
           <Select.ScrollUpButton className="flex h-5 cursor-default items-center justify-center text-slate-500 dark:text-slate-400">
             <ChevronUp className="h-3.5 w-3.5" />
@@ -382,32 +385,65 @@ export const AccountBar: React.FC<AccountBarProps> = ({
   const [draftName, setDraftName] = useState(profile?.displayName || '');
   const [draftTrack, setDraftTrack] = useState(profile?.targetTrackNote || '');
   const [draftBio, setDraftBio] = useState(profile?.bio || '');
+  const [draftAvatar, setDraftAvatar] = useState<string | undefined>(profile?.avatarDataUrl);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
       setDraftName(profile?.displayName || '');
       setDraftTrack(profile?.targetTrackNote || '');
       setDraftBio(profile?.bio || '');
+      setDraftAvatar(profile?.avatarDataUrl);
+      setAvatarError(null);
     }
-  }, [open, profile?.displayName, profile?.targetTrackNote, profile?.bio]);
+  }, [open, profile?.displayName, profile?.targetTrackNote, profile?.bio, profile?.avatarDataUrl]);
 
   const displayName = profile?.displayName?.trim() || (isSi ? 'ශිෂ්‍යයා' : 'Scholar');
   const initials = getInitials(profile?.displayName, isSi ? 'ශි' : 'S');
 
-  const commitDraft = () => {
+  const commitProfileFields = (nextAvatar: string | undefined) => {
     const cleanName = draftName.trim().slice(0, 40);
     const cleanTrack = draftTrack.trim().slice(0, 80);
     const cleanBio = draftBio.trim().slice(0, 140);
-    if (!cleanName && !cleanTrack && !cleanBio) {
+    if (!cleanName && !cleanTrack && !cleanBio && !nextAvatar) {
       onUpdateProfile(null);
     } else {
       onUpdateProfile({
-        ...profile,
         displayName: cleanName || undefined,
         targetTrackNote: cleanTrack || undefined,
         bio: cleanBio || undefined,
+        avatarDataUrl: nextAvatar || undefined,
       });
     }
+  };
+
+  const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      const nextUrl = await processAvatarImageFile(file);
+      setDraftAvatar(nextUrl);
+      commitProfileFields(nextUrl);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Unable to load photo.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveAvatar = () => {
+    setDraftAvatar(undefined);
+    setAvatarError(null);
+    commitProfileFields(undefined);
+  };
+
+  const commitDraft = () => {
+    commitProfileFields(draftAvatar);
     setOpen(false);
   };
 
@@ -424,9 +460,17 @@ export const AccountBar: React.FC<AccountBarProps> = ({
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white transition-colors whitespace-nowrap"
             title={isSi ? 'ගිණුම හා ඉක්මන් පාලන' : 'Account & Quick Controls'}
           >
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] font-mono text-[10px] font-bold text-white shrink-0">
-              {initials}
-            </span>
+            {profile?.avatarDataUrl ? (
+              <img
+                src={profile.avatarDataUrl}
+                alt={displayName}
+                className="h-5 w-5 rounded-full object-cover ring-1 ring-white/25 shrink-0"
+              />
+            ) : (
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] font-mono text-[10px] font-bold text-white shrink-0">
+                {initials}
+              </span>
+            )}
             <span className="hidden max-w-[92px] truncate sm:inline">{displayName}</span>
             <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" />
           </button>
@@ -434,9 +478,36 @@ export const AccountBar: React.FC<AccountBarProps> = ({
       >
         <div className="space-y-3.5">
           <div className="flex items-start justify-between gap-3 border-b border-slate-200/60 pb-3 dark:border-white/10">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent-primary)] font-mono text-sm font-bold text-white shrink-0">
-                {initials}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative shrink-0">
+                {draftAvatar ? (
+                  <img
+                    src={draftAvatar}
+                    alt={displayName}
+                    className="h-12 w-12 rounded-full object-cover ring-2 ring-[var(--accent-primary)]/50"
+                  />
+                ) : (
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-primary)] font-mono text-sm font-bold text-white">
+                    {initials}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  title={isSi ? 'පැතිකඩ ඡායාරූපය එක් කරන්න' : 'Upload profile photo'}
+                  aria-label={isSi ? 'පැතිකඩ ඡායාරූපය එක් කරන්න' : 'Upload profile photo'}
+                  className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/80 bg-slate-900 text-white shadow-md hover:bg-[var(--accent-primary)] dark:border-slate-900"
+                >
+                  <Camera className="h-2.5 w-2.5" />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={handleAvatarSelected}
+                  className="hidden"
+                />
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
@@ -444,6 +515,30 @@ export const AccountBar: React.FC<AccountBarProps> = ({
                 </div>
                 <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {profile?.targetTrackNote || goalTitle || (isSi ? 'පෞද්ගලික අධ්‍යයන ගිණුම' : 'Local Study Workspace')}
+                </div>
+                <div className="mt-1 flex items-center gap-2 text-[10px]">
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="accent-text font-medium hover:underline"
+                  >
+                    {avatarBusy
+                      ? isSi ? 'සැකසෙමින්...' : 'Processing...'
+                      : draftAvatar
+                        ? isSi ? 'ඡායාරූපය වෙනස් කරන්න' : 'Change photo'
+                        : isSi ? 'ඡායාරූපයක් එක් කරන්න' : 'Add photo'}
+                  </button>
+                  {draftAvatar && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveAvatar}
+                      className="inline-flex items-center gap-0.5 text-rose-500 hover:underline"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      {isSi ? 'ඉවත්' : 'Remove'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -455,6 +550,11 @@ export const AccountBar: React.FC<AccountBarProps> = ({
               {isSi ? 'පෞද්ගලික' : 'Local'}
             </span>
           </div>
+          {avatarError && (
+            <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-400">
+              {avatarError}
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="glass-subtle rounded-lg px-2 py-1.5">

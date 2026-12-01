@@ -22,6 +22,7 @@ import {
   getWakeMinForTrack,
 } from './studyEngine.ts';
 import { resolveUnitByText } from './planImport.ts';
+import { isSafeAvatarDataUrl } from './avatar.ts';
 import {
   addDays,
   diffDays,
@@ -1168,21 +1169,34 @@ export function sanitizeWorklogDB(
       : undefined,
     schemaVersion: 2,
     tourCompleted: Boolean(raw.tourCompleted),
+    ...(typeof raw.autosaveEnabled === 'boolean' ? { autosaveEnabled: raw.autosaveEnabled } : {}),
     userProfile: raw.userProfile && typeof raw.userProfile === 'object'
-      ? {
-          displayName:
-            typeof raw.userProfile.displayName === 'string'
-              ? raw.userProfile.displayName.trim().slice(0, 40)
-              : undefined,
-          targetTrackNote:
-            typeof raw.userProfile.targetTrackNote === 'string'
-              ? raw.userProfile.targetTrackNote.trim().slice(0, 80)
-              : undefined,
-          bio:
-            typeof raw.userProfile.bio === 'string'
-              ? raw.userProfile.bio.trim().slice(0, 200)
-              : undefined,
-        }
+      ? (() => {
+          const displayName =
+            typeof raw.userProfile!.displayName === 'string'
+              ? raw.userProfile!.displayName.trim().slice(0, 40) || undefined
+              : undefined;
+          const targetTrackNote =
+            typeof raw.userProfile!.targetTrackNote === 'string'
+              ? raw.userProfile!.targetTrackNote.trim().slice(0, 80) || undefined
+              : undefined;
+          const bio =
+            typeof raw.userProfile!.bio === 'string'
+              ? raw.userProfile!.bio.trim().slice(0, 200) || undefined
+              : undefined;
+          const avatarDataUrl = isSafeAvatarDataUrl(raw.userProfile!.avatarDataUrl)
+            ? raw.userProfile!.avatarDataUrl.trim()
+            : undefined;
+          if (!displayName && !targetTrackNote && !bio && !avatarDataUrl) {
+            return undefined;
+          }
+          return {
+            ...(displayName ? { displayName } : {}),
+            ...(targetTrackNote ? { targetTrackNote } : {}),
+            ...(bio ? { bio } : {}),
+            ...(avatarDataUrl ? { avatarDataUrl } : {}),
+          };
+        })()
       : undefined,
     paperAttempts: Array.isArray(raw.paperAttempts)
       ? raw.paperAttempts

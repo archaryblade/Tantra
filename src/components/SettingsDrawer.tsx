@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Clock,
   Compass,
@@ -20,6 +21,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Save,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -34,6 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { processAvatarImageFile } from '../lib/avatar.ts';
 import type {
   AccentId,
   AnimationLevel,
@@ -95,6 +98,10 @@ interface SettingsDrawerProps {
   syllabusRaw?: unknown;
   hasCustomPlan?: boolean;
   hasCustomSyllabus?: boolean;
+  hasUnsavedChanges?: boolean;
+  isSavingWorkspace?: boolean;
+  onToggleAutosave?: (enabled: boolean) => void;
+  onSaveWorkspaceNow?: () => Promise<boolean> | void;
   onImportSeparateFile?: (
     kind: 'data' | 'plan' | 'syllabus',
     raw: unknown
@@ -127,6 +134,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   syllabusRaw,
   hasCustomPlan,
   hasCustomSyllabus,
+  hasUnsavedChanges,
+  isSavingWorkspace,
+  onToggleAutosave,
+  onSaveWorkspaceNow,
   onImportSeparateFile,
   onUpdateAppearance,
   onResetAppearance,
@@ -147,6 +158,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     if (initialSection) setSection(initialSection);
   }, [initialSection]);
   const [importErrorMsg, setImportErrorMsg] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [videoUrlInput, setVideoUrlInput] = useState('');
   const [videoNameInput, setVideoNameInput] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -381,7 +393,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         exit={appearance.animations === 'reduced' ? undefined : { x: '100%' }}
         transition={{ type: 'spring', stiffness: 360, damping: 34 }}
         onClick={(e) => e.stopPropagation()}
-        className="glass-panel flex h-full w-full max-w-2xl flex-col rounded-none border-l border-y-0 border-r-0 shadow-2xl"
+        className="glass-overlay flex h-full w-full max-w-2xl flex-col rounded-none border-l border-y-0 border-r-0 shadow-2xl"
       >
         {/* Drawer Header */}
         <div className="flex items-center justify-between gap-4 border-b border-slate-200/60 px-6 py-4 dark:border-white/10">
@@ -2691,7 +2703,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             <input
                               type="range"
                               min={28}
-                              max={60}
+                              max={72}
                               step={2}
                               value={dock.magnification}
                               onChange={(e) =>
@@ -2802,64 +2814,164 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
 
               {/* Personal Profile */}
-              <div className="glass-subtle space-y-3 rounded-xl p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <User className="accent-text h-4 w-4" />
-                    <span>{isSi ? 'පැතිකඩ' : 'Profile'}</span>
+              {(() => {
+                const prof = db.userProfile;
+                const profName = prof?.displayName?.trim() || (isSi ? 'ශිෂ්‍යයා' : 'Scholar');
+                const profInitials = (profName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('') || 'S').toUpperCase();
+                return (
+                  <div className="glass-subtle space-y-3 rounded-xl p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        <User className="accent-text h-4 w-4" />
+                        <span>{isSi ? 'පැතිකඩ' : 'Profile'}</span>
+                      </div>
+                      {(prof?.displayName || prof?.targetTrackNote || prof?.bio || prof?.avatarDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateUserProfile(null)}
+                          className="text-xs font-medium text-rose-500 hover:underline"
+                        >
+                          {isSi ? 'පැතිකඩ හිස් කරන්න' : 'Clear Profile'}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {isSi
+                        ? 'අධ්‍යයන කාමර හැඳුනුම, සූත්‍ර පත්‍රිකා මුද්‍රණ ශීර්ෂ, සැලසුම් උපස්ථ (plan.json) සහ විගණන වාර්තා සඳහා භාවිත වේ.'
+                        : 'Used for Study Rooms identity, formula sheet print headers, plan.json exports, and signed audit proofs.'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200/50 p-3 dark:border-white/10">
+                      <div className="relative shrink-0">
+                        {prof?.avatarDataUrl ? (
+                          <img
+                            src={prof.avatarDataUrl}
+                            alt={profName}
+                            className="h-14 w-14 rounded-full object-cover ring-2 ring-[var(--accent-primary)]/45"
+                          />
+                        ) : (
+                          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent-primary)] font-mono text-base font-bold text-white">
+                            {profInitials}
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                          {isSi ? 'පැතිකඩ ඡායාරූපය' : 'Profile Picture'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="glass-subtle inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200">
+                            <Camera className="h-3.5 w-3.5 accent-text" />
+                            <span>
+                              {prof?.avatarDataUrl
+                                ? isSi ? 'ඡායාරූපය වෙනස් කරන්න' : 'Change Photo'
+                                : isSi ? 'ඡායාරූපයක් එක් කරන්න' : 'Upload Photo'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              className="sr-only"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                setAvatarError(null);
+                                try {
+                                  const avatarDataUrl = await processAvatarImageFile(file);
+                                  onUpdateUserProfile({
+                                    ...db.userProfile,
+                                    avatarDataUrl,
+                                  });
+                                } catch (err) {
+                                  setAvatarError(
+                                    err instanceof Error ? err.message : 'Unable to process image.'
+                                  );
+                                }
+                              }}
+                            />
+                          </label>
+                          {prof?.avatarDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAvatarError(null);
+                                const next: UserProfile = {
+                                  ...db.userProfile,
+                                  avatarDataUrl: undefined,
+                                };
+                                if (!next.displayName && !next.targetTrackNote && !next.bio) {
+                                  onUpdateUserProfile(null);
+                                } else {
+                                  onUpdateUserProfile(next);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs font-medium text-rose-500 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {isSi ? 'ඉවත් කරන්න' : 'Remove Photo'}
+                            </button>
+                          )}
+                        </div>
+                        {avatarError && (
+                          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-500">
+                            {avatarError}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="text-xs text-slate-600 dark:text-slate-300">
+                        {isSi ? 'පෙනෙන නම' : 'Display Name'}
+                        <input
+                          type="text"
+                          value={db.userProfile?.displayName || ''}
+                          onChange={(e) =>
+                            onUpdateUserProfile({
+                              ...db.userProfile,
+                              displayName: e.target.value.slice(0, 40),
+                            })
+                          }
+                          placeholder={isSi ? 'උදා: කසුන් පෙරේරා' : 'e.g., Kasun Perera'}
+                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                        />
+                      </label>
+                      <label className="text-xs text-slate-600 dark:text-slate-300">
+                        {isSi ? 'ඉලක්ක විභාග සටහන' : 'Target Exam / Track Note'}
+                        <input
+                          type="text"
+                          value={db.userProfile?.targetTrackNote || ''}
+                          onChange={(e) =>
+                            onUpdateUserProfile({
+                              ...db.userProfile,
+                              targetTrackNote: e.target.value.slice(0, 80),
+                            })
+                          }
+                          placeholder={
+                            isSi
+                              ? 'උදා: 2027 භෞතික විද්‍යා අංශය · දිවයිනේ ප්‍රථම ස්ථානය'
+                              : 'e.g., 2027 Physical Science · Island Rank'
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                        />
+                      </label>
+                    </div>
+                    <label className="block text-xs text-slate-600 dark:text-slate-300">
+                      {isSi ? 'පෞද්ගලික අධ්‍යයන සටහන' : 'Study Motto / Personal Note'}
+                      <input
+                        type="text"
+                        value={db.userProfile?.bio || ''}
+                        onChange={(e) =>
+                          onUpdateUserProfile({
+                            ...db.userProfile,
+                            bio: e.target.value.slice(0, 200),
+                          })
+                        }
+                        placeholder={isSi ? 'උදා: දිනපතා පසුගිය ප්‍රශ්න පත්‍ර 2ක්...' : 'e.g., Daily past paper discipline...'}
+                        className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                    </label>
                   </div>
-                  {(db.userProfile?.displayName || db.userProfile?.targetTrackNote || db.userProfile?.bio) && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateUserProfile(null)}
-                      className="text-xs font-medium text-rose-500 hover:underline"
-                    >
-                      {isSi ? 'පැතිකඩ හිස් කරන්න' : 'Clear Profile'}
-                    </button>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isSi
-                    ? 'අධ්‍යයන කාමර හැඳුනුම, සූත්‍ර පත්‍රිකා මුද්‍රණ ශීර්ෂ සහ විගණන වාර්තා සඳහා භාවිත වේ.'
-                    : 'Used for Study Rooms identity, formula sheet print headers, and signed audit proofs.'}
-                </p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="text-xs text-slate-600 dark:text-slate-300">
-                    {isSi ? 'පෙනෙන නම' : 'Display Name'}
-                    <input
-                      type="text"
-                      value={db.userProfile?.displayName || ''}
-                      onChange={(e) =>
-                        onUpdateUserProfile({
-                          ...db.userProfile,
-                          displayName: e.target.value.slice(0, 40),
-                        })
-                      }
-                      placeholder={isSi ? 'උදා: කසුන් පෙරේරා' : 'e.g., Kasun Perera'}
-                      className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                    />
-                  </label>
-                  <label className="text-xs text-slate-600 dark:text-slate-300">
-                    {isSi ? 'ඉලක්ක විභාග සටහන' : 'Target Exam / Track Note'}
-                    <input
-                      type="text"
-                      value={db.userProfile?.targetTrackNote || ''}
-                      onChange={(e) =>
-                        onUpdateUserProfile({
-                          ...db.userProfile,
-                          targetTrackNote: e.target.value.slice(0, 80),
-                        })
-                      }
-                      placeholder={
-                        isSi
-                          ? 'උදා: 2027 භෞතික විද්‍යා අංශය · දිවයිනේ ප්‍රථම ස්ථානය'
-                          : 'e.g., 2027 Physical Science · Island Rank'
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                    />
-                  </label>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Clock & Timeline Visibility Customizations */}
               <div className="glass-subtle space-y-3 rounded-xl p-4">
@@ -3102,6 +3214,69 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
               </div>
 
+              {/* Autosave & Manual Saving Card */}
+              <div className="glass-subtle space-y-3 rounded-xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span>{isSi ? 'ස්වයංක්‍රීය සුරැකීම (Autosave)' : 'Automatic Saving (Autosave)'}</span>
+                      {db.autosaveEnabled === false && hasUnsavedChanges && (
+                        <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-300">
+                          {isSi ? 'සුරැක නැත' : 'Unsaved'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {db.autosaveEnabled !== false
+                        ? isSi
+                          ? 'සක්‍රීයයි: වෙනස්කම් ස්වයංක්‍රීයව data/ ෆෝල්ඩරයට සහ බ්‍රව්සරයට සුරැකේ.'
+                          : 'Enabled: schedules, logs, and settings save automatically to storage.'
+                        : isSi
+                          ? 'අක්‍රීයයි: "දැන් සුරකින්න" ක්ලික් කරන තෙක් හෝ නිර්යාත කරන තෙක් වෙනස්කම් සැසියේ මතකයේ පමණක් පවතී.'
+                          : 'Disabled: changes stay in memory only until you click Save Workspace Now or export JSON.'}
+                    </p>
+                  </div>
+                  <AppSwitch
+                    checked={db.autosaveEnabled !== false}
+                    onCheckedChange={(checked) => onToggleAutosave?.(checked)}
+                    ariaLabel={isSi ? 'ස්වයංක්‍රීය සුරැකීම' : 'Automatic Saving'}
+                  />
+                </div>
+
+                {onSaveWorkspaceNow && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/50 pt-3 dark:border-white/10">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {db.autosaveEnabled === false
+                        ? hasUnsavedChanges
+                          ? isSi
+                            ? 'දැනට සුරැක නොමැති සැසි වෙනස්කම් පවතී.'
+                            : 'You have unsaved changes in this session.'
+                          : isSi
+                            ? 'අවසන් වරට අතින් සුරැකූ තත්ත්වය යාවත්කාලීනය.'
+                            : 'Workspace matches last manual save.'
+                        : isSi
+                          ? 'අවශ්‍ය නම් දැන්ම අතින් සුරැකීමක් කළ හැක.'
+                          : 'You can also trigger an immediate manual snapshot anytime.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSavingWorkspace}
+                      onClick={() => void onSaveWorkspaceNow()}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all disabled:opacity-50 whitespace-nowrap ${
+                        db.autosaveEnabled === false && hasUnsavedChanges
+                          ? 'accent-btn'
+                          : 'glass-panel text-slate-800 hover:brightness-110 dark:text-slate-100'
+                      }`}
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {isSavingWorkspace
+                        ? isSi ? 'සුරකිමින්...' : 'Saving...'
+                        : isSi ? 'දැන් වැඩබිම සුරකින්න' : 'Save Workspace Now'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* Reset Logs & Plans Controls */}
               <div className="glass-subtle space-y-3 rounded-xl p-4">
                 <div>
@@ -3219,7 +3394,30 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             : isSi ? 'හිස් මූලික' : 'Blank Default',
                           onExport: () => {
                             if (!plan) return;
-                            const blob = new Blob([JSON.stringify(plan, null, 2)], {
+                            const portablePlanExport = {
+                              schemaVersion: 2,
+                              exportedAt: new Date().toISOString(),
+                              plan,
+                              ...(db.userProfile ? { userProfile: db.userProfile } : {}),
+                              ...(db.academicProfile ? { academicProfile: db.academicProfile } : {}),
+                              ...(db.routineBlueprint ? { routineBlueprint: db.routineBlueprint } : {}),
+                              ...(db.examCampaigns?.length ? { examCampaigns: db.examCampaigns } : {}),
+                              ...(db.appearance ? { appearance: db.appearance } : {}),
+                              ...(db.language ? { language: db.language } : {}),
+                              ...(db.enabledTools !== undefined ? { enabledTools: db.enabledTools } : {}),
+                              intensity: db.intensity,
+                              focus: db.focus,
+                              ...(db.track ? { track: db.track } : {}),
+                              ...(typeof db.breakMin === 'number' ? { breakMin: db.breakMin } : {}),
+                              ...(typeof db.sleepCutoffMin === 'number'
+                                ? { sleepCutoffMin: db.sleepCutoffMin }
+                                : {}),
+                              ...(db.soundMuted !== undefined ? { soundMuted: db.soundMuted } : {}),
+                              ...(db.autosaveEnabled !== undefined
+                                ? { autosaveEnabled: db.autosaveEnabled }
+                                : {}),
+                            };
+                            const blob = new Blob([JSON.stringify(portablePlanExport, null, 2)], {
                               type: 'application/json',
                             });
                             const url = URL.createObjectURL(blob);

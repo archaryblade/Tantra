@@ -54,6 +54,7 @@ import {
   parseSyllabusImportJson,
   type DataImportSummary,
   type PlanImportSummary,
+  type PlanPortableData,
   type RawSyllabus,
   type SyllabusImportSummary,
 } from '../lib/planImport.ts';
@@ -66,6 +67,7 @@ interface AcademicSetupModalProps {
   initialProfile?: AcademicProfile;
   initialBlueprint?: RoutineBlueprint;
   initialSleepCutoffMin: number;
+  initialAutosaveEnabled?: boolean;
   canClose: boolean;
   hasCustomPlan?: boolean;
   hasCustomSyllabus?: boolean;
@@ -73,7 +75,8 @@ interface AcademicSetupModalProps {
   onSave: (
     profile: AcademicProfile,
     sleepCutoffMin: number,
-    blueprint: RoutineBlueprint
+    blueprint: RoutineBlueprint,
+    autosaveEnabled: boolean
   ) => void;
   onClose: () => void;
 }
@@ -309,6 +312,7 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
   initialProfile,
   initialBlueprint,
   initialSleepCutoffMin,
+  initialAutosaveEnabled,
   canClose,
   hasCustomPlan,
   hasCustomSyllabus,
@@ -348,6 +352,9 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
   );
   const [sleepMin, setSleepMin] = useState<number>(
     Math.max(1260, Math.min(1680, initialSleepCutoffMin || 1380))
+  );
+  const [autosaveEnabled, setAutosaveEnabled] = useState<boolean>(
+    initialAutosaveEnabled !== false
   );
 
   const [blueprint, setBlueprint] = useState<RoutineBlueprint>(() => {
@@ -393,13 +400,11 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
     dbRaw: Partial<WorklogDB>;
     summary: DataImportSummary;
   } | null>(null);
-  const [stagedPlan, setStagedPlan] = useState<{
+  const [stagedPlan, setStagedPlan] = useState<({
     fileName: string;
     planRaw: PlanConfig;
-    routineBlueprint?: RoutineBlueprint;
-    examCampaigns?: ExamCampaign[];
     summary: PlanImportSummary;
-  } | null>(null);
+  } & PlanPortableData) | null>(null);
   const [stagedSyllabus, setStagedSyllabus] = useState<{
     fileName: string;
     syllabusRaw?: RawSyllabus;
@@ -446,8 +451,20 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
         setStagedPlan({
           fileName: file.name,
           planRaw: res.planRaw,
+          userProfile: res.userProfile,
+          academicProfile: res.academicProfile,
           routineBlueprint: res.routineBlueprint,
           examCampaigns: res.examCampaigns,
+          appearance: res.appearance,
+          language: res.language,
+          enabledTools: res.enabledTools,
+          intensity: res.intensity,
+          focus: res.focus,
+          track: res.track,
+          breakMin: res.breakMin,
+          sleepCutoffMin: res.sleepCutoffMin,
+          soundMuted: res.soundMuted,
+          autosaveEnabled: res.autosaveEnabled,
           summary: res.summary,
         });
       } else {
@@ -485,8 +502,20 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
         ...(stagedPlan
           ? {
               planRaw: stagedPlan.planRaw,
+              userProfile: stagedPlan.userProfile,
+              academicProfile: stagedPlan.academicProfile,
               routineBlueprint: stagedPlan.routineBlueprint,
               examCampaigns: stagedPlan.examCampaigns,
+              appearance: stagedPlan.appearance,
+              language: stagedPlan.language,
+              enabledTools: stagedPlan.enabledTools,
+              intensity: stagedPlan.intensity,
+              focus: stagedPlan.focus,
+              track: stagedPlan.track,
+              breakMin: stagedPlan.breakMin,
+              sleepCutoffMin: stagedPlan.sleepCutoffMin,
+              soundMuted: stagedPlan.soundMuted,
+              autosaveEnabled: stagedPlan.autosaveEnabled,
             }
           : {}),
         ...(stagedSyllabus
@@ -500,7 +529,7 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
       await onImportFiles(bundle, finishSetup);
 
       if (!finishSetup) {
-        const importedProf = stagedData?.dbRaw?.academicProfile;
+        const importedProf = stagedData?.dbRaw?.academicProfile || stagedPlan?.academicProfile;
         if (importedProf) {
           if (importedProf.educationLevel) setLevel(importedProf.educationLevel);
           if (importedProf.streamId) setStreamId(importedProf.streamId);
@@ -513,8 +542,19 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
           }
           if (importedProf.mathsPart) setMathsPart(importedProf.mathsPart);
         }
-        if (typeof stagedData?.dbRaw?.sleepCutoffMin === 'number') {
-          setSleepMin(stagedData.dbRaw.sleepCutoffMin);
+        const importedSleep =
+          typeof stagedData?.dbRaw?.sleepCutoffMin === 'number'
+            ? stagedData.dbRaw.sleepCutoffMin
+            : stagedPlan?.sleepCutoffMin;
+        if (typeof importedSleep === 'number') {
+          setSleepMin(importedSleep);
+        }
+        const importedAutosave =
+          typeof stagedData?.dbRaw?.autosaveEnabled === 'boolean'
+            ? stagedData.dbRaw.autosaveEnabled
+            : stagedPlan?.autosaveEnabled;
+        if (typeof importedAutosave === 'boolean') {
+          setAutosaveEnabled(importedAutosave);
         }
         const importedBp = stagedData?.dbRaw?.routineBlueprint || stagedPlan?.routineBlueprint;
         if (importedBp) {
@@ -797,7 +837,8 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
         updatedAt: Date.now(),
       },
       sleepMin,
-      blueprint
+      blueprint,
+      autosaveEnabled
     );
   };
 
@@ -836,7 +877,7 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.2 }}
-        className="glass-panel flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+        className="glass-overlay flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl"
       >
         {/* Header */}
         <div className="border-b border-slate-200/60 px-6 py-4 dark:border-white/10">
@@ -1546,6 +1587,48 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                       {formatMin12(min, lang)}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Quick Autosave Choice in Step 1 */}
+              <div className="glass-subtle flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {isSi ? 'ස්වයංක්‍රීය සුරැකීම (Autosave)' : 'Automatic Saving (Autosave)'}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {autosaveEnabled
+                      ? isSi
+                        ? 'සියලු වෙනස්කම් ස්වයංක්‍රීයව data/ හා බ්‍රව්සරයේ සුරැකේ.'
+                        : 'Changes save automatically as you study and edit.'
+                      : isSi
+                        ? 'අතින් සුරකින තෙක් හෝ නිර්යාත කරන තෙක් තාවකාලිකව මතකයේ පමණක් තබයි.'
+                        : 'Session-only in memory — nothing is saved until you click Save or Export.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAutosaveEnabled(true)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                      autosaveEnabled
+                        ? 'accent-btn'
+                        : 'glass-panel text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'ස්වයං-සුරැකුම සක්‍රීය' : 'Autosave On'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutosaveEnabled(false)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                      !autosaveEnabled
+                        ? 'accent-btn'
+                        : 'glass-panel text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'අතින් පමණයි' : 'Manual Only'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -2321,6 +2404,50 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                 </button>
               </div>
 
+              {/* Autosave Preference Card */}
+              <div className="glass-subtle flex flex-wrap items-center justify-between gap-4 rounded-xl p-4">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {isSi
+                      ? 'ඔබේ වැඩබිම් දත්ත ස්වයංක්‍රීයව සුරකින්නද? (Autosave)'
+                      : 'Do You Want Automatic Saving (Autosave)?'}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {autosaveEnabled
+                      ? isSi
+                        ? 'සක්‍රීයයි: කාලසටහන්, ලකුණු හා සැකසුම් data/ ෆෝල්ඩරයේ හා බ්‍රව්සරයේ ස්වයංක්‍රීයව සුරැකේ.'
+                        : 'Enabled: schedules, logs, and settings save automatically. You can turn this off anytime in Settings.'
+                      : isSi
+                        ? 'අක්‍රීයයි: අතින් "Save Now" ක්ලික් කරන තෙක් හෝ JSON නිර්යාත කරන තෙක් කිසිදු දත්තයක් ස්වයංක්‍රීයව ලියැවෙන්නේ නැත.'
+                        : 'Disabled: keeps everything purely in session memory with zero automatic writes until you click Save Now or export JSON.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAutosaveEnabled(true)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                      autosaveEnabled
+                        ? 'accent-btn'
+                        : 'glass-panel text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'සක්‍රීය කරන්න' : 'Autosave On'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutosaveEnabled(false)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                      !autosaveEnabled
+                        ? 'accent-btn'
+                        : 'glass-panel text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'අක්‍රීය කරන්න' : 'Manual Only'}
+                  </button>
+                </div>
+              </div>
+
               {/* Plan Summary Card */}
               <div className="glass-subtle rounded-xl p-4 text-xs">
                 <div className="font-semibold text-slate-900 dark:text-white">
@@ -2384,6 +2511,14 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                       {formatMin12(blueprint.wakeUpHomeMin, lang)} → {formatMin12(sleepMin, lang)}
                     </span>
                   </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400">{isSi ? 'සුරැකීමේ මාදිලිය:' : 'Saving Mode:'}</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {autosaveEnabled
+                        ? isSi ? 'ස්වයං-සුරැකුම සක්‍රීයයි' : 'Autosave On'
+                        : isSi ? 'අතින් සුරැකීම පමණයි' : 'Manual Save Only'}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2408,7 +2543,9 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                 onClick={handleComplete}
                 className="glass-subtle rounded-lg px-3.5 py-2 text-xs font-medium text-slate-600 hover:brightness-110 dark:text-slate-300 whitespace-nowrap"
               >
-                {isSi ? 'දැනට පවතින සැලසුම ඉක්මනින් සුරකින්න' : 'Quick Save Current Plan'}
+                {autosaveEnabled
+                  ? isSi ? 'දැනට පවතින සැලසුම ඉක්මනින් සුරකින්න' : 'Quick Save Current Plan'
+                  : isSi ? 'මෙම සැසියට පමණක් යොදන්න' : 'Apply Without Saving'}
               </button>
             )}
           </div>
@@ -2430,7 +2567,9 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                 className="accent-btn inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <Check className="h-3.5 w-3.5" />
-                {isSi ? 'සුරැක සැලසුම සාදන්න' : 'Save & Generate Plan'}
+                {autosaveEnabled
+                  ? isSi ? 'සුරැක සැලසුම සාදන්න' : 'Save & Generate Plan'
+                  : isSi ? 'සැලසුම සාදන්න (ස්වයං-සුරැකුම අක්‍රීයයි)' : 'Generate Plan (No Autosave)'}
               </button>
             )}
           </div>

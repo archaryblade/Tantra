@@ -790,7 +790,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.18 }}
-        className="glass-panel w-full max-w-xl rounded-2xl shadow-2xl"
+        className="glass-overlay w-full max-w-xl rounded-2xl shadow-2xl"
       >
         {/* Top Progress Header */}
         <div className="border-b border-slate-200/60 px-6 py-4 dark:border-white/10">

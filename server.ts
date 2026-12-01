@@ -2,10 +2,10 @@ import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { GoogleGenAI, Type } from '@google/genai';
 import { Innertube, Log, Parser } from 'youtubei.js';
 import 'dotenv/config';
 import {
+  applyPortablePlanDataToDb,
   buildEffectivePlan,
   createBlankPlanConfig,
   createEmptyWorklogDb,
@@ -13,6 +13,7 @@ import {
   parseDataImportJson,
   parsePlanImportJson,
   parseSyllabusImportJson,
+  type PlanPortableData,
   type RawSyllabus,
 } from './src/lib/planImport.ts';
 import { sanitizeWorklogDB } from './src/lib/migrate.ts';
@@ -250,7 +251,7 @@ function preserveCorruptDbFile(err: unknown): string {
 
 function loadOrBootstrapDb(
   plan: PlanConfig,
-  options: { bootstrapIfCorrupt?: boolean } = {}
+  options: { bootstrapIfCorrupt?: boolean; persistIfMissing?: boolean } = {}
 ): WorklogDB {
   if (fs.existsSync(DB_FILE)) {
     try {
@@ -267,30 +268,11 @@ function loadOrBootstrapDb(
   const sanitized = sanitizeWorklogDB(createEmptyWorklogDb(), plan, {
     preserveRunningTimers: false,
   });
-  writeJsonAtomicSync(DB_FILE, sanitized);
+  if (options.persistIfMissing) {
+    writeJsonAtomicSync(DB_FILE, sanitized);
+  }
   return sanitized;
 }
-
-function getGeminiModelList(): string[] {
-  return ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-}
-
-function isTransientOrModelError(err: unknown): { code: number; message: string } {
-  const anyErr = err as { status?: number; code?: number; message?: string };
-  const msg = String(anyErr?.message || err || 'Unknown error');
-  const status =
-    Number(anyErr?.status) ||
-    Number(anyErr?.code) ||
-    (/429|RESOURCE_EXHAUSTED/i.test(msg)
-      ? 429
-      : /503|UNAVAILABLE|overloaded/i.test(msg)
-        ? 503
-        : /404|NOT_FOUND/i.test(msg)
-          ? 404
-          : 500);
-  return { code: status, message: msg };
-}
-
 
 function createSlidingWindowRateLimiter(maxRequests: number, windowMs: number) {
   const buckets = new Map<string, number[]>();
@@ -475,10 +457,8 @@ async function startServer() {
           planRaw?: Partial<PlanConfig>;
           syllabusRaw?: RawSyllabus;
           directUnits?: UnifiedUnit[];
-          routineBlueprint?: RoutineBlueprint;
-          examCampaigns?: ExamCampaign[];
           markSetupCompleted?: boolean;
-        };
+        } & PlanPortableData;
       };
       const mode = body.mode || 'upload';
 
@@ -518,11 +498,7 @@ async function startServer() {
           const { plan: nextPlan, syllabusRaw, hasCustomPlan, hasCustomSyllabus } =
             loadPlanAndSyllabus();
           const curDb = readJsonFileSafe<Partial<WorklogDB>>(DB_FILE) || createEmptyWorklogDb();
-          const mergedRaw: Partial<WorklogDB> = {
-            ...curDb,
-            ...(parsed.routineBlueprint ? { routineBlueprint: parsed.routineBlueprint } : {}),
-            ...(parsed.examCampaigns ? { examCampaigns: parsed.examCampaigns } : {}),
-          };
+          const mergedRaw = applyPortablePlanDataToDb(curDb, parsed);
           const repaired = sanitizeWorklogDB(mergedRaw, nextPlan, {
             preserveRunningTimers: false,
           });
@@ -629,136 +605,7 @@ async function startServer() {
     }
   });
 
-  const aiRateLimit = createSlidingWindowRateLimiter(12, 60_000);
   const ytRateLimit = createSlidingWindowRateLimiter(24, 60_000);
-
-  app.post('/api/ai/plan', aiRateLimit, async (req, res) => {
-    const { command, context } = req.body as { command?: string; context?: unknown };
-    if (!command || typeof command !== 'string') {
-      res.status(400).json({ error: 'Missing command text.' });
-      return;
-    }
-
-    const systemPrompt = [
-      'You are the scheduling assistant for Tantra Nous (an auto-adaptable study, class, hobby, free-time, and training planner for any student or learner — O/L, A/L across any stream, University, PhD, or Custom).',
-      'Read context.academicProfile and context.routineBlueprint when present so you tailor subjects, tracks, and training style to this exact user.',
-      'Translate the user request into a JSON array of structured planner actions and a concise 1-sentence explanation describing ONLY what your emitted actions actually do.',
-      'CRITICAL GROUNDING RULES:',
-      '- For "move", "remove", "resize", and "skip", ONLY use exact "id" values from context.blocks (never invent or guess block IDs). Always include "title" from that matching block too.',
-      '- Never claim in "explanation" that you moved or modified a block unless a corresponding action is inside "actions". If no matching block exists in context.blocks, return actions: [] and explain what is missing.',
-      '- If the user asks to create, fix, or regenerate an exam sprint (for any active subject), emit an "exam_prep" action.',
-      'Valid action "do" types:',
-      '- "exam_prep": { do: "exam_prep", subject: string ("maths"|"physics"|"chemistry"|"all" or any active subject name), part: "pure"|"applied"|"all", startDate: "YYYY-MM-DD" (optional), targetDate: "YYYY-MM-DD", daysFromNow: number, complexityPct: 10..100, includeTheory: boolean, targetPapers: number }',
-      '- "hardcore_hours": { do: "hardcore_hours", hours: number }',
-      '- "add": { do: "add", title: string, cat: categoryId ("special_study"|"class_session"|"recall"|"vtaper"|"walk"|"hobby"|"free_time"|maths/physics/chem), customSubject: string (optional), unit: unitId|null, minutes: number, start: "HH:MM AM/PM" (optional), pin: boolean (optional) }',
-      '- "move": { do: "move", id: exactBlockIdFromContext, title: string, after: blockIdOrTitle (optional), before: blockIdOrTitle (optional), start: "HH:MM AM/PM" (optional) } (automatically pins the block at that slot and packs unpinned blocks around it)',
-      '- "remove": { do: "remove", id: exactBlockIdFromContext, title: string }',
-      '- "resize": { do: "resize", id: exactBlockIdFromContext, title: string, minutes: number }',
-      '- "skip": { do: "skip", id: exactBlockIdFromContext, title: string }',
-      '- "replan" | "rollover"',
-      '- "mode": { do: "mode", mode: "light"|"normal"|"hard" }',
-      '- "focus": { do: "focus", focus: "balanced"|"theory"|"paper"|"workout" }',
-      '- "day_type": { do: "day_type", track: "class"|"home" }',
-      '- "breaklen": { do: "breaklen", minutes: number }',
-      '- "break": { do: "break", minutes: number }',
-      '- "cutoff": { do: "cutoff", cutoff: "11:00 PM" }',
-      'Never overlap fixed [SCHOOL], [FIXED CLASS], or [FREE TIME] sessions. Respect sleep cutoff and realistic pacing.',
-    ].join('\n');
-
-    const userPrompt = `User request: "${command.slice(0, 1200)}"\nCurrent planner context:\n${JSON.stringify(context)}`;
-    const tried: Array<{ model: string; status: number; error: string }> = [];
-    const geminiModels = getGeminiModelList();
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (apiKey) {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      for (const modelName of geminiModels) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const response = await ai.models.generateContent({
-              model: modelName,
-              contents: userPrompt,
-              config: {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: {
-                    explanation: { type: Type.STRING },
-                    actions: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          do: { type: Type.STRING },
-                          id: { type: Type.STRING },
-                          title: { type: Type.STRING },
-                          cat: { type: Type.STRING },
-                          customSubject: { type: Type.STRING },
-                          unit: { type: Type.STRING },
-                          minutes: { type: Type.INTEGER },
-                          start: { type: Type.STRING },
-                          after: { type: Type.STRING },
-                          before: { type: Type.STRING },
-                          pin: { type: Type.BOOLEAN },
-                          mode: { type: Type.STRING },
-                          focus: { type: Type.STRING },
-                          track: { type: Type.STRING },
-                          cutoff: { type: Type.STRING },
-                          hours: { type: Type.INTEGER },
-                          subject: { type: Type.STRING },
-                          part: { type: Type.STRING },
-                          startDate: { type: Type.STRING },
-                          targetDate: { type: Type.STRING },
-                          daysFromNow: { type: Type.INTEGER },
-                          complexityPct: { type: Type.INTEGER },
-                          includeTheory: { type: Type.BOOLEAN },
-                          targetPapers: { type: Type.INTEGER },
-                        },
-                        required: ['do'],
-                      },
-                    },
-                  },
-                  required: ['explanation', 'actions'],
-                },
-              },
-            });
-
-            const parsed = JSON.parse((response.text ?? '{}').trim());
-            console.info(`[ai/plan] served via ${modelName}`);
-            res.json({
-              engineUsed: modelName,
-              fallbackUsed: modelName !== geminiModels[0],
-              explanation: parsed.explanation || `Applied via ${modelName}`,
-              actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-            });
-            return;
-          } catch (err) {
-            const info = isTransientOrModelError(err);
-            console.warn(`[ai/plan] ${modelName}#${attempt + 1} failed (${info.code}): ${info.message}`);
-            tried.push({ model: `${modelName}#${attempt + 1}`, status: info.code, error: info.message });
-            if ((info.code === 429 || info.code === 503) && attempt === 0) {
-              await new Promise((r) => setTimeout(r, 600));
-              continue;
-            }
-            break;
-          }
-        }
-      }
-    } else {
-      tried.push({ model: 'gemini', status: 400, error: 'GEMINI_API_KEY not configured on server' });
-    }
-
-    const lastStatus = tried[tried.length - 1]?.status || 503;
-    res.status(lastStatus === 400 ? 503 : lastStatus).json({
-      error: 'AI planner models are currently unavailable.',
-      tried,
-    });
-  });
 
   let innertubePromise: Promise<Innertube> | null = null;
   const getInnertube = (): Promise<Innertube> => {

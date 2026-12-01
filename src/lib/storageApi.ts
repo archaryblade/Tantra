@@ -8,6 +8,7 @@ import type {
 } from '../types.ts';
 import { sanitizeWorklogDB } from './migrate.ts';
 import {
+  applyPortablePlanDataToDb,
   buildEffectivePlan,
   createBlankPlanConfig,
   createEmptyWorklogDb,
@@ -15,6 +16,7 @@ import {
   parseDataImportJson,
   parsePlanImportJson,
   parseSyllabusImportJson,
+  type PlanPortableData,
   type RawSyllabus,
 } from './planImport.ts';
 
@@ -43,13 +45,11 @@ export interface WorkspaceBootstrapResult {
   corruptRecoveryPath?: string;
 }
 
-export interface SetupImportBundle {
+export interface SetupImportBundle extends PlanPortableData {
   dataRaw?: Partial<WorklogDB>;
   planRaw?: Partial<PlanConfig>;
   syllabusRaw?: RawSyllabus;
   directUnits?: UnifiedUnit[];
-  routineBlueprint?: RoutineBlueprint;
-  examCampaigns?: ExamCampaign[];
   markSetupCompleted?: boolean;
 }
 
@@ -190,11 +190,21 @@ function loadBrowserEffectivePlan(): {
   };
 }
 
+export function isAutosaveActive(db?: Pick<WorklogDB, 'autosaveEnabled'> | null): boolean {
+  return db?.autosaveEnabled !== false;
+}
+
+export function clearLocalAutosaveBackup(): void {
+  removeLocalStorageKey(AUTOSAVE_BACKUP_KEY);
+  removeLocalStorageKey(CONFLICT_BACKUP_KEY);
+}
+
 export function saveLocalBackupSync(db: WorklogDB): void {
   writeLocalStorageDb(AUTOSAVE_BACKUP_KEY, db);
 }
 
 export function flushWorkspaceBeacon(db: WorklogDB, mode: StorageBackendMode): void {
+  if (!isAutosaveActive(db)) return;
   saveLocalBackupSync(db);
   if (mode !== 'server' || typeof window === 'undefined') {
     if (mode === 'browser') {
@@ -327,6 +337,25 @@ export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): W
   };
 }
 
+function isUntouchedBlankWorkspace(
+  db: WorklogDB,
+  hasCustomPlan?: boolean,
+  hasCustomSyllabus?: boolean
+): boolean {
+  return (
+    Number(db.rev || 1) <= 1 &&
+    !hasCustomPlan &&
+    !hasCustomSyllabus &&
+    !db.academicProfile?.setupCompleted &&
+    !db.userProfile &&
+    Object.keys(db.days || {}).length === 0 &&
+    Object.keys(db.unitMarks || {}).length === 0 &&
+    Object.keys(db.pastPapers || {}).length === 0 &&
+    (db.paperClasses?.length || 0) === 0 &&
+    (db.termTests?.length || 0) === 0
+  );
+}
+
 export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
   migrateLegacyLocalStorageKeys();
 
@@ -345,7 +374,26 @@ export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
       throw new Error('Malformed /api/bootstrap payload from server');
     }
     lastKnownServerRev = Math.max(1, Number(serverData.db.rev) || 1);
-    const localBackup = readLocalStorageDb(AUTOSAVE_BACKUP_KEY);
+    const serverIsUntouchedBlank =
+      isUntouchedBlankWorkspace(
+        serverData.db,
+        serverData.hasCustomPlan,
+        serverData.hasCustomSyllabus
+      ) && !serverData.corruptRecoveryPath;
+
+    if (serverIsUntouchedBlank) {
+      removeLocalStorageKey(PREVIEW_STORAGE_KEY);
+      removeLocalStorageKey(PREVIEW_PLAN_KEY);
+      removeLocalStorageKey(PREVIEW_SYLLABUS_KEY);
+      removeLocalStorageKey(AUTOSAVE_BACKUP_KEY);
+      removeLocalStorageKey(CONFLICT_BACKUP_KEY);
+    }
+
+    const serverAutosaveActive = isAutosaveActive(serverData.db);
+    const localBackup =
+      serverIsUntouchedBlank || !serverAutosaveActive
+        ? null
+        : readLocalStorageDb(AUTOSAVE_BACKUP_KEY);
     const serverUpdated = Number(serverData.db.updated) || 0;
     const backupUpdated = Number(localBackup?.updated) || 0;
 
@@ -386,7 +434,11 @@ export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
     const cleanServerDb = sanitizeWorklogDB(serverData.db, serverData.plan, {
       preserveRunningTimers: true,
     });
-    saveLocalBackupSync(cleanServerDb);
+    if (!serverIsUntouchedBlank && isAutosaveActive(cleanServerDb)) {
+      saveLocalBackupSync(cleanServerDb);
+    } else {
+      clearLocalAutosaveBackup();
+    }
     return {
       db: cleanServerDb,
       plan: serverData.plan,
@@ -423,7 +475,11 @@ export async function persistWorkspaceDb(
   nextDb: WorklogDB,
   mode: StorageBackendMode
 ): Promise<PersistWorkspaceResult> {
-  saveLocalBackupSync(nextDb);
+  if (isAutosaveActive(nextDb)) {
+    saveLocalBackupSync(nextDb);
+  } else {
+    clearLocalAutosaveBackup();
+  }
 
   if (mode === 'server') {
     try {
@@ -473,7 +529,11 @@ export async function persistWorkspaceDb(
               rev: retryData.rev,
               updated: retryData.updated,
             };
-            saveLocalBackupSync(synced);
+            if (isAutosaveActive(synced)) {
+              saveLocalBackupSync(synced);
+            } else {
+              clearLocalAutosaveBackup();
+            }
             return { rev: retryData.rev, updated: retryData.updated, mergedDb: synced };
           }
           return {
@@ -498,7 +558,11 @@ export async function persistWorkspaceDb(
     updated: Date.now(),
   };
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, stamped);
-  saveLocalBackupSync(stamped);
+  if (isAutosaveActive(stamped)) {
+    saveLocalBackupSync(stamped);
+  } else {
+    clearLocalAutosaveBackup();
+  }
   return { rev: stamped.rev, updated: stamped.updated };
 }
 
@@ -529,7 +593,6 @@ export async function resetWorkspaceToBlank(
     }
     if (res.data?.db && res.data?.plan) {
       lastKnownServerRev = Math.max(1, Number(res.data.db.rev) || 1);
-      saveLocalBackupSync(res.data.db);
       return {
         db: res.data.db,
         plan: res.data.plan,
@@ -546,8 +609,6 @@ export async function resetWorkspaceToBlank(
   });
   blankDb.rev = 1;
   blankDb.updated = Date.now();
-  writeLocalStorageDb(PREVIEW_STORAGE_KEY, blankDb);
-  saveLocalBackupSync(blankDb);
   return {
     db: blankDb,
     plan: blankPlan,
@@ -640,11 +701,7 @@ export async function importWorkspacePlanFile(
 
   writeLocalStorageJson(PREVIEW_PLAN_KEY, parsed.planRaw);
   const effective = loadBrowserEffectivePlan();
-  const mergedRaw: Partial<WorklogDB> = {
-    ...curDb,
-    ...(parsed.routineBlueprint ? { routineBlueprint: parsed.routineBlueprint } : {}),
-    ...(parsed.examCampaigns ? { examCampaigns: parsed.examCampaigns } : {}),
-  };
+  const mergedRaw = applyPortablePlanDataToDb(curDb, parsed);
   const nextDb = sanitizeWorklogDB(mergedRaw, effective.plan, {
     preserveRunningTimers: false,
   });

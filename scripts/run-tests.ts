@@ -11,6 +11,7 @@ import {
 } from '../src/lib/mathEngine.ts';
 import { ensureDayRecord, hasAnyScheduleSource, resetTimelineFromDate, sanitizeWorklogDB } from '../src/lib/migrate.ts';
 import {
+  applyPortablePlanDataToDb,
   buildEffectivePlan,
   createBlankPlanConfig,
   createEmptyWorklogDb,
@@ -20,7 +21,8 @@ import {
   parseSyllabusImportJson,
   unifySyllabusUnits,
 } from '../src/lib/planImport.ts';
-import { mergeWorklogConflict } from '../src/lib/storageApi.ts';
+import { isSafeAvatarDataUrl } from '../src/lib/avatar.ts';
+import { isAutosaveActive, mergeWorklogConflict } from '../src/lib/storageApi.ts';
 import {
   computeDaySubjectBreakdown,
   computeStats,
@@ -826,6 +828,149 @@ async function main() {
 
     assert.ok(MOODIST_SOUNDS.length >= 24);
     assert.equal(MOODIST_CATEGORIES.length, 6);
+  });
+
+  await test('14. Blank startup, avatar sanitization & full portable plan.json personal round-trip', () => {
+    const blankPlan = createBlankPlanConfig();
+    const blankDb = sanitizeWorklogDB(createEmptyWorklogDb(), blankPlan, {
+      preserveRunningTimers: false,
+    });
+    assert.deepEqual(Object.keys(blankDb.days), []);
+    assert.equal(blankDb.userProfile, undefined);
+    assert.equal(blankDb.academicProfile, undefined);
+
+    const sampleAvatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    assert.equal(isSafeAvatarDataUrl(sampleAvatar), true);
+    assert.equal(isSafeAvatarDataUrl('javascript:alert(1)'), false);
+    assert.equal(isSafeAvatarDataUrl('https://example.com/avatar.png'), false);
+
+    const sanitizedBadAvatar = sanitizeWorklogDB(
+      {
+        ...createEmptyWorklogDb(),
+        userProfile: {
+          displayName: '  Amaya  ',
+          avatarDataUrl: 'javascript:alert(1)',
+        },
+      },
+      blankPlan
+    );
+    assert.equal(sanitizedBadAvatar.userProfile?.displayName, 'Amaya');
+    assert.equal(sanitizedBadAvatar.userProfile?.avatarDataUrl, undefined);
+
+    const portableExportPayload = {
+      schemaVersion: 2,
+      exportedAt: '2026-12-01T00:00:00.000Z',
+      plan: createBlankPlanConfig(),
+      userProfile: {
+        displayName: 'Kavindu',
+        targetTrackNote: '2027 Physical Science',
+        bio: 'Morning mechanics & calisthenics',
+        avatarDataUrl: sampleAvatar,
+      },
+      academicProfile: {
+        setupCompleted: true,
+        educationLevel: 'al',
+        streamId: 'physical_science',
+        streamOrProgram: 'Physical Science · G.C.E. A/L',
+        subjects: ['maths', 'physics', 'chemistry'],
+        mathsPart: 'all',
+      },
+      routineBlueprint: {
+        wakeUpClassMin: 345,
+        wakeUpHomeMin: 405,
+        goalTitle: '2027 Island Rank & Sketching',
+        examYear: 2027,
+        targetExamDate: '2027-08-03',
+        paperYearStart: 2016,
+        paperYearEnd: 2026,
+        paperGoal: 150,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [1, 2, 3, 4, 5],
+        schoolStartMin: 450,
+        schoolEndMin: 810,
+        recurringClasses: [],
+        freeTimes: [{ id: 'ft1', label: 'Evening Walk', days: [0, 3, 6], startMin: 1050, durationMin: 45 }],
+        hobbies: [{ id: 'hb1', title: 'Chess Tactics', days: [2, 5], durationMin: 40, preferredWindow: 'evening' }],
+        bodyTraining: {
+          enabled: true,
+          style: 'vtaper_calisthenics',
+          title: 'V-Taper Calisthenics',
+          days: [1, 3, 5],
+          durationMin: 45,
+          preferredStartMin: 1020,
+          exercises: [],
+        },
+        autoAdaptEnabled: true,
+      },
+      appearance: {
+        themeId: 'nord',
+        accentId: 'emerald',
+        dock: { enabled: true, autoHide: false, showViews: true, scope: 'enabled', pinnedToolIds: [], iconSize: 36, magnification: 64 },
+      },
+      language: 'si',
+      enabledTools: ['paper_hub', 'omr_sheet'],
+      intensity: 'hard',
+      focus: 'paper',
+      track: 'home',
+      breakMin: 10,
+      sleepCutoffMin: 1410,
+      soundMuted: true,
+      autosaveEnabled: false,
+    };
+
+    assert.equal(isAutosaveActive(undefined), true);
+    assert.equal(isAutosaveActive({ autosaveEnabled: true }), true);
+    assert.equal(isAutosaveActive({ autosaveEnabled: false }), false);
+
+    const parsedPlan = parsePlanImportJson(portableExportPayload);
+    assert.equal(parsedPlan.ok, true);
+    if (parsedPlan.ok) {
+      const merged = applyPortablePlanDataToDb(createEmptyWorklogDb(), parsedPlan);
+      const restored = sanitizeWorklogDB(merged, parsedPlan.planRaw, {
+        preserveRunningTimers: false,
+      });
+      assert.equal(restored.userProfile?.displayName, 'Kavindu');
+      assert.equal(restored.userProfile?.bio, 'Morning mechanics & calisthenics');
+      assert.equal(restored.userProfile?.avatarDataUrl, sampleAvatar);
+      assert.equal(restored.academicProfile?.setupCompleted, true);
+      assert.equal(restored.routineBlueprint?.goalTitle, '2027 Island Rank & Sketching');
+      assert.equal(restored.routineBlueprint?.hobbies[0]?.title, 'Chess Tactics');
+      assert.equal(restored.routineBlueprint?.freeTimes[0]?.label, 'Evening Walk');
+      assert.equal(restored.language, 'si');
+      assert.deepEqual(restored.enabledTools, ['paper_hub', 'omr_sheet']);
+      assert.equal(restored.intensity, 'hard');
+      assert.equal(restored.focus, 'paper');
+      assert.equal(restored.track, 'home');
+      assert.equal(restored.breakMin, 10);
+      assert.equal(restored.sleepCutoffMin, 1410);
+      assert.equal(restored.soundMuted, true);
+      assert.equal(restored.autosaveEnabled, false);
+      assert.equal(restored.appearance?.themeId, 'nord');
+
+      const bundleRestored = sanitizeWorklogDB(
+        mergeBundleIntoDb(createEmptyWorklogDb(), {
+          userProfile: parsedPlan.userProfile,
+          academicProfile: parsedPlan.academicProfile,
+          routineBlueprint: parsedPlan.routineBlueprint,
+          appearance: parsedPlan.appearance,
+          language: parsedPlan.language,
+          enabledTools: parsedPlan.enabledTools,
+          intensity: parsedPlan.intensity,
+          focus: parsedPlan.focus,
+          track: parsedPlan.track,
+          breakMin: parsedPlan.breakMin,
+          sleepCutoffMin: parsedPlan.sleepCutoffMin,
+          soundMuted: parsedPlan.soundMuted,
+          autosaveEnabled: parsedPlan.autosaveEnabled,
+        }, parsedPlan.planRaw),
+        parsedPlan.planRaw
+      );
+      assert.equal(bundleRestored.userProfile?.avatarDataUrl, sampleAvatar);
+      assert.equal(bundleRestored.routineBlueprint?.hobbies[0]?.title, 'Chess Tactics');
+      assert.equal(bundleRestored.autosaveEnabled, false);
+    }
   });
 
   console.log(`\nALL ${passed} TEST SUITES PASSED`);

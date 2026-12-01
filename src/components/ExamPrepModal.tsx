@@ -142,7 +142,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
       aria-modal="true"
       aria-label={t('examPrep.title')}
     >
-      <div className="glass-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-6 shadow-2xl">
+      <div className="glass-overlay max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-2 border-b border-slate-200/60 pb-4 dark:border-white/10">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">

@@ -161,3 +161,6 @@ dist-electron/
 dist-package/
 release/
 
+# Local runtime workspace data & backups
+data/
+

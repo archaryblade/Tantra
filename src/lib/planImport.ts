@@ -1,14 +1,21 @@
 import type {
+  AcademicProfile,
   CategoryId,
   ExamCampaign,
+  FocusMode,
+  IntensityMode,
   PlanConfig,
   RoutineBlueprint,
   SyllabusLevel,
+  TrackType,
+  UiAppearanceSettings,
   UnifiedUnit,
+  UserProfile,
   VTaperStage,
   WorklogDB,
 } from '../types.ts';
 import { getTodayKey } from './time.ts';
+import { isSafeAvatarDataUrl } from './avatar.ts';
 
 export const CM_TO_NIE_MAP: Record<string, string[]> = {
   cm01: ['mp01', 'mp07'],
@@ -557,16 +564,134 @@ export interface PlanImportSummary {
   vtaperStages: number;
 }
 
+export interface PlanPortableData {
+  userProfile?: UserProfile;
+  academicProfile?: AcademicProfile;
+  routineBlueprint?: RoutineBlueprint;
+  examCampaigns?: ExamCampaign[];
+  appearance?: UiAppearanceSettings;
+  language?: 'en' | 'si';
+  enabledTools?: string[];
+  intensity?: IntensityMode;
+  focus?: FocusMode;
+  track?: TrackType;
+  breakMin?: number;
+  sleepCutoffMin?: number;
+  soundMuted?: boolean;
+  autosaveEnabled?: boolean;
+}
+
+function sanitizePortableUserProfile(raw: unknown): UserProfile | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const displayName =
+    typeof raw.displayName === 'string' ? raw.displayName.trim().slice(0, 40) || undefined : undefined;
+  const targetTrackNote =
+    typeof raw.targetTrackNote === 'string'
+      ? raw.targetTrackNote.trim().slice(0, 80) || undefined
+      : undefined;
+  const bio = typeof raw.bio === 'string' ? raw.bio.trim().slice(0, 200) || undefined : undefined;
+  const avatarDataUrl = isSafeAvatarDataUrl(raw.avatarDataUrl) ? raw.avatarDataUrl.trim() : undefined;
+  if (!displayName && !targetTrackNote && !bio && !avatarDataUrl) return undefined;
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(targetTrackNote ? { targetTrackNote } : {}),
+    ...(bio ? { bio } : {}),
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+  };
+}
+
+export function extractPortablePlanData(raw: Record<string, unknown>): PlanPortableData {
+  const intensity: IntensityMode | undefined =
+    raw.intensity === 'light' || raw.intensity === 'normal' || raw.intensity === 'hard'
+      ? raw.intensity
+      : undefined;
+  const focus: FocusMode | undefined =
+    raw.focus === 'balanced' ||
+    raw.focus === 'theory' ||
+    raw.focus === 'paper' ||
+    raw.focus === 'workout'
+      ? raw.focus
+      : undefined;
+  const track: TrackType | undefined =
+    raw.track === 'class' || raw.track === 'home' ? raw.track : undefined;
+  const language: 'en' | 'si' | undefined =
+    raw.language === 'en' || raw.language === 'si' ? raw.language : undefined;
+  const breakMin =
+    typeof raw.breakMin === 'number' && Number.isFinite(raw.breakMin)
+      ? Math.max(5, Math.min(60, Math.round(raw.breakMin)))
+      : undefined;
+  const sleepCutoffMin =
+    typeof raw.sleepCutoffMin === 'number' && Number.isFinite(raw.sleepCutoffMin)
+      ? Math.max(1260, Math.min(1680, Math.round(raw.sleepCutoffMin)))
+      : undefined;
+  const soundMuted = typeof raw.soundMuted === 'boolean' ? raw.soundMuted : undefined;
+  const autosaveEnabled =
+    typeof raw.autosaveEnabled === 'boolean' ? raw.autosaveEnabled : undefined;
+  const enabledTools = Array.isArray(raw.enabledTools)
+    ? Array.from(new Set(raw.enabledTools.map((s) => String(s).trim()).filter(Boolean)))
+    : undefined;
+
+  return {
+    ...(sanitizePortableUserProfile(raw.userProfile)
+      ? { userProfile: sanitizePortableUserProfile(raw.userProfile) }
+      : {}),
+    ...(isPlainObject(raw.academicProfile)
+      ? { academicProfile: raw.academicProfile as unknown as AcademicProfile }
+      : {}),
+    ...(isPlainObject(raw.routineBlueprint)
+      ? { routineBlueprint: raw.routineBlueprint as unknown as RoutineBlueprint }
+      : {}),
+    ...(Array.isArray(raw.examCampaigns)
+      ? { examCampaigns: raw.examCampaigns as ExamCampaign[] }
+      : {}),
+    ...(isPlainObject(raw.appearance)
+      ? { appearance: raw.appearance as unknown as UiAppearanceSettings }
+      : {}),
+    ...(language !== undefined ? { language } : {}),
+    ...(enabledTools !== undefined ? { enabledTools } : {}),
+    ...(intensity !== undefined ? { intensity } : {}),
+    ...(focus !== undefined ? { focus } : {}),
+    ...(track !== undefined ? { track } : {}),
+    ...(breakMin !== undefined ? { breakMin } : {}),
+    ...(sleepCutoffMin !== undefined ? { sleepCutoffMin } : {}),
+    ...(soundMuted !== undefined ? { soundMuted } : {}),
+    ...(autosaveEnabled !== undefined ? { autosaveEnabled } : {}),
+  };
+}
+
+export function applyPortablePlanDataToDb(
+  curDb: Partial<WorklogDB>,
+  portable: PlanPortableData
+): Partial<WorklogDB> {
+  return {
+    ...curDb,
+    ...(portable.userProfile ? { userProfile: portable.userProfile } : {}),
+    ...(portable.academicProfile ? { academicProfile: portable.academicProfile } : {}),
+    ...(portable.routineBlueprint ? { routineBlueprint: portable.routineBlueprint } : {}),
+    ...(portable.examCampaigns ? { examCampaigns: portable.examCampaigns } : {}),
+    ...(portable.appearance ? { appearance: portable.appearance } : {}),
+    ...(portable.language !== undefined ? { language: portable.language } : {}),
+    ...(portable.enabledTools !== undefined ? { enabledTools: portable.enabledTools } : {}),
+    ...(portable.intensity !== undefined ? { intensity: portable.intensity } : {}),
+    ...(portable.focus !== undefined ? { focus: portable.focus } : {}),
+    ...(portable.track !== undefined ? { track: portable.track } : {}),
+    ...(portable.breakMin !== undefined ? { breakMin: portable.breakMin } : {}),
+    ...(portable.sleepCutoffMin !== undefined ? { sleepCutoffMin: portable.sleepCutoffMin } : {}),
+    ...(portable.soundMuted !== undefined ? { soundMuted: portable.soundMuted } : {}),
+    ...(portable.autosaveEnabled !== undefined
+      ? { autosaveEnabled: portable.autosaveEnabled }
+      : {}),
+  };
+}
+
 export function parsePlanImportJson(
   raw: unknown
 ):
-  | {
+  | ({
       ok: true;
       planRaw: PlanConfig;
-      routineBlueprint?: RoutineBlueprint;
-      examCampaigns?: ExamCampaign[];
       summary: PlanImportSummary;
-    }
+    } & PlanPortableData)
   | { ok: false; error: string } {
   if (!isPlainObject(raw)) {
     return { ok: false, error: 'Invalid JSON: expected an object for Plan / Schedule.' };
@@ -616,16 +741,12 @@ export function parsePlanImportJson(
     0
   );
   const homeSlots = (normalized.week.home?.length || 0) + homeDaySlots;
+  const portable = extractPortablePlanData(raw);
 
   return {
     ok: true,
     planRaw: normalized,
-    routineBlueprint: isPlainObject(raw.routineBlueprint)
-      ? (raw.routineBlueprint as unknown as RoutineBlueprint)
-      : undefined,
-    examCampaigns: Array.isArray(raw.examCampaigns)
-      ? (raw.examCampaigns as ExamCampaign[])
-      : undefined,
+    ...portable,
     summary: {
       unitsCount: normalized.units.length,
       homeSlots,
@@ -734,10 +855,8 @@ export function parseSyllabusImportJson(
   };
 }
 
-export interface BundleMergeInput {
+export interface BundleMergeInput extends PlanPortableData {
   dataRaw?: Partial<WorklogDB>;
-  routineBlueprint?: RoutineBlueprint;
-  examCampaigns?: ExamCampaign[];
   markSetupCompleted?: boolean;
 }
 
@@ -754,6 +873,12 @@ export function mergeBundleIntoDb(
       }
     : { ...existingDb };
 
+  if (bundle.userProfile && !bundle.dataRaw?.userProfile) {
+    baseSource.userProfile = bundle.userProfile;
+  }
+  if (bundle.academicProfile && !bundle.dataRaw?.academicProfile) {
+    baseSource.academicProfile = bundle.academicProfile;
+  }
   if (bundle.routineBlueprint && !baseSource.routineBlueprint) {
     baseSource.routineBlueprint = bundle.routineBlueprint;
   }
@@ -762,6 +887,36 @@ export function mergeBundleIntoDb(
     (!baseSource.examCampaigns || baseSource.examCampaigns.length === 0)
   ) {
     baseSource.examCampaigns = bundle.examCampaigns;
+  }
+  if (bundle.appearance && !bundle.dataRaw?.appearance) {
+    baseSource.appearance = bundle.appearance;
+  }
+  if (bundle.language !== undefined && bundle.dataRaw?.language === undefined) {
+    baseSource.language = bundle.language;
+  }
+  if (bundle.enabledTools !== undefined && bundle.dataRaw?.enabledTools === undefined) {
+    baseSource.enabledTools = bundle.enabledTools;
+  }
+  if (bundle.intensity !== undefined && bundle.dataRaw?.intensity === undefined) {
+    baseSource.intensity = bundle.intensity;
+  }
+  if (bundle.focus !== undefined && bundle.dataRaw?.focus === undefined) {
+    baseSource.focus = bundle.focus;
+  }
+  if (bundle.track !== undefined && bundle.dataRaw?.track === undefined) {
+    baseSource.track = bundle.track;
+  }
+  if (bundle.breakMin !== undefined && bundle.dataRaw?.breakMin === undefined) {
+    baseSource.breakMin = bundle.breakMin;
+  }
+  if (bundle.sleepCutoffMin !== undefined && bundle.dataRaw?.sleepCutoffMin === undefined) {
+    baseSource.sleepCutoffMin = bundle.sleepCutoffMin;
+  }
+  if (bundle.soundMuted !== undefined && bundle.dataRaw?.soundMuted === undefined) {
+    baseSource.soundMuted = bundle.soundMuted;
+  }
+  if (bundle.autosaveEnabled !== undefined && bundle.dataRaw?.autosaveEnabled === undefined) {
+    baseSource.autosaveEnabled = bundle.autosaveEnabled;
   }
   if (bundle.markSetupCompleted && !baseSource.academicProfile?.setupCompleted) {
     const inferredSubjects = Array.from(

@@ -116,7 +116,6 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@google/genai": "^3.6.1",
     "@mediapipe/tasks-vision": "^1.2.3",
     "@tailwindcss/vite": "^4.3.3",
     "@types/katex": "^0.16.8",

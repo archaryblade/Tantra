@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Eye,
   MoonStar,
+  Save,
   Search,
   Settings,
   Sun,
@@ -98,11 +99,13 @@ import {
 } from './lib/xp.ts';
 import {
   bootstrapWorkspace,
+  clearLocalAutosaveBackup,
   flushWorkspaceBeacon,
   importWorkspaceDb,
   importWorkspacePlanFile,
   importWorkspaceSetupFiles,
   importWorkspaceSyllabusFile,
+  isAutosaveActive,
   persistWorkspaceDb,
   resetWorkspaceToBlank,
   saveLocalBackupSync,
@@ -185,6 +188,8 @@ export default function App() {
   const [lastDarkTheme, setLastDarkTheme] = useState<ThemeId>('obsidian');
   const [lastLightTheme, setLastLightTheme] = useState<ThemeId>('daylight');
   const [storageMode, setStorageMode] = useState<StorageBackendMode>('server');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isManualSaving, setIsManualSaving] = useState(false);
 
   const [showExamModal, setShowExamModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -364,13 +369,101 @@ export default function App() {
   }, [lang, showToast]);
 
   const persistDb = useCallback(
-    (nextDb: WorklogDB, modeOverride?: StorageBackendMode) => {
+    (nextDb: WorklogDB, modeOverride?: StorageBackendMode, force = false) => {
+      if (!force && !isAutosaveActive(nextDb)) {
+        setHasUnsavedChanges(true);
+        return;
+      }
       const activeMode = modeOverride ?? storageModeRef.current;
       saveLocalBackupSync(nextDb);
       pendingSaveRef.current = { db: nextDb, mode: activeMode };
+      setHasUnsavedChanges(false);
       void flushSaveQueue();
     },
     [flushSaveQueue]
+  );
+
+  const handleSaveWorkspaceNow = useCallback(async (): Promise<boolean> => {
+    const curDb = dbRef.current;
+    if (!curDb) return false;
+    setIsManualSaving(true);
+    try {
+      const next = cloneDb(curDb);
+      next.rev = Math.max(
+        Number(next.rev) || 1,
+        knownServerRevRef.current
+      );
+      next.updated = Date.now();
+      saveLocalBackupSync(next);
+      const res = await persistWorkspaceDb(next, storageModeRef.current);
+      if (res && 'rev' in res) {
+        knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.rev) || 1);
+        const finalDb = res.mergedDb || { ...next, rev: res.rev, updated: res.updated };
+        dbRef.current = finalDb;
+        setDb(finalDb);
+        if (isAutosaveActive(finalDb)) {
+          saveLocalBackupSync(finalDb);
+        } else {
+          clearLocalAutosaveBackup();
+        }
+        setHasUnsavedChanges(false);
+        showToast(
+          lang === 'si' ? 'වැඩබිම සාර්ථකව සුරකින ලදී.' : 'Workspace saved.'
+        );
+        return true;
+      }
+      if (res && 'conflictStashed' in res) {
+        knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.serverRev) || 1);
+        if (res.serverDb) {
+          dbRef.current = res.serverDb;
+          setDb(res.serverDb);
+        }
+        showToast(
+          lang === 'si'
+            ? 'ගැටුමක් හඳුනාගැනිණි — ඔබේ පිටපත දේශීයව ආරක්ෂිතව සුරකින ලදී.'
+            : 'Sync conflict detected — your copy was stashed locally.'
+        );
+        return false;
+      }
+      showToast(
+        lang === 'si'
+          ? 'වැඩබිම සුරැකීමට නොහැකි විය.'
+          : 'Unable to save workspace changes.'
+      );
+      return false;
+    } finally {
+      setIsManualSaving(false);
+    }
+  }, [lang, showToast]);
+
+  const handleToggleAutosave = useCallback(
+    (enabled: boolean) => {
+      const curDb = dbRef.current;
+      if (!curDb) return;
+      const draft = cloneDb(curDb);
+      draft.autosaveEnabled = enabled;
+      draft.updated = Date.now();
+      dbRef.current = draft;
+      setDb(draft);
+      if (enabled) {
+        persistDb(draft, storageModeRef.current, true);
+        showToast(
+          lang === 'si'
+            ? 'ස්වයංක්‍රීය සුරැකීම සක්‍රීය කර වැඩබිම සුරකින ලදී.'
+            : 'Autosave enabled — workspace saved.'
+        );
+      } else {
+        pendingSaveRef.current = null;
+        clearLocalAutosaveBackup();
+        setHasUnsavedChanges(true);
+        showToast(
+          lang === 'si'
+            ? 'ස්වයංක්‍රීය සුරැකීම අක්‍රීයයි. අවශ්‍ය විට "දැන් සුරකින්න" භාවිතා කරන්න.'
+            : 'Autosave disabled — changes stay in memory until you click Save Workspace Now.'
+        );
+      }
+    },
+    [lang, persistDb, showToast]
   );
 
   const mutateDb = useCallback(
@@ -384,9 +477,13 @@ export default function App() {
       mutator(draft, curPlan);
       draft.updated = Date.now();
       dbRef.current = draft;
-      saveLocalBackupSync(draft);
       setDb(draft);
-      persistDb(draft);
+      if (isAutosaveActive(draft)) {
+        saveLocalBackupSync(draft);
+        persistDb(draft);
+      } else {
+        setHasUnsavedChanges(true);
+      }
     },
     [persistDb]
   );
@@ -658,15 +755,15 @@ export default function App() {
     }
   }, [db?.cognitiveAutoPilot, cognitiveState.verdict, cognitiveState.confidenceReason, cognitiveState.cognitiveLoadPct, audioTools, lang, mutateDb, showToast]);
 
-  // Flush latest workspace synchronously & via beacon on refresh, tab hide, or page close
+  // Flush latest workspace synchronously & via beacon on refresh, tab hide, or page close (only when autosave is enabled)
   useEffect(() => {
     const flushNow = () => {
-      if (dbRef.current) {
+      if (dbRef.current && isAutosaveActive(dbRef.current)) {
         flushWorkspaceBeacon(dbRef.current, storageModeRef.current);
       }
     };
     const onVisChange = () => {
-      if (document.hidden && dbRef.current) {
+      if (document.hidden && dbRef.current && isAutosaveActive(dbRef.current)) {
         persistDb(dbRef.current);
       }
     };
@@ -724,13 +821,17 @@ export default function App() {
         if (draft.userProfile?.displayName) {
           bodyDoubling.setDefaultProfileName?.(draft.userProfile.displayName);
         }
-        saveLocalBackupSync(draft);
+        if (isAutosaveActive(draft)) {
+          saveLocalBackupSync(draft);
+        } else {
+          clearLocalAutosaveBackup();
+        }
         if (payload.corruptRecoveryPath) {
           showToast(
             `Recovered from corrupt db.json; backup preserved at ${payload.corruptRecoveryPath}`
           );
         }
-        if (closedPast || syncedToday || syncedTomorrow) {
+        if ((closedPast || syncedToday || syncedTomorrow) && isAutosaveActive(draft)) {
           draft.updated = Date.now();
           persistDb(draft, payload.mode);
         }
@@ -781,9 +882,11 @@ export default function App() {
       if (!hadDay || !hadList || synced) {
         draft.updated = Date.now();
         dbRef.current = draft;
-        saveLocalBackupSync(draft);
         setDb(draft);
-        persistDb(draft);
+        if (isAutosaveActive(draft)) {
+          saveLocalBackupSync(draft);
+          persistDb(draft);
+        }
       }
     }
   }, [selectedDate, db, plan, persistDb]);
@@ -866,7 +969,8 @@ export default function App() {
       hasCustomPlan: res.hasCustomPlan,
       hasCustomSyllabus: res.hasCustomSyllabus,
     });
-    saveLocalBackupSync(res.db);
+    clearLocalAutosaveBackup();
+    setHasUnsavedChanges(false);
     setDb(res.db);
     setSelectedDate(getTodayKey());
     setShowSettings(false);
@@ -900,9 +1004,18 @@ export default function App() {
         hasCustomPlan: res.hasCustomPlan,
         hasCustomSyllabus: res.hasCustomSyllabus,
       });
-      saveLocalBackupSync(draft);
+      if (isAutosaveActive(draft)) {
+        saveLocalBackupSync(draft);
+      } else {
+        clearLocalAutosaveBackup();
+      }
+      setHasUnsavedChanges(false);
+      setAudioMuted(Boolean(draft.soundMuted));
+      if (draft.userProfile?.displayName) {
+        bodyDoubling.setDefaultProfileName?.(draft.userProfile.displayName);
+      }
       setDb(draft);
-      if (hasAnyScheduleSource(draft, res.plan)) {
+      if (hasAnyScheduleSource(draft, res.plan) && isAutosaveActive(draft)) {
         persistDb(draft, storageModeRef.current);
       }
       if (finishSetup) {
@@ -914,7 +1027,7 @@ export default function App() {
         );
       }
     },
-    [lang, persistDb, showToast]
+    [bodyDoubling, lang, persistDb, showToast]
   );
 
   const handleImportSeparateFile = useCallback(
@@ -939,7 +1052,16 @@ export default function App() {
         knownServerRevRef.current = Math.max(1, Number(repaired.rev) || 1);
         pendingSaveRef.current = null;
         dbRef.current = repaired;
-        saveLocalBackupSync(repaired);
+        if (isAutosaveActive(repaired)) {
+          saveLocalBackupSync(repaired);
+        } else {
+          clearLocalAutosaveBackup();
+        }
+        setHasUnsavedChanges(false);
+        setAudioMuted(Boolean(repaired.soundMuted));
+        if (repaired.userProfile?.displayName) {
+          bodyDoubling.setDefaultProfileName?.(repaired.userProfile.displayName);
+        }
         setDb(repaired);
         showToast(
           lang === 'si'
@@ -977,8 +1099,20 @@ export default function App() {
         hasCustomPlan: res.hasCustomPlan,
         hasCustomSyllabus: res.hasCustomSyllabus,
       });
-      saveLocalBackupSync(draft);
+      if (isAutosaveActive(draft)) {
+        saveLocalBackupSync(draft);
+      } else {
+        clearLocalAutosaveBackup();
+      }
+      setHasUnsavedChanges(false);
+      setAudioMuted(Boolean(draft.soundMuted));
+      if (draft.userProfile?.displayName) {
+        bodyDoubling.setDefaultProfileName?.(draft.userProfile.displayName);
+      }
       setDb(draft);
+      if (hasAnyScheduleSource(draft, res.plan) && isAutosaveActive(draft)) {
+        persistDb(draft, storageModeRef.current);
+      }
       showToast(
         kind === 'plan'
           ? lang === 'si'
@@ -990,7 +1124,7 @@ export default function App() {
       );
       return { ok: true };
     },
-    [lang, showToast]
+    [bodyDoubling, lang, persistDb, showToast]
   );
 
   const handleResetLogs = useCallback(() => {
@@ -998,7 +1132,6 @@ export default function App() {
     const nextDb = resetLogsOnly(cloneDb(dbRef.current), planRef.current);
     nextDb.updated = Date.now();
     dbRef.current = nextDb;
-    saveLocalBackupSync(nextDb);
     setDb(nextDb);
     persistDb(nextDb);
     showToast(
@@ -1014,7 +1147,6 @@ export default function App() {
     const nextDb = resetPlansOnly(cloneDb(dbRef.current), planRef.current);
     nextDb.updated = Date.now();
     dbRef.current = nextDb;
-    saveLocalBackupSync(nextDb);
     setDb(nextDb);
     persistDb(nextDb);
     showToast(
@@ -2067,6 +2199,18 @@ export default function App() {
 
           {/* Right Zone: macOS-style System Tray */}
           <div className="flex items-center gap-1 shrink-0">
+            {db.autosaveEnabled === false && hasUnsavedChanges && (
+              <button
+                type="button"
+                disabled={isManualSaving}
+                onClick={() => void handleSaveWorkspaceNow()}
+                className="accent-btn inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold disabled:opacity-50 whitespace-nowrap shrink-0"
+                title={lang === 'si' ? 'වෙනස්කම් දැන් සුරකින්න' : 'Autosave is off — click to save changes now'}
+              >
+                <Save className="h-3.5 w-3.5 shrink-0" />
+                <span>{isManualSaving ? (lang === 'si' ? '...' : 'Saving') : lang === 'si' ? 'සුරකින්න' : 'Save'}</span>
+              </button>
+            )}
             {menuBarCfg.showEndDay &&
               selectedDate === todayKeyNow &&
               (confirmEndDay ? (
@@ -2776,6 +2920,10 @@ export default function App() {
             syllabusRaw={planMeta.syllabusRaw}
             hasCustomPlan={planMeta.hasCustomPlan}
             hasCustomSyllabus={planMeta.hasCustomSyllabus}
+            hasUnsavedChanges={hasUnsavedChanges}
+            isSavingWorkspace={isManualSaving}
+            onToggleAutosave={handleToggleAutosave}
+            onSaveWorkspaceNow={handleSaveWorkspaceNow}
             onImportSeparateFile={handleImportSeparateFile}
             onUpdateAppearance={(patch) =>
               mutateDb((draft) => {
@@ -2859,16 +3007,18 @@ export default function App() {
           initialProfile={db.academicProfile}
           initialBlueprint={db.routineBlueprint}
           initialSleepCutoffMin={db.sleepCutoffMin ?? 1380}
+          initialAutosaveEnabled={db.autosaveEnabled}
           canClose={Boolean(db.academicProfile?.setupCompleted)}
           hasCustomPlan={planMeta.hasCustomPlan}
           hasCustomSyllabus={planMeta.hasCustomSyllabus}
           onImportFiles={handleImportFilesBundle}
-          onSave={(profile, sleepCutoffMin, routineBlueprint) => {
+          onSave={(profile, sleepCutoffMin, routineBlueprint, autosaveEnabled) => {
             const shouldOfferTour = !db.tourCompleted;
             mutateDb((draft, p) => {
               draft.academicProfile = profile;
               draft.sleepCutoffMin = sleepCutoffMin;
               draft.routineBlueprint = routineBlueprint;
+              draft.autosaveEnabled = autosaveEnabled;
               regenerateUpcomingFromBlueprint(draft, p, getTodayKey());
               const d = ensureDayRecord(draft, selectedDate, p);
               d.cutoff = sleepCutoffMin;
@@ -2883,6 +3033,9 @@ export default function App() {
                 packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
               }
             });
+            if (!autosaveEnabled) {
+              clearLocalAutosaveBackup();
+            }
             setShowAcademicSetup(false);
             if (shouldOfferTour) {
               setShowFeatureTour(true);
@@ -2892,8 +3045,8 @@ export default function App() {
               .map((s) => getSubjectDisplayName(s, db || undefined));
             showToast(
               lang === 'si'
-                ? `සැලසුම සෑදුවා: ${profile.streamOrProgram || 'පෞද්ගලික සැලසුම'} (${subjNames.join(', ')}).`
-                : `Plan generated: ${profile.streamOrProgram || 'Personal Plan'} (${subjNames.join(', ')}).`
+                ? `සැලසුම සෑදුවා: ${profile.streamOrProgram || 'පෞද්ගලික සැලසුම'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · ස්වයං-සුරැකුම අක්‍රීයයි'}.`
+                : `Plan generated: ${profile.streamOrProgram || 'Personal Plan'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · Manual save mode'}.`
             );
           }}
           onClose={() => setShowAcademicSetup(false)}
@@ -3135,7 +3288,7 @@ export default function App() {
           const magSize =
             appearance.animations === 'reduced'
               ? baseSize
-              : Math.max(baseSize, dockCfg.magnification ?? 48);
+              : Math.max(baseSize, dockCfg.magnification ?? 60);
 
           const getDockStatusDot = (id: string): 'emerald' | 'rose' | null => {
             if (id === 'sleep_detector') {
@@ -3172,7 +3325,7 @@ export default function App() {
                     : ''
                 }`}
               >
-                <Dock iconSize={baseSize} iconMagnification={magSize} iconDistance={105}>
+                <Dock iconSize={baseSize} iconMagnification={magSize} iconDistance={115}>
                   {dockCfg.showViews !== false && [
                     <DockIcon
                       key="view-planner"

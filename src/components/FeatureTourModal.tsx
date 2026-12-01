@@ -165,7 +165,7 @@ export const FeatureTourModal: React.FC<FeatureTourModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={isReduced ? undefined : { opacity: 0, scale: 0.97, y: 6 }}
         transition={{ duration: isReduced ? 0.01 : 0.18 }}
-        className="glass-panel w-full max-w-lg rounded-2xl border border-slate-200/70 p-6 shadow-2xl dark:border-white/15"
+        className="glass-overlay w-full max-w-lg rounded-2xl p-6 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">

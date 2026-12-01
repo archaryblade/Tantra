@@ -646,6 +646,7 @@ export interface UserProfile {
   displayName?: string;
   targetTrackNote?: string;
   bio?: string;
+  avatarDataUrl?: string;
 }
 
 export interface PaperQuestionLog {
@@ -726,6 +727,7 @@ export interface WorklogDB {
   hardcoreHours?: number;
   sleepCutoffMin?: number;
   soundMuted?: boolean;
+  autosaveEnabled?: boolean;
   appearance?: UiAppearanceSettings;
   rev: number;
   updated: number;

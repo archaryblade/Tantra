@@ -8,7 +8,7 @@ Bilingual (English & Sinhala) smart study, syllabus, past-paper, focus, and trai
 
 1. Install dependencies:
    `npm install`
-2. Configure environment variables in `.env` if using Gemini planning or YouTube Data API search (optional; see `.env.example`).
+2. Optionally configure environment variables in `.env` (see `.env.example`).
 3. Start the app:
    `npm run dev`
 4. Optional global CLI (`tantra start`):

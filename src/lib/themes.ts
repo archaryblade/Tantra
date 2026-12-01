@@ -79,7 +79,7 @@ export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
       'extra_tools',
     ],
     iconSize: 36,
-    magnification: 48,
+    magnification: 60,
   },
   menuBar: {
     autoHide: false,
@@ -840,8 +840,8 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
           : 36,
       magnification:
         typeof raw?.dock?.magnification === 'number'
-          ? Math.max(28, Math.min(64, Math.round(raw.dock.magnification)))
-          : 48,
+          ? Math.max(28, Math.min(76, Math.round(raw.dock.magnification)))
+          : 60,
     },
     menuBar: {
       autoHide: raw?.menuBar?.autoHide ?? defaultMenuBar.autoHide,
@@ -1717,6 +1717,54 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
     btnRadius = `calc(max(4px, ${glassRadius} * 0.65))`;
   }
 
+  // High-opacity floating overlay surfaces & nested form fields so underlying dashboard content never bleeds through popovers/modals
+  let overlaySurface = isDark
+    ? `rgba(${theme.surfaceRgb}, 0.96)`
+    : 'rgba(255, 255, 255, 0.97)';
+  let overlaySurface2 = isDark
+    ? `rgba(${theme.surface2Rgb}, 0.96)`
+    : 'rgba(241, 245, 249, 0.98)';
+  let overlayBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+  let overlayShadow = isDark
+    ? '0 24px 56px -12px rgba(0, 0, 0, 0.78), 0 4px 16px rgba(0, 0, 0, 0.48)'
+    : '0 22px 50px -12px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.10)';
+  let overlayFieldBg = isDark
+    ? `color-mix(in srgb, ${bgCanvas} 82%, rgba(${theme.surface2Rgb}, 1) 18%)`
+    : '#f8fafc';
+  let overlayFieldBgHover = isDark
+    ? `color-mix(in srgb, ${bgCanvas} 68%, rgba(${theme.surface2Rgb}, 1) 32%)`
+    : '#ffffff';
+  let overlayFieldBgFocus = isDark
+    ? `color-mix(in srgb, ${bgCanvas} 56%, rgba(${theme.surface2Rgb}, 1) 44%)`
+    : '#ffffff';
+
+  if (styleId === 'paper_white') {
+    overlaySurface = '#ffffff';
+    overlaySurface2 = '#f8fafc';
+    overlayBorder = '#cbd5e1';
+  } else if (styleId === 'mono_ink') {
+    overlaySurface = isDark ? '#111114' : '#ffffff';
+    overlaySurface2 = isDark ? '#1c1c21' : '#f4f4f5';
+    overlayBorder = isDark ? 'rgba(255, 255, 255, 0.26)' : 'rgba(0, 0, 0, 0.22)';
+  } else if (styleId === 'blueprint') {
+    overlaySurface = '#0a2149';
+    overlaySurface2 = '#102e63';
+    overlayBorder = 'rgba(255, 255, 255, 0.44)';
+    overlayFieldBg = '#07183a';
+    overlayFieldBgHover = '#0c2556';
+    overlayFieldBgFocus = '#102f6c';
+  } else if (styleId === 'neumorphic_calm') {
+    overlaySurface = isDark ? `color-mix(in srgb, ${theme.bgHex} 78%, #475569 22%)` : '#ecf1f8';
+    overlaySurface2 = isDark ? `color-mix(in srgb, ${theme.bgHex} 88%, #1e293b 12%)` : '#e2e9f3';
+  } else if (styleId === 'soft_clay') {
+    overlaySurface = isDark
+      ? `color-mix(in srgb, rgb(${theme.surfaceRgb}) 92%, ${activeHex} 8%)`
+      : `color-mix(in srgb, #ffffff 94%, ${activeHex} 6%)`;
+    overlaySurface2 = isDark
+      ? `color-mix(in srgb, rgb(${theme.surface2Rgb}) 90%, ${activeHex} 10%)`
+      : `color-mix(in srgb, #f1f5f9 92%, ${activeHex} 8%)`;
+  }
+
   root.style.setProperty('--bg-canvas', bgCanvas);
   root.style.setProperty('--glass-surface', glassSurface);
   root.style.setProperty('--glass-surface-2', glassSurface2);
@@ -1726,6 +1774,14 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
   root.style.setProperty('--glass-radius', glassRadius);
   root.style.setProperty('--glass-spec', glassSpec);
   root.style.setProperty('--glass-shadow', glassShadow);
+
+  root.style.setProperty('--overlay-surface', overlaySurface);
+  root.style.setProperty('--overlay-surface-2', overlaySurface2);
+  root.style.setProperty('--overlay-border', overlayBorder);
+  root.style.setProperty('--overlay-shadow', overlayShadow);
+  root.style.setProperty('--overlay-field-bg', overlayFieldBg);
+  root.style.setProperty('--overlay-field-bg-hover', overlayFieldBgHover);
+  root.style.setProperty('--overlay-field-bg-focus', overlayFieldBgFocus);
 
   root.style.setProperty('--field-bg', fieldBg);
   root.style.setProperty('--field-bg-hover', fieldBgHover);
