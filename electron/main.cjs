@@ -15,23 +15,16 @@ app.setName(APP_NAME);
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('disable-dev-shm-usage');
+  // FUSE AppImages are mounted nosuid and modern distros (e.g. Ubuntu 24.04 AppArmor) restrict unprivileged userns
   if (process.env.APPIMAGE && !app.commandLine.hasSwitch('no-sandbox')) {
-    let usernsEnabled = true;
-    try {
-      const val = fs.readFileSync('/proc/sys/kernel/unprivileged_userns_clone', 'utf-8').trim();
-      if (val === '0') usernsEnabled = false;
-    } catch {
-      // Some AppArmor/container kernels (e.g. Ubuntu 24.04+) block Electron's setuid sandbox inside FUSE AppImage mounts
-      usernsEnabled = false;
-    }
-    if (!usernsEnabled) {
-      app.commandLine.appendSwitch('no-sandbox');
-    }
+    app.commandLine.appendSwitch('no-sandbox');
   }
 }
 
 let mainWindow = null;
 let serverProcess = null;
+let serverExitInfo = null;
+let serverStderrTail = '';
 let appOrigin = '';
 let isQuitting = false;
 const authorizedRoots = new Set();
@@ -95,6 +88,15 @@ function waitForServerReady(baseUrl, timeoutMs = 20000) {
         reject(new Error('Application is quitting'));
         return;
       }
+      if (serverExitInfo) {
+        const detail = serverStderrTail.trim() ? `\n${serverStderrTail.trim()}` : '';
+        reject(
+          new Error(
+            `Embedded server exited before startup (code=${serverExitInfo.code}, signal=${serverExitInfo.signal}).${detail}`
+          )
+        );
+        return;
+      }
       const req = http.get(`${baseUrl}/api/bootstrap`, (res) => {
         res.resume();
         if (res.statusCode && res.statusCode < 500) {
@@ -110,6 +112,15 @@ function waitForServerReady(baseUrl, timeoutMs = 20000) {
       });
     };
     const retry = () => {
+      if (serverExitInfo) {
+        const detail = serverStderrTail.trim() ? `\n${serverStderrTail.trim()}` : '';
+        reject(
+          new Error(
+            `Embedded server exited before startup (code=${serverExitInfo.code}, signal=${serverExitInfo.signal}).${detail}`
+          )
+        );
+        return;
+      }
       if (Date.now() >= deadline) {
         reject(new Error(`Timed out waiting for local server at ${baseUrl}`));
         return;
@@ -131,6 +142,9 @@ function startEmbeddedServer(port) {
 
   const dataDir = path.join(app.getPath('userData'), 'data');
   fs.mkdirSync(dataDir, { recursive: true });
+
+  serverExitInfo = null;
+  serverStderrTail = '';
 
   const child = spawn(
     process.execPath,
@@ -155,12 +169,17 @@ function startEmbeddedServer(port) {
     }
   });
   child.stderr?.on('data', (chunk) => {
-    process.stderr.write(`[server] ${chunk}`);
+    const text = String(chunk);
+    serverStderrTail = (serverStderrTail + text).slice(-2000);
+    process.stderr.write(`[server] ${text}`);
   });
   child.on('exit', (code, signal) => {
     serverProcess = null;
-    if (!isQuitting && code !== 0 && code !== null) {
-      console.error(`[server] exited unexpectedly (code=${code}, signal=${signal})`);
+    if (!isQuitting) {
+      serverExitInfo = { code, signal };
+      if (code !== 0 && code !== null) {
+        console.error(`[server] exited unexpectedly (code=${code}, signal=${signal})`);
+      }
     }
   });
 
@@ -357,8 +376,17 @@ function createMainWindow(url) {
     win.setIcon(appIcon);
   }
 
+  const showFallbackTimer = setTimeout(() => {
+    if (!win.isDestroyed() && !win.isVisible()) {
+      win.show();
+    }
+  }, 3000);
+
   win.once('ready-to-show', () => {
-    win.show();
+    clearTimeout(showFallbackTimer);
+    if (!win.isDestroyed() && !win.isVisible()) {
+      win.show();
+    }
   });
 
   win.webContents.on('page-title-updated', (event) => {
@@ -406,6 +434,7 @@ if (!gotSingleInstanceLock) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      if (!mainWindow.isVisible()) mainWindow.show();
       mainWindow.focus();
     }
   });

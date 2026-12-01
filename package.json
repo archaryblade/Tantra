@@ -35,7 +35,6 @@
     "appId": "com.tantranous.app",
     "productName": "Tantra-Nous",
     "executableName": "Tantra-Nous",
-    "compression": "normal",
     "directories": {
       "output": "release",
       "buildResources": "build"
