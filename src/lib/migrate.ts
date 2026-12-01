@@ -947,7 +947,7 @@ export function sanitizeWorklogDB(
             Number(resolvedTargetDate.slice(0, 4)) ||
             upcoming.examYear;
           const rawPaperStart = Math.max(1970, Math.min(2035, Number(bp.paperYearStart) || 2015));
-          const rawPaperEnd = Math.max(rawPaperStart, Math.min(2035, Number(bp.paperYearEnd) || 2025));
+          const rawPaperEnd = Math.max(rawPaperStart, Math.min(2035, Number(bp.paperYearEnd) || 2026));
 
           return {
             wakeUpClassMin: Math.max(240, Math.min(720, Number(bp.wakeUpClassMin) || 360)),

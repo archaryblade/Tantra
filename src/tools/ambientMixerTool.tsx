@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AnimatedCircularProgressBar } from '../components/magicui.tsx';
+import { AppSelect } from '../components/ui.tsx';
 import { useI18n } from '../lib/i18n.ts';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import {
@@ -454,7 +455,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         }
       });
       if (Object.keys(cleanMix).length === 0) {
-        ctx.showToast(isSi ? 'වලංගු ශබ්ද කේතයක් නොමැත.' : 'No valid Moodist sound keys found.');
+        ctx.showToast(isSi ? 'වලංගු ශබ්ද කේතයක් නොමැත.' : 'No valid sound keys found.');
         return;
       }
       audioTools.applySoundMix(cleanMix);
@@ -1035,19 +1036,21 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
 
             <form onSubmit={logNOf1Trial} className="flex flex-wrap items-center gap-2 text-xs">
-              <select
+              <AppSelect
                 value={trialArm}
-                onChange={(e) => setTrialArm(e.target.value as 'binaural_40hz' | 'control')}
-                aria-label={isSi ? 'පරීක්ෂණ අංශය' : 'Experiment arm'}
-                className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-              >
-                <option value="binaural_40hz">
-                  {isSi ? 'හර්ට්ස් 40 තරංග' : '40Hz Binaural'}
-                </option>
-                <option value="control">
-                  {isSi ? 'පාලන අංශය' : 'Control (No Binaural)'}
-                </option>
-              </select>
+                onValueChange={(val) => setTrialArm(val as 'binaural_40hz' | 'control')}
+                ariaLabel={isSi ? 'පරීක්ෂණ අංශය' : 'Experiment arm'}
+                options={[
+                  {
+                    value: 'binaural_40hz',
+                    label: isSi ? 'හර්ට්ස් 40 තරංග' : '40Hz Binaural',
+                  },
+                  {
+                    value: 'control',
+                    label: isSi ? 'පාලන අංශය' : 'Control (No Binaural)',
+                  },
+                ]}
+              />
               <label className="inline-flex items-center gap-1.5">
                 <span className="text-slate-500">
                   {isSi ? 'නිරවද්‍යතා %' : 'Accuracy %'}
@@ -1130,12 +1133,18 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   scale: breathRunning && !isReduced ? breathState.scale : 1,
                 }}
                 transition={{ duration: 0.9, ease: 'easeInOut' }}
-                className="flex h-36 w-36 flex-col items-center justify-center rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] shadow-lg"
+                className="flex h-40 w-40 flex-col items-center justify-center rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] px-3 text-center shadow-lg"
               >
                 <span className="text-sm font-bold text-slate-900 dark:text-white">
                   {breathRunning ? breathState.label : isSi ? 'සූදානම්' : 'Ready'}
                 </span>
-                <span className="mt-1 font-mono text-2xl font-bold tabular-nums accent-text">
+                <span
+                  className={
+                    breathRunning
+                      ? 'mt-1 font-mono text-2xl font-bold tabular-nums accent-text'
+                      : 'mt-1.5 font-mono text-xs font-semibold tracking-tight tabular-nums accent-text whitespace-nowrap'
+                  }
+                >
                   {breathRunning ? `${breathState.secLeft}s` : activePattern.sub}
                 </span>
               </motion.div>
@@ -1178,7 +1187,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                   <Timer className="accent-text h-4 w-4 shrink-0" />
-                  <span>{isSi ? 'මූඩිස්ට් පොමොඩෝරෝ' : 'Focus Pomodoro'}</span>
+                  <span>{isSi ? 'අවධාන පොමොඩෝරෝ' : 'Focus Pomodoro'}</span>
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   {isSi
@@ -1495,7 +1504,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = 'moodist-study-notes.txt';
+                    a.download = 'focus-study-notes.txt';
                     a.click();
                     URL.revokeObjectURL(url);
                   }}
@@ -1648,11 +1657,11 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
 export const ambientMixerToolPlugin: ToolPlugin = {
   id: 'ambient_mixer',
-  name: 'Moodist Studio',
-  shortName: 'Moodist Studio',
+  name: 'Focus Studio',
+  shortName: 'Focus Studio',
   subtitle: '24 soundscapes, breathing, pomodoro, notepad, sleep fade & N-of-1',
   description:
-    'Complete Moodist Focus Studio with 24 procedural Web Audio soundscapes across 6 categories, guided breathing, standalone Pomodoro, scratchpad & to-do checklist, binaural beats, and N-of-1 trials.',
+    'Complete Focus Studio with 24 procedural Web Audio soundscapes across 6 categories, guided breathing, standalone Pomodoro, scratchpad & to-do checklist, binaural beats, and N-of-1 trials.',
   category: 'audio',
   icon: Headphones,
   defaultEnabled: false,

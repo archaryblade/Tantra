@@ -14,6 +14,7 @@ import {
   Unlock,
   XCircle,
 } from 'lucide-react';
+import { AppSelect } from '../components/ui.tsx';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { consumePendingOmrPaper } from '../lib/paperHub.ts';
@@ -569,18 +570,17 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
             placeholder={lang === 'si' ? 'ප්‍රශ්න පත්‍ර නාමය' : 'Paper title'}
             className="col-span-2 rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
           />
-          <select
+          <AppSelect
             value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-          >
-            {canonicalOptions.map((s) => (
-              <option key={s} value={s}>
-                {getSubjectLabelI18n(s, lang, s)}
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100">
+            onValueChange={setSubject}
+            ariaLabel={t('common.subject')}
+            className="w-full"
+            options={canonicalOptions.map((s) => ({
+              value: s,
+              label: getSubjectLabelI18n(s, lang, s),
+            }))}
+          />
+          <div className="app-field flex items-center rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100">
             <span className="mr-1.5 text-[11px] text-slate-500 shrink-0">
               {t('omr.questionsCount')}:
             </span>
@@ -602,27 +602,31 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
               className="w-full min-w-0 bg-transparent font-mono text-xs tabular-nums focus:outline-none"
             />
           </div>
-          <select
-            value={scheme.choiceCount}
-            onChange={(e) =>
-              setScheme((s) => ({ ...s, choiceCount: Number(e.target.value) === 4 ? 4 : 5 }))
+          <AppSelect
+            value={String(scheme.choiceCount)}
+            onValueChange={(val) =>
+              setScheme((s) => ({ ...s, choiceCount: Number(val) === 4 ? 4 : 5 }))
             }
-            className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-          >
-            <option value={5}>{lang === 'si' ? '1–5 (විකල්ප පහ)' : '1–5 (A–E)'}</option>
-            <option value={4}>{lang === 'si' ? '1–4 (විකල්ප හතර)' : '1–4 (A–D)'}</option>
-          </select>
-          <select
-            value={scheme.wrongMarks}
-            onChange={(e) =>
-              setScheme((s) => ({ ...s, wrongMarks: Number(e.target.value) }))
+            ariaLabel={lang === 'si' ? 'විකල්ප ගණන' : 'Choices'}
+            className="w-full font-mono"
+            options={[
+              { value: '5', label: lang === 'si' ? '1–5 (විකල්ප පහ)' : '1–5 (A–E)' },
+              { value: '4', label: lang === 'si' ? '1–4 (විකල්ප හතර)' : '1–4 (A–D)' },
+            ]}
+          />
+          <AppSelect
+            value={String(scheme.wrongMarks)}
+            onValueChange={(val) =>
+              setScheme((s) => ({ ...s, wrongMarks: Number(val) }))
             }
-            className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-          >
-            <option value={0}>{lang === 'si' ? 'වැරදි: 0' : 'Wrong: 0'}</option>
-            <option value={-0.25}>{lang === 'si' ? 'වැරදි: -0.25' : 'Wrong: -0.25'}</option>
-            <option value={-0.5}>{lang === 'si' ? 'වැරදි: -0.5' : 'Wrong: -0.5'}</option>
-          </select>
+            ariaLabel={lang === 'si' ? 'වැරදි ලකුණු' : 'Wrong marks'}
+            className="w-full font-mono"
+            options={[
+              { value: '0', label: lang === 'si' ? 'වැරදි: 0' : 'Wrong: 0' },
+              { value: '-0.25', label: lang === 'si' ? 'වැරදි: -0.25' : 'Wrong: -0.25' },
+              { value: '-0.5', label: lang === 'si' ? 'වැරදි: -0.5' : 'Wrong: -0.5' },
+            ]}
+          />
         </div>
 
         {showKeyBox && (

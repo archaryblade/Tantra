@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MathText } from '../components/MathText.tsx';
+import { AppSelect } from '../components/ui.tsx';
 import {
   canonicalizeSubjectName,
   getCanonicalSubjectOptions,
@@ -927,18 +928,16 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   </button>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <select
+                  <AppSelect
                     value={cardSubj}
-                    onChange={(e) => setCardSubj(e.target.value)}
-                    aria-label={t('common.subject')}
-                    className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    {canonicalOptionsWithGeneral.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {getSubjectLabelI18n(opt, lang, opt)}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setCardSubj}
+                    ariaLabel={t('common.subject')}
+                    className="w-full"
+                    options={canonicalOptionsWithGeneral.map((opt) => ({
+                      value: opt,
+                      label: getSubjectLabelI18n(opt, lang, opt),
+                    }))}
+                  />
                   <input
                     type="text"
                     placeholder={isSi ? 'ටැග් (විකල්ප, කොමාවෙන් වෙන් කරන්න)' : '#tags (optional, comma separated)'}

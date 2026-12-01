@@ -1,8 +1,10 @@
 import React, { useEffect, useId, useState } from 'react';
 import { motion } from 'motion/react';
-import { Dialog, Popover, Switch, Tabs } from 'radix-ui';
+import { Dialog, Popover, Select, Switch, Tabs } from 'radix-ui';
 import {
+  Check,
   ChevronDown,
+  ChevronUp,
   Compass,
   Flame,
   GraduationCap,
@@ -20,7 +22,7 @@ import type { UserProfile } from '../types.ts';
 import type { Language } from '../lib/i18n.ts';
 
 // -----------------------------------------------------------------------------
-// Radix UI Primitives (AppDialog, AppPopover, AppSwitch, AppTabs)
+// Radix UI Primitives (AppDialog, AppPopover, AppSelect, AppSwitch, AppTabs)
 // -----------------------------------------------------------------------------
 
 interface AppDialogProps {
@@ -120,6 +122,123 @@ export const AppPopover: React.FC<AppPopoverProps> = ({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+};
+
+export interface AppSelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+interface AppSelectProps {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: AppSelectOption[];
+  placeholder?: string;
+  ariaLabel?: string;
+  title?: string;
+  disabled?: boolean;
+  prefix?: React.ReactNode;
+  variant?: 'subtle' | 'panel' | 'inline';
+  size?: 'xs' | 'sm' | 'md';
+  align?: 'start' | 'center' | 'end';
+  className?: string;
+  contentClassName?: string;
+}
+
+const EMPTY_SELECT_SENTINEL = '__tantra_empty_opt__';
+
+export const AppSelect: React.FC<AppSelectProps> = ({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  ariaLabel,
+  title,
+  disabled = false,
+  prefix,
+  variant = 'subtle',
+  size = 'sm',
+  align = 'start',
+  className = '',
+  contentClassName = '',
+}) => {
+  const encodeVal = (v: string) => (v === '' ? EMPTY_SELECT_SENTINEL : v);
+  const decodeVal = (v: string) => (v === EMPTY_SELECT_SENTINEL ? '' : v);
+
+  const sizeCls =
+    size === 'xs'
+      ? 'h-7 px-2 text-[11px] gap-1'
+      : size === 'md'
+        ? 'min-h-9 px-3 py-2 text-sm gap-2'
+        : 'h-8 px-2.5 text-xs gap-1.5';
+
+  const variantCls =
+    variant === 'panel'
+      ? 'glass-panel text-slate-900 dark:text-slate-100'
+      : variant === 'inline'
+        ? 'bg-slate-900/[0.06] dark:bg-white/[0.06] border border-transparent text-slate-800 dark:text-slate-100 hover:bg-slate-900/[0.09] dark:hover:bg-white/[0.10]'
+        : 'glass-subtle text-slate-900 dark:text-slate-100';
+
+  return (
+    <Select.Root
+      value={encodeVal(value)}
+      onValueChange={(next) => onValueChange(decodeVal(next))}
+      disabled={disabled}
+    >
+      <Select.Trigger
+        aria-label={ariaLabel}
+        title={title}
+        className={`app-select-trigger inline-flex items-center justify-between rounded-lg font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50 ${sizeCls} ${variantCls} ${className}`}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left">
+          {prefix && (
+            <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {prefix}
+            </span>
+          )}
+          <span className="min-w-0 truncate">
+            <Select.Value placeholder={placeholder} />
+          </span>
+        </span>
+        <Select.Icon className="shrink-0 text-slate-500 dark:text-slate-400">
+          <ChevronDown className="h-3.5 w-3.5" />
+        </Select.Icon>
+      </Select.Trigger>
+
+      <Select.Portal>
+        <Select.Content
+          position="popper"
+          sideOffset={6}
+          align={align}
+          collisionPadding={12}
+          className={`app-select-content glass-panel z-[140] max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(92vw,360px)] overflow-hidden rounded-xl border border-slate-300/60 p-1 shadow-2xl dark:border-white/15 ${contentClassName}`}
+        >
+          <Select.ScrollUpButton className="flex h-5 cursor-default items-center justify-center text-slate-500 dark:text-slate-400">
+            <ChevronUp className="h-3.5 w-3.5" />
+          </Select.ScrollUpButton>
+          <Select.Viewport className="max-h-64 overflow-y-auto p-0.5">
+            {options.map((opt) => (
+              <Select.Item
+                key={opt.value === '' ? EMPTY_SELECT_SENTINEL : opt.value}
+                value={encodeVal(opt.value)}
+                disabled={opt.disabled}
+                className="app-select-item relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-40 dark:text-slate-100"
+              >
+                <Select.ItemText>{opt.label}</Select.ItemText>
+                <Select.ItemIndicator className="accent-text shrink-0">
+                  <Check className="h-3.5 w-3.5" />
+                </Select.ItemIndicator>
+              </Select.Item>
+            ))}
+          </Select.Viewport>
+          <Select.ScrollDownButton className="flex h-5 cursor-default items-center justify-center text-slate-500 dark:text-slate-400">
+            <ChevronDown className="h-3.5 w-3.5" />
+          </Select.ScrollDownButton>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
   );
 };
 

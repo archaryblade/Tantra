@@ -21,6 +21,7 @@ import { calcUnitStats, computeStats, getBlockEffectiveSec, isPaperBlock } from 
 import { getRankLabelI18n, getSubjectLabelI18n, useI18n, type Language } from '../lib/i18n.ts';
 import { AnimatedCircularProgressBar, MagicCard, NumberTicker } from './magicui.tsx';
 import { BlurText } from './reactbits.tsx';
+import { AppSelect } from './ui.tsx';
 
 interface ProgressViewProps {
   db: WorklogDB;
@@ -371,8 +372,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <span>
                   {t('planner.logged')}: {formatDurationSec(stats.totalSec)} · {t('planner.papersLogged')}:{' '}
-                  <NumberTicker value={stats.eqPapers} />/{stats.paperGoal} ({db.routineBlueprint?.paperYearStart ?? 2015}–
-                  {db.routineBlueprint?.paperYearEnd ?? 2025}) ·{' '}
+                  <NumberTicker value={stats.eqPapers} />/{stats.paperGoal} (
+                  {(db.routineBlueprint?.paperYearStart ?? 2015) > 1970
+                    ? t('progress.eraClassic')
+                    : `${db.routineBlueprint?.paperYearStart ?? 1970}–${db.routineBlueprint?.paperYearEnd ?? 2026}`}
+                  ) ·{' '}
                   {lang === 'si' ? 'මට්ටම' : 'Level'} {stats.level}/{stats.maxLevel} (
                   {getRankLabelI18n(stats.rank, lang)}) · {levelTag}{' '}
                   {db.routineBlueprint?.examYear || db.routineBlueprint?.targetExamDate?.slice(0, 4) || ''}
@@ -382,15 +386,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     type="button"
                     onClick={() => {
                       const curStart = db.routineBlueprint?.paperYearStart ?? 2015;
-                      const curEnd = db.routineBlueprint?.paperYearEnd ?? 2025;
-                      onUpdatePaperYears(curStart <= 1970 ? 2015 : 1970, Math.max(2025, curEnd));
+                      const curEnd = db.routineBlueprint?.paperYearEnd ?? 2026;
+                      onUpdatePaperYears(curStart <= 1970 ? 2015 : 1970, Math.max(2026, curEnd));
                     }}
                     title={t('progress.eraSelector')}
                     className="glass-subtle rounded-lg border border-transparent px-2 py-0.5 font-mono text-[11px] font-medium transition-all duration-200 hover:border-[var(--accent-primary)] hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
                   >
                     {(db.routineBlueprint?.paperYearStart ?? 2015) <= 1970
                       ? `${t('progress.eraAll')} ✓`
-                      : `+ ${t('progress.eraClassic')}`}
+                      : `+ ${t('progress.eraLegacy')}`}
                   </button>
                 )}
               </div>
@@ -533,20 +537,19 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-xs text-slate-600 dark:text-slate-300">
-                    {t('common.subject')}
-                    <select
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    <div className="mb-1">{t('common.subject')}</div>
+                    <AppSelect
                       value={newClassSubjectLabel}
-                      onChange={(e) => setNewClassSubjectLabel(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                    >
-                      {subjectOptions.map((s) => (
-                        <option key={s} value={s}>
-                          {getSubjectLabelI18n(s, lang, s)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onValueChange={setNewClassSubjectLabel}
+                      ariaLabel={t('common.subject')}
+                      className="w-full"
+                      options={subjectOptions.map((s) => ({
+                        value: s,
+                        label: getSubjectLabelI18n(s, lang, s),
+                      }))}
+                    />
+                  </div>
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"

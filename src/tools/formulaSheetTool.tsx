@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MathText } from '../components/MathText.tsx';
+import { AppSelect } from '../components/ui.tsx';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import {
@@ -814,18 +815,16 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       required
                       className="sm:col-span-2 rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
-                    <select
+                    <AppSelect
                       value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      aria-label={t('common.subject')}
-                      className="rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                    >
-                      {canonicalOptions.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {getSubjectLabelI18n(opt, lang, opt)}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setSubject}
+                      ariaLabel={t('common.subject')}
+                      className="w-full"
+                      options={canonicalOptions.map((opt) => ({
+                        value: opt,
+                        label: getSubjectLabelI18n(opt, lang, opt),
+                      }))}
+                    />
                     <input
                       type="text"
                       placeholder={isSi ? 'ටැග් (කොමාවෙන් වෙන් කරන්න)' : '#tags (comma separated)'}
@@ -1012,20 +1011,20 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               <span className="font-semibold text-slate-800 dark:text-slate-200">
                 {isSi ? 'ඒකක සහිත ගණක යන්ත්‍රය' : 'Unit-Aware Calculator'}
               </span>
-              <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                 <span>{isSi ? 'සැලකිය යුතු අංක' : 'Sig Figs'}</span>
-                <select
-                  value={sigFigs}
-                  onChange={(e) => setSigFigs(Number(e.target.value))}
-                  className="glass-subtle rounded px-2 py-1 font-mono text-xs text-slate-900 dark:text-slate-100"
-                >
-                  {[2, 3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {isSi ? `${n} අංක` : `${n} sf`}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <AppSelect
+                  value={String(sigFigs)}
+                  onValueChange={(val) => setSigFigs(Number(val))}
+                  ariaLabel={isSi ? 'සැලකිය යුතු අංක' : 'Sig Figs'}
+                  size="xs"
+                  className="font-mono"
+                  options={[2, 3, 4, 5, 6].map((n) => ({
+                    value: String(n),
+                    label: isSi ? `${n} අංක` : `${n} sf`,
+                  }))}
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1039,23 +1038,23 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       isTarget ? 'ring-1 ring-[var(--accent-primary)]' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-slate-800 dark:text-slate-100">
                         <MathText text={`$${v.latex}$`} /> · {v.label}
                       </span>
-                      <select
+                      <AppSelect
                         value={unitVal}
-                        onChange={(e) =>
-                          setSelectedUnits((prev) => ({ ...prev, [v.symbol]: e.target.value }))
+                        onValueChange={(val) =>
+                          setSelectedUnits((prev) => ({ ...prev, [v.symbol]: val }))
                         }
-                        className="rounded border border-slate-300/60 bg-white/80 px-1.5 py-0.5 font-mono text-[11px] dark:border-white/15 dark:bg-slate-950/60"
-                      >
-                        {v.units.map((u) => (
-                          <option key={u.label} value={u.label}>
-                            {u.label}
-                          </option>
-                        ))}
-                      </select>
+                        ariaLabel={`${v.label} unit`}
+                        size="xs"
+                        className="font-mono"
+                        options={v.units.map((u) => ({
+                          value: u.label,
+                          label: u.label,
+                        }))}
+                      />
                     </div>
                     {isTarget ? (
                       <div className="rounded-lg bg-[var(--accent-soft)] px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">

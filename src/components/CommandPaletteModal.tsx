@@ -247,7 +247,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         id: 'nav_syllabus',
         group: grpNav,
         title: t('syllabus.title'),
-        subtitle: isSi ? 'ඒකක ප්‍රගතිය සහ 1970–2025 පසුගිය ප්‍රශ්න පත්‍ර ලකුණු' : 'Unit mastery checklist & past-paper score tracker',
+        subtitle: isSi ? 'ඒකක ප්‍රගතිය සහ 1970–2026 පසුගිය ප්‍රශ්න පත්‍ර ලකුණු' : 'Unit mastery checklist & past-paper score tracker',
         keywords: 'syllabus units past papers marks',
         icon: BookOpen,
         run: () => {

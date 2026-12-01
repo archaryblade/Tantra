@@ -13,17 +13,20 @@ const ALLOWED_EXT_RE = /\.(pdf|png|jpe?g|webp)$/i;
 
 app.setName(APP_NAME);
 
-if (process.platform === 'linux' && process.env.APPIMAGE && !app.commandLine.hasSwitch('no-sandbox')) {
-  let usernsEnabled = true;
-  try {
-    const val = fs.readFileSync('/proc/sys/kernel/unprivileged_userns_clone', 'utf-8').trim();
-    if (val === '0') usernsEnabled = false;
-  } catch {
-    // Some AppArmor/container kernels (e.g. Ubuntu 24.04+) block Electron's setuid sandbox inside FUSE AppImage mounts
-    usernsEnabled = false;
-  }
-  if (!usernsEnabled) {
-    app.commandLine.appendSwitch('no-sandbox');
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('disable-dev-shm-usage');
+  if (process.env.APPIMAGE && !app.commandLine.hasSwitch('no-sandbox')) {
+    let usernsEnabled = true;
+    try {
+      const val = fs.readFileSync('/proc/sys/kernel/unprivileged_userns_clone', 'utf-8').trim();
+      if (val === '0') usernsEnabled = false;
+    } catch {
+      // Some AppArmor/container kernels (e.g. Ubuntu 24.04+) block Electron's setuid sandbox inside FUSE AppImage mounts
+      usernsEnabled = false;
+    }
+    if (!usernsEnabled) {
+      app.commandLine.appendSwitch('no-sandbox');
+    }
   }
 }
 
@@ -44,11 +47,11 @@ function resolveWindowIcon() {
   const candidates = app.isPackaged
     ? [
         path.join(process.resourcesPath, 'app-runtime', 'icon.png'),
-        path.join(process.resourcesPath, 'app-runtime', 'public', 'assets', 'aistudio', 'main_logo_14281a03.png'),
+        path.join(process.resourcesPath, 'app-runtime', 'public', 'assets', 'aistudio', 'logo_dfc8bc7e.png'),
       ]
     : [
         path.resolve(__dirname, '..', 'build', 'icon.png'),
-        path.resolve(__dirname, '..', 'public', 'assets', 'aistudio', 'main_logo_14281a03.png'),
+        path.resolve(__dirname, '..', 'public', 'assets', 'aistudio', 'logo_dfc8bc7e.png'),
       ];
   for (const p of candidates) {
     if (fs.existsSync(p)) {

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { MathText } from '../components/MathText.tsx';
+import { AppSelect } from '../components/ui.tsx';
 import { BUILTIN_FSRS_CARDS, fsrsRetrievability } from '../lib/practiceEngine.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import type { FormulaCard, FsrsCard } from '../types.ts';
@@ -695,16 +696,17 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 {label}
               </button>
             ))}
-            <select
-              value={strokeWidth}
-              onChange={(e) => setStrokeWidth(Number(e.target.value))}
-              aria-label={isSi ? 'රේඛා ඝනකම' : 'Stroke size'}
-              className="glass-subtle rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200"
-            >
-              <option value={2}>{isSi ? 'සිහින් (2)' : 'Thin (2px)'}</option>
-              <option value={3}>{isSi ? 'මධ්‍යම (3)' : 'Med (3px)'}</option>
-              <option value={6}>{isSi ? 'ඝන (6)' : 'Thick (6px)'}</option>
-            </select>
+            <AppSelect
+              value={String(strokeWidth)}
+              onValueChange={(val) => setStrokeWidth(Number(val))}
+              ariaLabel={isSi ? 'රේඛා ඝනකම' : 'Stroke size'}
+              className="font-mono"
+              options={[
+                { value: '2', label: isSi ? 'සිහින් (2)' : 'Thin (2px)' },
+                { value: '3', label: isSi ? 'මධ්‍යම (3)' : 'Med (3px)' },
+                { value: '6', label: isSi ? 'ඝන (6)' : 'Thick (6px)' },
+              ]}
+            />
           </div>
         ) : (
           <div className="space-y-2 border-t border-slate-200/60 pt-3 dark:border-white/10">
@@ -803,15 +805,15 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </button>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
-              <label className="space-y-1">
+              <div className="space-y-1">
                 <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                   <BookOpen className="h-3 w-3" />{' '}
                   {isSi ? 'සූත්‍ර කාඩ්පත සම්බන්ධ කරන්න' : 'Link Formula Card'}
                 </span>
-                <select
+                <AppSelect
                   value={selectedNode.linkedFormulaId || ''}
-                  onChange={(e) => {
-                    const fId = e.target.value || undefined;
+                  onValueChange={(val) => {
+                    const fId = val || undefined;
                     commitScene((prev) => ({
                       ...prev,
                       nodes: prev.nodes.map((n) =>
@@ -819,28 +821,29 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       ),
                     }));
                   }}
-                  className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                >
-                  <option value="">{t('common.none')}</option>
-                  {allFormulas.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {getSubjectLabelI18n(f.subject, lang, f.subject)}: {f.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  ariaLabel={isSi ? 'සූත්‍ර කාඩ්පත සම්බන්ධ කරන්න' : 'Link Formula Card'}
+                  className="w-full"
+                  options={[
+                    { value: '', label: t('common.none') },
+                    ...allFormulas.map((f) => ({
+                      value: f.id,
+                      label: `${getSubjectLabelI18n(f.subject, lang, f.subject)}: ${f.title}`,
+                    })),
+                  ]}
+                />
+              </div>
 
-              <label className="space-y-1">
+              <div className="space-y-1">
                 <span className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                   <Layers className="h-3 w-3" />{' '}
                   {isSi
                     ? 'මතක කාඩ්පත සම්බන්ධ කරන්න (මතක වළල්ල)'
                     : 'Link FSRS Card (retrievability ring)'}
                 </span>
-                <select
+                <AppSelect
                   value={selectedNode.linkedCardId || ''}
-                  onChange={(e) => {
-                    const cId = e.target.value || undefined;
+                  onValueChange={(val) => {
+                    const cId = val || undefined;
                     commitScene((prev) => ({
                       ...prev,
                       nodes: prev.nodes.map((n) =>
@@ -848,16 +851,17 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       ),
                     }));
                   }}
-                  className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                >
-                  <option value="">{t('common.none')}</option>
-                  {allFsrsCards.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {getSubjectLabelI18n(c.subject, lang, c.subject)}: {c.front.slice(0, 44)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  ariaLabel={isSi ? 'මතක කාඩ්පත සම්බන්ධ කරන්න' : 'Link FSRS Card'}
+                  className="w-full"
+                  options={[
+                    { value: '', label: t('common.none') },
+                    ...allFsrsCards.map((c) => ({
+                      value: c.id,
+                      label: `${getSubjectLabelI18n(c.subject, lang, c.subject)}: ${c.front.slice(0, 44)}`,
+                    })),
+                  ]}
+                />
+              </div>
             </div>
 
             {(linkedFormula || linkedCard) && (

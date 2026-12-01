@@ -41,6 +41,7 @@ import type {
   ClockFormatPreset,
   CornerRadiusPreset,
   CursorStyleId,
+  CustomGlowItem,
   DockScope,
   FocusMode,
   FontPresetId,
@@ -62,10 +63,12 @@ import {
   INTERFACE_STYLES,
   THEMES,
   WALLPAPERS,
+  buildStarterW3cTokensJson,
   getAccentMetaI18n,
   getInterfaceStyleMetaI18n,
   getThemeMetaI18n,
   getWallpaperMetaI18n,
+  parseW3cTokensJson,
 } from '../lib/themes.ts';
 import { TOOL_PLUGINS } from '../tools/index.ts';
 import {
@@ -83,7 +86,7 @@ import {
   saveLocalVideoFiles,
 } from '../lib/videoStore.ts';
 import { type I18nKey, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
-import { AppSwitch } from './ui.tsx';
+import { AppSelect, AppSwitch } from './ui.tsx';
 
 interface SettingsDrawerProps {
   appearance: UiAppearanceSettings;
@@ -155,8 +158,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [eventLogEntries, setEventLogEntries] = useState<EventLogEntry[]>(() => getEventLog());
   const [eventCategoryFilter, setEventCategoryFilter] = useState<'all' | EventLogCategory>('all');
   const [copiedEvents, setCopiedEvents] = useState(false);
+  const [tokensFileError, setTokensFileError] = useState<string | null>(null);
+  const [newGlowColor, setNewGlowColor] = useState('#3b82f6');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const tokensFileInputRef = useRef<HTMLInputElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -258,6 +264,43 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       videoPlaylist: [],
       activeVideoId: '',
     });
+  };
+
+  const handleUploadTokensFile = async (file: File | null) => {
+    if (!file) return;
+    setTokensFileError(null);
+    try {
+      const text = await file.text();
+      const rawJson = JSON.parse(text) as unknown;
+      const parsed = parseW3cTokensJson(rawJson, file.name);
+      if (!parsed.ok) {
+        setTokensFileError(parsed.error);
+        return;
+      }
+      onUpdateAppearance({
+        interfaceStyle: 'custom',
+        customVisualTokens: parsed.tokens,
+      });
+    } catch (err) {
+      setTokensFileError(
+        isSi
+          ? `වලංගු JSON ගොනුවක් නොවේ: ${String(err)}`
+          : `Invalid .tokens.json file: ${String(err)}`
+      );
+    } finally {
+      if (tokensFileInputRef.current) tokensFileInputRef.current.value = '';
+    }
+  };
+
+  const handleDownloadStarterTokens = () => {
+    const content = buildStarterW3cTokensJson();
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'layout.tokens.json';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   useEffect(() => {
@@ -935,12 +978,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
           {section === 'themes' && (
             <>
-              {/* Interface Style Selector */}
+              {/* Visual Style Selector */}
               <div>
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <LayoutTemplate className="h-4 w-4 accent-text" />
-                    <span>{isSi ? 'අතුරුමුහුණත් ශෛලිය' : 'Interface Style'}</span>
+                    <span>{isSi ? 'දෘශ්‍ය ශෛලිය' : 'Visual Style'}</span>
                   </div>
                   <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                     {INTERFACE_STYLES.length} {isSi ? 'විකල්ප' : 'styles'}
@@ -976,6 +1019,376 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Custom W3C Design Tokens (.tokens.json) Upload Panel */}
+                {(appearance.interfaceStyle === 'custom' || appearance.customVisualTokens) && (
+                  <div className="glass-subtle mt-3 rounded-xl border p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {isSi
+                            ? 'W3C Design Tokens (.tokens.json)'
+                            : 'W3C Design Tokens (.tokens.json)'}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {isSi
+                            ? 'W3C Format ($value / $type) පිරිසැලසුම් ගොනුවක් උඩුගත කර වර්ණ, වටකුරු බව, බොඳවීම හා අකුරු යොදන්න.'
+                            : 'Upload a W3C Design Tokens JSON file ($value / $type) to customize surfaces, radius, blur, shadows, accent & fonts.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          ref={tokensFileInputRef}
+                          type="file"
+                          accept=".json,.tokens.json,application/json"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] || null;
+                            void handleUploadTokensFile(file);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => tokensFileInputRef.current?.click()}
+                          className="accent-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>{isSi ? '.tokens.json උඩුගත කරන්න' : 'Upload .tokens.json'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadStarterTokens}
+                          className="glass-panel inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200 whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{isSi ? 'ආදර්ශ ගොනුව' : 'Starter Template'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {tokensFileError && (
+                      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-300">
+                        {tokensFileError}
+                      </div>
+                    )}
+
+                    {appearance.customVisualTokens ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/60 bg-white/40 px-3 py-2 text-xs dark:border-white/10 dark:bg-black/20">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex items-center gap-1 shrink-0">
+                            {appearance.customVisualTokens.bgCanvas && (
+                              <span
+                                className="h-3 w-3 rounded-full border border-white/30"
+                                title={`canvas: ${appearance.customVisualTokens.bgCanvas}`}
+                                style={{ background: appearance.customVisualTokens.bgCanvas }}
+                              />
+                            )}
+                            {appearance.customVisualTokens.glassSurface && (
+                              <span
+                                className="h-3 w-3 rounded-full border border-white/30"
+                                title={`surface: ${appearance.customVisualTokens.glassSurface}`}
+                                style={{ background: appearance.customVisualTokens.glassSurface }}
+                              />
+                            )}
+                            {appearance.customVisualTokens.accentPrimary && (
+                              <span
+                                className="h-3 w-3 rounded-full border border-white/30"
+                                title={`accent: ${appearance.customVisualTokens.accentPrimary}`}
+                                style={{ background: appearance.customVisualTokens.accentPrimary }}
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                              {appearance.customVisualTokens.fileName}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {appearance.customVisualTokens.tokenCount} tokens
+                              {appearance.customVisualTokens.glassRadius
+                                ? ` · r=${appearance.customVisualTokens.glassRadius}`
+                                : ''}
+                              {appearance.customVisualTokens.glassBlur
+                                ? ` · blur=${appearance.customVisualTokens.glassBlur}`
+                                : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {appearance.interfaceStyle !== 'custom' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateAppearance({ interfaceStyle: 'custom' })}
+                              className="text-[11px] font-semibold accent-text hover:underline"
+                            >
+                              {isSi ? 'යොදන්න' : 'Apply'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTokensFileError(null);
+                              onUpdateAppearance({
+                                customVisualTokens: undefined,
+                                interfaceStyle:
+                                  appearance.interfaceStyle === 'custom'
+                                    ? 'default'
+                                    : appearance.interfaceStyle,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-rose-500 hover:underline"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>{t('common.clear')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isSi
+                          ? 'තවම .tokens.json ගොනුවක් උඩුගත කර නැත. "Starter Template" බාගත කර හෝ ඔබේ ගොනුව උඩුගත කරන්න.'
+                          : 'No token file loaded yet. Upload your .tokens.json file or download the starter template.'}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Manual Ambient Color Glows Builder */}
+                {(() => {
+                  const glows = appearance.customGlows || [];
+                  const maxGlows = 8;
+                  const presetColors = [
+                    '#3b82f6',
+                    '#10b981',
+                    '#8b5cf6',
+                    '#f43f5e',
+                    '#f59e0b',
+                    '#06b6d4',
+                    '#ec4899',
+                    '#84cc16',
+                  ];
+                  const addGlow = (color: string) => {
+                    if (glows.length >= maxGlows) return;
+                    const idx = glows.length;
+                    const defaultSpots = [
+                      { x: 18, y: 22, size: 54 },
+                      { x: 82, y: 28, size: 52 },
+                      { x: 52, y: 78, size: 58 },
+                      { x: 24, y: 74, size: 48 },
+                      { x: 76, y: 76, size: 50 },
+                      { x: 50, y: 20, size: 46 },
+                      { x: 12, y: 50, size: 48 },
+                      { x: 88, y: 52, size: 48 },
+                    ];
+                    const spot = defaultSpots[idx % defaultSpots.length];
+                    const next: CustomGlowItem = {
+                      id: `glow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+                      color,
+                      opacity: 42,
+                      size: spot.size,
+                      x: spot.x,
+                      y: spot.y,
+                    };
+                    onUpdateAppearance({ customGlows: [...glows, next] });
+                  };
+                  const updateGlow = (id: string, patch: Partial<CustomGlowItem>) => {
+                    onUpdateAppearance({
+                      customGlows: glows.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+                    });
+                  };
+                  const removeGlow = (id: string) => {
+                    onUpdateAppearance({
+                      customGlows: glows.filter((g) => g.id !== id),
+                    });
+                  };
+                  const addTrio = () => {
+                    onUpdateAppearance({
+                      customGlows: [
+                        { id: `glow_${Date.now().toString(36)}_1`, color: '#3b82f6', opacity: 42, size: 56, x: 18, y: 20 },
+                        { id: `glow_${Date.now().toString(36)}_2`, color: '#8b5cf6', opacity: 38, size: 54, x: 82, y: 26 },
+                        { id: `glow_${Date.now().toString(36)}_3`, color: '#06b6d4', opacity: 34, size: 58, x: 52, y: 80 },
+                      ],
+                    });
+                  };
+
+                  return (
+                    <div className="glass-subtle mt-3 rounded-xl border p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            <Sparkles className="h-3.5 w-3.5 accent-text" />
+                            <span>{isSi ? 'පසුබිම් වර්ණ දීප්ති (Ambient Glows)' : 'Ambient Color Glows'}</span>
+                            <span className="font-mono text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                              {glows.length}/{maxGlows}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {isSi
+                              ? 'ඕනෑම දෘශ්‍ය ශෛලියක් පිටුපසින් අභිරුචි වර්ණ දීප්ති බෝල එක් කර පිහිටීම හා ප්‍රමාණය සකසන්න.'
+                              : 'Add manual colored glow blobs behind panels in any visual style and tune position, size, and intensity.'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={addTrio}
+                            className="glass-panel rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:brightness-110 dark:text-slate-200 whitespace-nowrap"
+                          >
+                            {isSi ? 'ත්‍රිත්ව පෙරසැකසුම' : 'Add Trio'}
+                          </button>
+                          {glows.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateAppearance({ customGlows: [] })}
+                              className="glass-panel rounded-lg px-2.5 py-1 text-[11px] font-medium text-rose-500 hover:brightness-110 whitespace-nowrap"
+                            >
+                              {t('common.clear')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Quick Color Palette + Custom Picker */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {presetColors.map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              disabled={glows.length >= maxGlows}
+                              onClick={() => addGlow(hex)}
+                              title={isSi ? `${hex} දීප්තිය එක් කරන්න` : `Add ${hex} glow`}
+                              aria-label={`Add ${hex} glow`}
+                              className="h-6 w-6 rounded-full border border-white/40 shadow-xs transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-40"
+                              style={{
+                                background: hex,
+                                boxShadow: `0 0 10px ${hex}66`,
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5 pl-1">
+                          <input
+                            type="color"
+                            value={newGlowColor}
+                            onChange={(e) => setNewGlowColor(e.target.value)}
+                            aria-label={isSi ? 'අභිරුචි දීප්ති වර්ණය' : 'Custom glow color'}
+                            className="h-7 w-8 cursor-pointer rounded border border-slate-300/60 bg-transparent p-0.5 dark:border-white/15"
+                          />
+                          <button
+                            type="button"
+                            disabled={glows.length >= maxGlows}
+                            onClick={() => addGlow(newGlowColor)}
+                            className="accent-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>{isSi ? 'දීප්තියක් එක් කරන්න' : 'Add Glow'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Active Glows List */}
+                      {glows.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {glows.map((glow, idx) => (
+                            <div
+                              key={glow.id}
+                              className="rounded-xl border border-slate-200/60 bg-white/40 p-2.5 dark:border-white/10 dark:bg-black/20"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="color"
+                                    value={glow.color}
+                                    onChange={(e) => updateGlow(glow.id, { color: e.target.value })}
+                                    aria-label={isSi ? `දීප්තිය ${idx + 1} වර්ණය` : `Glow ${idx + 1} color`}
+                                    className="h-6 w-7 cursor-pointer rounded border border-slate-300/60 bg-transparent p-0.5 dark:border-white/15"
+                                  />
+                                  <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                                    #{idx + 1} · {glow.color.toUpperCase()}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeGlow(glow.id)}
+                                  aria-label={isSi ? `දීප්තිය ${idx + 1} ඉවත් කරන්න` : `Remove glow ${idx + 1}`}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
+                                <label className="text-[10px] text-slate-600 dark:text-slate-300">
+                                  <div className="flex justify-between font-mono tabular-nums">
+                                    <span>{isSi ? 'තීව්‍රතාව' : 'Opacity'}</span>
+                                    <span>{glow.opacity}%</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={10}
+                                    max={80}
+                                    value={glow.opacity}
+                                    onChange={(e) =>
+                                      updateGlow(glow.id, { opacity: Number(e.target.value) })
+                                    }
+                                    className="mt-1 w-full"
+                                  />
+                                </label>
+                                <label className="text-[10px] text-slate-600 dark:text-slate-300">
+                                  <div className="flex justify-between font-mono tabular-nums">
+                                    <span>{isSi ? 'ප්‍රමාණය' : 'Size'}</span>
+                                    <span>{glow.size}%</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={25}
+                                    max={90}
+                                    value={glow.size}
+                                    onChange={(e) =>
+                                      updateGlow(glow.id, { size: Number(e.target.value) })
+                                    }
+                                    className="mt-1 w-full"
+                                  />
+                                </label>
+                                <label className="text-[10px] text-slate-600 dark:text-slate-300">
+                                  <div className="flex justify-between font-mono tabular-nums">
+                                    <span>X</span>
+                                    <span>{glow.x}%</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={5}
+                                    max={95}
+                                    value={glow.x}
+                                    onChange={(e) =>
+                                      updateGlow(glow.id, { x: Number(e.target.value) })
+                                    }
+                                    className="mt-1 w-full"
+                                  />
+                                </label>
+                                <label className="text-[10px] text-slate-600 dark:text-slate-300">
+                                  <div className="flex justify-between font-mono tabular-nums">
+                                    <span>Y</span>
+                                    <span>{glow.y}%</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={5}
+                                    max={95}
+                                    value={glow.y}
+                                    onChange={(e) =>
+                                      updateGlow(glow.id, { y: Number(e.target.value) })
+                                    }
+                                    className="mt-1 w-full"
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* One-Click Mood Presets */}
@@ -1024,9 +1437,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       {
                         id: 'minimal',
                         label: isSi ? 'සරල තීන්ත' : 'Minimal Ink',
-                        sub: isSi ? 'නෝර්ඩ් · ඒකවර්ණ මැට්' : 'Nord · Solid matte',
+                        sub: isSi ? 'ඒකවර්ණ · සරල මැට්' : 'Mono Ink · Clean matte',
                         patch: {
-                          interfaceStyle: 'swiss_editorial' as InterfaceStyleId,
+                          interfaceStyle: 'mono_ink' as InterfaceStyleId,
                           themeId: 'nord' as ThemeId,
                           accentId: 'cyan' as AccentId,
                           customAccentHex: '',
@@ -2664,25 +3077,27 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     <div className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t('settings.sleepCutoff')}
                     </div>
-                    <select
-                      value={db.sleepCutoffMin ?? 1380}
-                      onChange={(e) =>
-                        onUpdateWorkspaceDefaults({ sleepCutoffMin: Number(e.target.value) })
+                    <AppSelect
+                      value={String(db.sleepCutoffMin ?? 1380)}
+                      onValueChange={(val) =>
+                        onUpdateWorkspaceDefaults({ sleepCutoffMin: Number(val) })
                       }
-                      className="glass-subtle w-full rounded-lg px-3 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200"
-                    >
-                      <option value={1320}>{isSi ? 'රාත්‍රී 10:00' : '10:00 PM'}</option>
-                      <option value={1350}>{isSi ? 'රාත්‍රී 10:30' : '10:30 PM'}</option>
-                      <option value={1380}>{isSi ? 'රාත්‍රී 11:00' : '11:00 PM'}</option>
-                      <option value={1410}>{isSi ? 'රාත්‍රී 11:30' : '11:30 PM'}</option>
-                      <option value={1440}>{isSi ? 'මධ්‍යම රාත්‍රී 12:00' : '12:00 AM'}</option>
-                      <option value={1500}>{isSi ? 'පෙ.ව. 01:00' : '01:00 AM'}</option>
-                      <option value={1560}>{isSi ? 'පෙ.ව. 02:00' : '02:00 AM'}</option>
-                      <option value={1590}>{isSi ? 'පෙ.ව. 02:30' : '02:30 AM'}</option>
-                      <option value={1620}>{isSi ? 'පෙ.ව. 03:00' : '03:00 AM'}</option>
-                      <option value={1650}>{isSi ? 'පෙ.ව. 03:30' : '03:30 AM'}</option>
-                      <option value={1680}>{isSi ? 'පෙ.ව. 04:00' : '04:00 AM'}</option>
-                    </select>
+                      ariaLabel={t('settings.sleepCutoff')}
+                      className="w-full font-mono"
+                      options={[
+                        { value: '1320', label: isSi ? 'රාත්‍රී 10:00' : '10:00 PM' },
+                        { value: '1350', label: isSi ? 'රාත්‍රී 10:30' : '10:30 PM' },
+                        { value: '1380', label: isSi ? 'රාත්‍රී 11:00' : '11:00 PM' },
+                        { value: '1410', label: isSi ? 'රාත්‍රී 11:30' : '11:30 PM' },
+                        { value: '1440', label: isSi ? 'මධ්‍යම රාත්‍රී 12:00' : '12:00 AM' },
+                        { value: '1500', label: isSi ? 'පෙ.ව. 01:00' : '01:00 AM' },
+                        { value: '1560', label: isSi ? 'පෙ.ව. 02:00' : '02:00 AM' },
+                        { value: '1590', label: isSi ? 'පෙ.ව. 02:30' : '02:30 AM' },
+                        { value: '1620', label: isSi ? 'පෙ.ව. 03:00' : '03:00 AM' },
+                        { value: '1650', label: isSi ? 'පෙ.ව. 03:30' : '03:30 AM' },
+                        { value: '1680', label: isSi ? 'පෙ.ව. 04:00' : '04:00 AM' },
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
@@ -2701,30 +3116,35 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
 
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <select
+                  <AppSelect
                     value={resetTarget}
-                    onChange={(e) => {
-                      setResetTarget(e.target.value as 'logs' | 'plans' | 'seed');
+                    onValueChange={(val) => {
+                      setResetTarget(val as 'logs' | 'plans' | 'seed');
                       setConfirmReset(false);
                     }}
-                    className="glass-subtle flex-1 rounded-lg px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100"
-                  >
-                    <option value="logs">
-                      {isSi
-                        ? 'සියලු වාර්තා මකන්න (ඉතිහාසය හා ලකුණු — සැලසුම් තබාගන්න)'
-                        : 'Reset All Logs (history, XP, marks & paper classes — keep plans)'}
-                    </option>
-                    <option value="plans">
-                      {isSi
-                        ? 'සියලු සැලසුම් යළි සකසන්න (කාල සටහන් හා වේග සැලසුම් — වාර්තා තබාගන්න)'
-                        : 'Reset All Plans (schedules & exam sprints — keep logs)'}
-                    </option>
-                    <option value="seed">
-                      {isSi
-                        ? 'සියල්ල මකා මුල් හිස් තත්ත්වයට යළි සකසන්න (දත්ත, සැලසුම් හා විෂය නිර්දේශ)'
-                        : 'Full Reset to Blank Default (wipe all data, plans & syllabus)'}
-                    </option>
-                  </select>
+                    ariaLabel={isSi ? 'යළි සැකසීමේ විකල්පය' : 'Reset target'}
+                    className="min-w-0 flex-1"
+                    options={[
+                      {
+                        value: 'logs',
+                        label: isSi
+                          ? 'සියලු වාර්තා මකන්න (ඉතිහාසය හා ලකුණු — සැලසුම් තබාගන්න)'
+                          : 'Reset All Logs (history, XP, marks & paper classes — keep plans)',
+                      },
+                      {
+                        value: 'plans',
+                        label: isSi
+                          ? 'සියලු සැලසුම් යළි සකසන්න (කාල සටහන් හා වේග සැලසුම් — වාර්තා තබාගන්න)'
+                          : 'Reset All Plans (schedules & exam sprints — keep logs)',
+                      },
+                      {
+                        value: 'seed',
+                        label: isSi
+                          ? 'සියල්ල මකා මුල් හිස් තත්ත්වයට යළි සකසන්න (දත්ත, සැලසුම් හා විෂය නිර්දේශ)'
+                          : 'Full Reset to Blank Default (wipe all data, plans & syllabus)',
+                      },
+                    ]}
+                  />
 
                   {confirmReset ? (
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -2927,20 +3347,24 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <select
+                    <AppSelect
                       value={eventCategoryFilter}
-                      onChange={(e) => setEventCategoryFilter(e.target.value as 'all' | EventLogCategory)}
-                      aria-label={isSi ? 'සිදුවීම් ප්‍රවර්ගය පෙරන්න' : 'Filter event log category'}
-                      className="glass-panel rounded-lg px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100"
-                    >
-                      <option value="all">{t('common.all')}</option>
-                      <option value="planner">{t('nav.planner')}</option>
-                      <option value="tools">{t('nav.tools')}</option>
-                      <option value="room">{t('nav.studyRoom')}</option>
-                      <option value="exam">{isSi ? 'විභාග' : 'Exams'}</option>
-                      <option value="security">{isSi ? 'ආරක්ෂාව' : 'Security'}</option>
-                      <option value="system">{isSi ? 'පද්ධතිය' : 'System'}</option>
-                    </select>
+                      onValueChange={(val) =>
+                        setEventCategoryFilter(val as 'all' | EventLogCategory)
+                      }
+                      ariaLabel={isSi ? 'සිදුවීම් ප්‍රවර්ගය පෙරන්න' : 'Filter event log category'}
+                      variant="panel"
+                      size="xs"
+                      options={[
+                        { value: 'all', label: t('common.all') },
+                        { value: 'planner', label: t('nav.planner') },
+                        { value: 'tools', label: t('nav.tools') },
+                        { value: 'room', label: t('nav.studyRoom') },
+                        { value: 'exam', label: isSi ? 'විභාග' : 'Exams' },
+                        { value: 'security', label: isSi ? 'ආරක්ෂාව' : 'Security' },
+                        { value: 'system', label: isSi ? 'පද්ධතිය' : 'System' },
+                      ]}
+                    />
                     <button
                       type="button"
                       onClick={() => {

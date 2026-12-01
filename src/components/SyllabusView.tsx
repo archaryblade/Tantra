@@ -326,17 +326,17 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                 {(() => {
                   const yrs = getConfiguredPaperYears(db);
                   const curStart = yrs[yrs.length - 1] ?? 2015;
-                  const curEnd = yrs[0] ?? 2025;
+                  const curEnd = yrs[0] ?? 2026;
                   return (
                     <>
                       <span>
-                        {curStart}–{curEnd} ·
+                        {curStart > 1970 ? t('syllabus.range2015_2025') : `${curStart}–${curEnd}`} ·
                       </span>
                       {onUpdatePaperYears && (
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdatePaperYears(curStart <= 1970 ? 2015 : 1970, Math.max(2025, curEnd))
+                            onUpdatePaperYears(curStart <= 1970 ? 2015 : 1970, Math.max(2026, curEnd))
                           }
                           className="glass-subtle rounded-lg border border-transparent px-2 py-0.5 text-[11px] font-medium transition-all duration-200 hover:border-[var(--accent-primary)] whitespace-nowrap"
                           title={t('syllabus.paperRange')}

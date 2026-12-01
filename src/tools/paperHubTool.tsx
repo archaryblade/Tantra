@@ -42,6 +42,7 @@ import {
 } from '../lib/paperHub.ts';
 import { getBlockEffectiveSec } from '../lib/xp.ts';
 import type { FsrsCard, MistakeEntry, PaperAttemptRecord, PaperQuestionLog } from '../types.ts';
+import { AppSelect } from '../components/ui.tsx';
 import { OmrSheetWorkspace } from './omrSheetTool.tsx';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
@@ -945,39 +946,41 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     className="w-full rounded-xl border border-slate-300/70 bg-white/80 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
                 </div>
-                <select
+                <AppSelect
                   value={subjectFilter}
-                  onChange={(e) => setSubjectFilter(e.target.value)}
-                  className="glass-subtle rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100"
-                >
-                  <option value="All">{t('syllabus.allSubjects')}</option>
-                  {canonicalSubjects.map((s) => (
-                    <option key={s} value={s}>
-                      {getSubjectLabelI18n(s, lang, s)}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  onValueChange={setSubjectFilter}
+                  ariaLabel={t('common.subject')}
+                  options={[
+                    { value: 'All', label: t('syllabus.allSubjects') },
+                    ...canonicalSubjects.map((s) => ({
+                      value: s,
+                      label: getSubjectLabelI18n(s, lang, s),
+                    })),
+                  ]}
+                />
+                <AppSelect
                   value={examTypeFilter}
-                  onChange={(e) => setExamTypeFilter(e.target.value as 'all' | PaperExamType)}
-                  className="glass-subtle rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100"
-                >
-                  <option value="all">{lang === 'si' ? 'සියලු විභාග' : 'All Exams'}</option>
-                  <option value="al">{t('paperHub.type.al')}</option>
-                  <option value="provincial">{t('paperHub.type.provincial')}</option>
-                  <option value="school">{t('paperHub.type.school')}</option>
-                  <option value="mock">{t('paperHub.type.mock')}</option>
-                </select>
-                <select
+                  onValueChange={(val) => setExamTypeFilter(val as 'all' | PaperExamType)}
+                  ariaLabel={lang === 'si' ? 'විභාගය' : 'Exam type'}
+                  options={[
+                    { value: 'all', label: lang === 'si' ? 'සියලු විභාග' : 'All Exams' },
+                    { value: 'al', label: t('paperHub.type.al') },
+                    { value: 'provincial', label: t('paperHub.type.provincial') },
+                    { value: 'school', label: t('paperHub.type.school') },
+                    { value: 'mock', label: t('paperHub.type.mock') },
+                  ]}
+                />
+                <AppSelect
                   value={kindFilter}
-                  onChange={(e) => setKindFilter(e.target.value as 'all' | PaperKind)}
-                  className="glass-subtle rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100"
-                >
-                  <option value="all">{t('common.all')}</option>
-                  <option value="full-paper">{t('paperHub.kind.full')}</option>
-                  <option value="marking-scheme">{t('paperHub.kind.ms')}</option>
-                  <option value="paper-and-ms">{t('paperHub.kind.both')}</option>
-                </select>
+                  onValueChange={(val) => setKindFilter(val as 'all' | PaperKind)}
+                  ariaLabel={t('paperHub.pdfKind')}
+                  options={[
+                    { value: 'all', label: t('common.all') },
+                    { value: 'full-paper', label: t('paperHub.kind.full') },
+                    { value: 'marking-scheme', label: t('paperHub.kind.ms') },
+                    { value: 'paper-and-ms', label: t('paperHub.kind.both') },
+                  ]}
+                />
               </div>
 
               <div className="overflow-x-auto">
@@ -1008,52 +1011,54 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                             </div>
                           </td>
                           <td className="py-2 px-2">
-                            <select
+                            <AppSelect
                               value={canonicalizeSubjectName(item.subject, ctx.db)}
-                              onChange={(e) => updateEntryField(item.id, 'subject', e.target.value)}
-                              className={`glass-subtle rounded-lg px-2 py-1 text-xs ${
-                                et === 'mock' ? 'ring-1 ring-[var(--accent-primary)]' : ''
-                              }`}
+                              onValueChange={(val) => updateEntryField(item.id, 'subject', val)}
+                              ariaLabel={t('common.subject')}
                               title={t('common.subject')}
-                            >
-                              {canonicalSubjects.map((s) => (
-                                <option key={s} value={s}>
-                                  {getSubjectLabelI18n(s, lang, s)}
-                                </option>
-                              ))}
-                            </select>
+                              size="xs"
+                              className={et === 'mock' ? 'ring-1 ring-[var(--accent-primary)]' : ''}
+                              options={canonicalSubjects.map((s) => ({
+                                value: s,
+                                label: getSubjectLabelI18n(s, lang, s),
+                              }))}
+                            />
                           </td>
                           <td className="py-2 px-2">
                             <div className="flex items-center gap-1">
-                              <select
+                              <AppSelect
                                 value={et}
-                                onChange={(e) =>
-                                  updateEntryField(item.id, 'examType', e.target.value as PaperExamType)
+                                onValueChange={(val) =>
+                                  updateEntryField(item.id, 'examType', val as PaperExamType)
                                 }
-                                className="glass-subtle rounded-lg px-2 py-1 text-xs"
-                              >
-                                <option value="al">{t('paperHub.type.al')}</option>
-                                <option value="provincial">{t('paperHub.type.provincial')}</option>
-                                <option value="school">{t('paperHub.type.school')}</option>
-                                <option value="mock">{t('paperHub.type.mock')}</option>
-                              </select>
+                                ariaLabel={lang === 'si' ? 'විභාගය' : 'Exam'}
+                                size="xs"
+                                options={[
+                                  { value: 'al', label: t('paperHub.type.al') },
+                                  { value: 'provincial', label: t('paperHub.type.provincial') },
+                                  { value: 'school', label: t('paperHub.type.school') },
+                                  { value: 'mock', label: t('paperHub.type.mock') },
+                                ]}
+                              />
                               {(et === 'provincial' || et === 'school') && (
-                                <select
-                                  value={item.term || 1}
-                                  onChange={(e) =>
+                                <AppSelect
+                                  value={String(item.term || 1)}
+                                  onValueChange={(val) =>
                                     updateEntryField(
                                       item.id,
                                       'term',
-                                      (Number(e.target.value) as 1 | 2 | 3) || 1
+                                      (Number(val) as 1 | 2 | 3) || 1
                                     )
                                   }
-                                  aria-label={t('common.term')}
-                                  className="glass-subtle rounded-lg px-1.5 py-1 font-mono text-xs"
-                                >
-                                  <option value={1}>{lang === 'si' ? 'වාරය 1' : 'T1'}</option>
-                                  <option value={2}>{lang === 'si' ? 'වාරය 2' : 'T2'}</option>
-                                  <option value={3}>{lang === 'si' ? 'වාරය 3' : 'T3'}</option>
-                                </select>
+                                  ariaLabel={t('common.term')}
+                                  size="xs"
+                                  className="font-mono"
+                                  options={[
+                                    { value: '1', label: lang === 'si' ? 'වාරය 1' : 'T1' },
+                                    { value: '2', label: lang === 'si' ? 'වාරය 2' : 'T2' },
+                                    { value: '3', label: lang === 'si' ? 'වාරය 3' : 'T3' },
+                                  ]}
+                                />
                               )}
                             </div>
                           </td>
@@ -1074,26 +1079,32 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                             />
                           </td>
                           <td className="py-2 px-2">
-                            <select
+                            <AppSelect
                               value={normKind}
-                              onChange={(e) => updateEntryField(item.id, 'kind', e.target.value as PaperKind)}
-                              className="glass-subtle rounded-lg px-2 py-1 text-xs"
-                            >
-                              <option value="full-paper">{t('paperHub.kind.full')}</option>
-                              <option value="marking-scheme">{t('paperHub.kind.ms')}</option>
-                              <option value="paper-and-ms">{t('paperHub.kind.both')}</option>
-                            </select>
+                              onValueChange={(val) =>
+                                updateEntryField(item.id, 'kind', val as PaperKind)
+                              }
+                              ariaLabel={t('paperHub.pdfKind')}
+                              size="xs"
+                              options={[
+                                { value: 'full-paper', label: t('paperHub.kind.full') },
+                                { value: 'marking-scheme', label: t('paperHub.kind.ms') },
+                                { value: 'paper-and-ms', label: t('paperHub.kind.both') },
+                              ]}
+                            />
                           </td>
                           <td className="py-2 px-2">
-                            <select
+                            <AppSelect
                               value={item.medium}
-                              onChange={(e) => updateEntryField(item.id, 'medium', e.target.value)}
-                              className="glass-subtle rounded-lg px-2 py-1 text-xs"
-                            >
-                              <option value="English">{lang === 'si' ? 'ඉංග්‍රීසි' : 'English'}</option>
-                              <option value="Sinhala">{lang === 'si' ? 'සිංහල' : 'Sinhala'}</option>
-                              <option value="Tamil">{lang === 'si' ? 'දෙමළ' : 'Tamil'}</option>
-                            </select>
+                              onValueChange={(val) => updateEntryField(item.id, 'medium', val)}
+                              ariaLabel={lang === 'si' ? 'මාධ්‍යය' : 'Medium'}
+                              size="xs"
+                              options={[
+                                { value: 'English', label: lang === 'si' ? 'ඉංග්‍රීසි' : 'English' },
+                                { value: 'Sinhala', label: lang === 'si' ? 'සිංහල' : 'Sinhala' },
+                                { value: 'Tamil', label: lang === 'si' ? 'දෙමළ' : 'Tamil' },
+                              ]}
+                            />
                           </td>
                           <td className="py-2 pl-2 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">

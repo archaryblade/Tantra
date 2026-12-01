@@ -1,8 +1,44 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { UiAppearanceSettings } from '../types.ts';
+import type { CustomGlowItem, UiAppearanceSettings } from '../types.ts';
 import { THEMES } from '../lib/themes.ts';
 import { getLocalVideoBlob } from '../lib/videoStore.ts';
 import { DotPattern } from './magicui.tsx';
+
+function hexToRgbTuple(hex: string): string {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const r = parseInt(full.slice(0, 2), 16) || 59;
+  const g = parseInt(full.slice(2, 4), 16) || 130;
+  const b = parseInt(full.slice(4, 6), 16) || 246;
+  return `${r}, ${g}, ${b}`;
+}
+
+const CustomGlowsLayer: React.FC<{ glows?: CustomGlowItem[] }> = ({ glows }) => {
+  if (!glows || glows.length === 0) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      {glows.map((g) => {
+        const rgb = hexToRgbTuple(g.color);
+        const alpha = Math.max(0.08, Math.min(0.85, (g.opacity ?? 34) / 100));
+        const size = Math.max(25, Math.min(90, g.size ?? 56));
+        return (
+          <div
+            key={g.id}
+            className="will-change-transform absolute rounded-full transition-all duration-500"
+            style={{
+              left: `${g.x}%`,
+              top: `${g.y}%`,
+              width: `${size}vmax`,
+              height: `${size}vmax`,
+              transform: 'translate(-50%, -50%)',
+              background: `radial-gradient(circle, rgba(${rgb}, ${alpha.toFixed(2)}) 0%, rgba(${rgb}, ${(alpha * 0.45).toFixed(2)}) 32%, rgba(${rgb}, ${(alpha * 0.14).toFixed(2)}) 56%, transparent 74%)`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
 
 interface WallpaperBackdropProps {
   appearance: UiAppearanceSettings;
@@ -311,13 +347,65 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
     };
   }, [isCanvasMode, appearance.wallpaperId, appearance.animations, theme.isDark, tabVisible]);
 
+  const styleId = appearance.interfaceStyle || 'default';
+  const customGlows = appearance.customGlows || [];
+
+  if (styleId === 'blueprint') {
+    return (
+      <div
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          backgroundImage:
+            'linear-gradient(rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px)',
+          backgroundSize: '96px 96px, 96px 96px, 24px 24px, 24px 24px',
+        }}
+        aria-hidden="true"
+      >
+        <CustomGlowsLayer glows={customGlows} />
+      </div>
+    );
+  }
+
+  if (styleId === 'paper_white' || styleId === 'mono_ink' || styleId === 'neumorphic_calm') {
+    return (
+      <div
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        style={{ backgroundColor: 'var(--bg-canvas)' }}
+        aria-hidden="true"
+      >
+        <CustomGlowsLayer glows={customGlows} />
+      </div>
+    );
+  }
+
+  if (styleId === 'swiss_grid') {
+    return (
+      <div
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          backgroundImage: theme.isDark
+            ? 'linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)'
+            : 'linear-gradient(rgba(15,23,42,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(15,23,42,0.045) 1px, transparent 1px)',
+          backgroundSize: '48px 48px',
+        }}
+        aria-hidden="true"
+      >
+        <CustomGlowsLayer glows={customGlows} />
+      </div>
+    );
+  }
+
   if (appearance.solidMode || appearance.wallpaperId === 'solid') {
     return (
       <div
-        className="pointer-events-none fixed inset-0 -z-10"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
         aria-hidden="true"
-      />
+      >
+        <CustomGlowsLayer glows={customGlows} />
+      </div>
     );
   }
 
@@ -338,6 +426,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
       style={{ backgroundColor: 'var(--bg-canvas)' }}
       aria-hidden="true"
     >
+      <CustomGlowsLayer glows={customGlows} />
       {/* Live Video Wallpaper Layer */}
       {isVideoMode && targetVideoItem && currentSrc && (
         <video
@@ -387,21 +476,24 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
           {showFallbackAurora && (
             <>
               <div
-                className="animate-aurora-a will-change-transform absolute -left-1/4 -top-1/4 h-[75vh] w-[75vw] rounded-full blur-3xl"
+                className="animate-aurora-a will-change-transform absolute -left-1/4 -top-1/4 h-[75vh] w-[75vw] rounded-full"
                 style={{
-                  background: 'radial-gradient(circle, var(--wp-1) 0%, transparent 68%)',
+                  background:
+                    'radial-gradient(circle, var(--wp-1) 0%, color-mix(in srgb, var(--wp-1) 42%, transparent) 38%, transparent 72%)',
                 }}
               />
               <div
-                className="animate-aurora-b will-change-transform absolute -bottom-1/4 -right-1/4 h-[78vh] w-[78vw] rounded-full blur-3xl"
+                className="animate-aurora-b will-change-transform absolute -bottom-1/4 -right-1/4 h-[78vh] w-[78vw] rounded-full"
                 style={{
-                  background: 'radial-gradient(circle, var(--wp-2) 0%, transparent 68%)',
+                  background:
+                    'radial-gradient(circle, var(--wp-2) 0%, color-mix(in srgb, var(--wp-2) 42%, transparent) 38%, transparent 72%)',
                 }}
               />
               <div
-                className="animate-minimal will-change-transform absolute left-1/3 top-1/4 h-[52vh] w-[52vw] rounded-full blur-3xl"
+                className="animate-minimal will-change-transform absolute left-1/3 top-1/4 h-[52vh] w-[52vw] rounded-full"
                 style={{
-                  background: 'radial-gradient(circle, var(--wp-3) 0%, transparent 70%)',
+                  background:
+                    'radial-gradient(circle, var(--wp-3) 0%, color-mix(in srgb, var(--wp-3) 40%, transparent) 40%, transparent 74%)',
                 }}
               />
             </>
@@ -410,17 +502,18 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
           {appearance.wallpaperId === 'nebula_waves' && (
             <>
               <div
-                className="animate-nebula will-change-transform absolute -left-1/3 -top-1/3 h-[95vh] w-[95vw] rounded-[42%] blur-3xl"
+                className="animate-nebula will-change-transform absolute -left-1/3 -top-1/3 h-[95vh] w-[95vw] rounded-full"
                 style={{
                   background:
-                    'conic-gradient(from 45deg, var(--wp-1), var(--wp-2), var(--wp-3), var(--wp-1))',
-                  opacity: 0.72,
+                    'radial-gradient(circle at 35% 35%, var(--wp-1) 0%, transparent 58%), radial-gradient(circle at 68% 62%, var(--wp-2) 0%, transparent 58%), radial-gradient(circle at 50% 50%, var(--wp-3) 0%, transparent 66%)',
+                  opacity: 0.78,
                 }}
               />
               <div
-                className="animate-aurora-b will-change-transform absolute -bottom-1/3 -right-1/4 h-[70vh] w-[70vw] rounded-full blur-3xl"
+                className="animate-aurora-b will-change-transform absolute -bottom-1/3 -right-1/4 h-[70vh] w-[70vw] rounded-full"
                 style={{
-                  background: 'radial-gradient(circle, var(--wp-2) 0%, transparent 72%)',
+                  background:
+                    'radial-gradient(circle, var(--wp-2) 0%, color-mix(in srgb, var(--wp-2) 40%, transparent) 40%, transparent 74%)',
                 }}
               />
             </>
@@ -445,12 +538,18 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
           style={{ opacity: appearance.wallpaperOpacity / 100 }}
         >
           <div
-            className="animate-aurora-a will-change-transform absolute -left-1/4 -top-1/4 h-[75vh] w-[75vw] rounded-full blur-3xl"
-            style={{ background: 'radial-gradient(circle, var(--wp-1) 0%, transparent 68%)' }}
+            className="animate-aurora-a will-change-transform absolute -left-1/4 -top-1/4 h-[75vh] w-[75vw] rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, var(--wp-1) 0%, color-mix(in srgb, var(--wp-1) 42%, transparent) 38%, transparent 72%)',
+            }}
           />
           <div
-            className="animate-aurora-b will-change-transform absolute -bottom-1/4 -right-1/4 h-[78vh] w-[78vw] rounded-full blur-3xl"
-            style={{ background: 'radial-gradient(circle, var(--wp-2) 0%, transparent 68%)' }}
+            className="animate-aurora-b will-change-transform absolute -bottom-1/4 -right-1/4 h-[78vh] w-[78vw] rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, var(--wp-2) 0%, color-mix(in srgb, var(--wp-2) 42%, transparent) 38%, transparent 72%)',
+            }}
           />
         </div>
       )}

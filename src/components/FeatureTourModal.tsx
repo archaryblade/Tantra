@@ -46,9 +46,9 @@ const TOUR_STEPS_EN: TourStep[] = [
   {
     title: 'Syllabus, Paper Hub & Weak-Topic Ranking',
     subtitle: 'Track theory mastery alongside your local past-paper archive',
-    body: 'Track unit completion and 1970–2025 marks in Syllabus & Progress, or upload past papers in Paper Hub inside Tools for fullscreen PDF + OMR timer review on your main schedule.',
+    body: 'Track unit completion and 1970–2026 marks in Syllabus & Progress, or upload past papers in Paper Hub inside Tools for fullscreen PDF + OMR timer review on your main schedule.',
     highlights: [
-      '1970–2015 and 2015–2025 past papers supported across Syllabus and Progress',
+      '1970–2014 archive and 2015–2026 classic past papers supported across Syllabus and Progress',
       'Weak-topic rank multiplies topic frequency × marks lost with clear math',
       '1-click export of missed questions to Flashcards & Mistake Notebook',
     ],
@@ -95,11 +95,11 @@ const TOUR_STEPS_SI: TourStep[] = [
     icon: CalendarClock,
   },
   {
-    title: 'විෂය නිර්දේශය හා 1970–2025 ප්‍රශ්න පත්‍ර',
+    title: 'විෂය නිර්දේශය හා 1970–2026 ප්‍රශ්න පත්‍ර',
     subtitle: 'සිද්ධාන්ත ප්‍රගතිය සහ ප්‍රශ්න පත්‍ර ලකුණු එක්ව ලුහුබඳින්න',
-    body: 'විෂය නිර්දේශය සහ ප්‍රගතිය තුළ 1970–2025 ලකුණු වාර්තා කරන්න, නැතහොත් ප්‍රශ්න පත්‍ර මධ්‍යස්ථානය තුළ පූර්ණ තිර පිළිතුරු පත්‍රය සමඟ ප්‍රධාන කාල සැලසුමේ ක්‍රියාත්මක කරන්න.',
+    body: 'විෂය නිර්දේශය සහ ප්‍රගතිය තුළ 1970–2026 ලකුණු වාර්තා කරන්න, නැතහොත් ප්‍රශ්න පත්‍ර මධ්‍යස්ථානය තුළ පූර්ණ තිර පිළිතුරු පත්‍රය සමඟ ප්‍රධාන කාල සැලසුමේ ක්‍රියාත්මක කරන්න.',
     highlights: [
-      '1970–2015 සහ 2015–2025 පසුගිය ප්‍රශ්න පත්‍ර සියල්ලට සහාය දක්වයි',
+      '1970–2014 ලේඛනාගාරය සහ 2015–2026 සම්භාව්‍ය ප්‍රශ්න පත්‍ර සියල්ලට සහාය දක්වයි',
       'දුර්වල මාතෘකා ශ්‍රේණිගත කිරීම මඟින් අහිමි වූ ලකුණු පැහැදිලිව පෙන්වයි',
       'වැරදුණු ප්‍රශ්න ක්ෂණිකව මතක කාඩ්පත් සහ වැරදි පොතට එක් කළ හැක',
     ],

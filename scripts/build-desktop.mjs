@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { build as esbuildBuild } from 'esbuild';
 
 const ROOT = process.cwd();
 const OUT_BASE = path.join(ROOT, 'dist-electron');
@@ -43,14 +44,21 @@ function writePngWrappedIco(pngPath, icoPath) {
 function ensureDesktopIcons() {
   const buildDir = path.join(ROOT, 'build');
   const srcIcon = path.join(buildDir, 'icon.png');
-  const fallbackLogo = path.join(ROOT, 'public', 'assets', 'aistudio', 'main_logo_14281a03.png');
+  const fallbackLogo = path.join(ROOT, 'public', 'assets', 'aistudio', 'logo_dfc8bc7e.png');
   fs.mkdirSync(buildDir, { recursive: true });
 
-  if (!fs.existsSync(srcIcon)) {
-    if (!fs.existsSync(fallbackLogo)) {
-      throw new Error('Missing build/icon.png and fallback main_logo_14281a03.png');
+  if (!fs.existsSync(fallbackLogo) && !fs.existsSync(srcIcon)) {
+    throw new Error('Missing build/icon.png and fallback logo_dfc8bc7e.png');
+  }
+
+  let refreshed = false;
+  if (fs.existsSync(fallbackLogo)) {
+    const srcStat = fs.statSync(fallbackLogo);
+    const dstStat = fs.existsSync(srcIcon) ? fs.statSync(srcIcon) : null;
+    if (!dstStat || dstStat.size !== srcStat.size || srcStat.mtimeMs > dstStat.mtimeMs) {
+      fs.copyFileSync(fallbackLogo, srcIcon);
+      refreshed = true;
     }
-    fs.copyFileSync(fallbackLogo, srcIcon);
   }
 
   const iconsDir = path.join(buildDir, 'icons');
@@ -86,7 +94,7 @@ function ensureDesktopIcons() {
   }
 
   const icoPath = path.join(buildDir, 'icon.ico');
-  if (!fs.existsSync(icoPath)) {
+  if (refreshed || !fs.existsSync(icoPath)) {
     const icon256 = path.join(iconsDir, '256x256.png');
     writePngWrappedIco(fs.existsSync(icon256) ? icon256 : srcIcon, icoPath);
   }
@@ -101,30 +109,48 @@ fs.rmSync(RUNTIME_DIR, { recursive: true, force: true });
 fs.mkdirSync(path.join(RUNTIME_DIR, 'public', 'assets', 'aistudio'), { recursive: true });
 fs.mkdirSync(path.join(RUNTIME_DIR, 'public', 'mediapipe-wasm'), { recursive: true });
 
-console.log('[3/4] Bundling server.ts into dist-electron/app-runtime/server.cjs...');
-runNodeTool(path.join('node_modules', 'esbuild', 'bin', 'esbuild'), [
-  'server.ts',
-  '--bundle',
-  '--platform=node',
-  '--target=node22',
-  '--format=cjs',
-  `--outfile=${path.join(RUNTIME_DIR, 'server.cjs')}`,
-  '--external:vite',
-]);
+console.log('[3/4] Bundling & minifying server.ts into dist-electron/app-runtime/server.cjs...');
+await esbuildBuild({
+  entryPoints: [path.join(ROOT, 'server.ts')],
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  format: 'cjs',
+  minify: true,
+  keepNames: true,
+  outfile: path.join(RUNTIME_DIR, 'server.cjs'),
+  external: ['vite'],
+  logLevel: 'info',
+});
 
-console.log('[4/4] Copying dist, icons, and MediaPipe WASM...');
-fs.cpSync(path.join(ROOT, 'dist'), path.join(RUNTIME_DIR, 'dist'), { recursive: true });
+console.log('[4/4] Copying minimal dist, icons, and MediaPipe WASM...');
+const runtimeDistDir = path.join(RUNTIME_DIR, 'dist');
+fs.cpSync(path.join(ROOT, 'dist'), runtimeDistDir, { recursive: true });
+
+// server.ts serves /mediapipe-wasm from app-runtime/public/mediapipe-wasm with strict WASM MIME types;
+// remove the duplicate copy Vite emitted into dist/mediapipe-wasm (~29 MB saved).
+fs.rmSync(path.join(runtimeDistDir, 'mediapipe-wasm'), { recursive: true, force: true });
+
+// Keep only the runtime logo in dist/assets/aistudio (strip any stray unreferenced screenshots).
+const runtimeAistudioAssetsDir = path.join(runtimeDistDir, 'assets', 'aistudio');
+if (fs.existsSync(runtimeAistudioAssetsDir)) {
+  for (const file of fs.readdirSync(runtimeAistudioAssetsDir)) {
+    if (file !== 'logo_dfc8bc7e.png') {
+      fs.rmSync(path.join(runtimeAistudioAssetsDir, file), { recursive: true, force: true });
+    }
+  }
+}
 
 const userPngIcon = path.join(ROOT, 'build', 'icon.png');
 if (fs.existsSync(userPngIcon)) {
   fs.copyFileSync(userPngIcon, path.join(RUNTIME_DIR, 'icon.png'));
 }
 
-const logoSrc = path.join(ROOT, 'public', 'assets', 'aistudio', 'main_logo_14281a03.png');
+const logoSrc = path.join(ROOT, 'public', 'assets', 'aistudio', 'logo_dfc8bc7e.png');
 if (fs.existsSync(logoSrc)) {
   fs.copyFileSync(
     logoSrc,
-    path.join(RUNTIME_DIR, 'public', 'assets', 'aistudio', 'main_logo_14281a03.png')
+    path.join(RUNTIME_DIR, 'public', 'assets', 'aistudio', 'logo_dfc8bc7e.png')
   );
 }
 

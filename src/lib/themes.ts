@@ -2,6 +2,8 @@ import type {
   AccentId,
   AnimationLevel,
   ClickSparkColorId,
+  CustomGlowItem,
+  CustomVisualTokensConfig,
   InterfaceStyleId,
   ThemeId,
   UiAppearanceSettings,
@@ -13,6 +15,7 @@ export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
   accentId: 'blue',
   customAccentHex: '',
   interfaceStyle: 'default',
+  customGlows: [],
   wallpaperId: 'aurora_mesh',
   glassBlur: 12,
   cardOpacity: 88,
@@ -458,33 +461,58 @@ export const INTERFACE_STYLES: InterfaceStyleMeta[] = [
   {
     id: 'default',
     name: 'Studio Glass',
-    description: 'Balanced translucent glass cards, soft specular rims, and calm depth',
+    description: 'Balanced translucent cards, soft specular rims, calm depth.',
+  },
+  {
+    id: 'liquid_crystal',
+    name: 'Liquid Crystal',
+    description:
+      "Highly rounded, refractive surfaces that bend the background like Apple's Liquid Glass.",
+  },
+  {
+    id: 'frosted_mist',
+    name: 'Frosted Mist',
+    description: 'Heavy background blur, pale tints, airy spacing and very gentle shadows.',
+  },
+  {
+    id: 'soft_clay',
+    name: 'Soft Clay',
+    description: 'Puffy, rounded, toy-like elements with soft inner shadows and pastel colors.',
+  },
+  {
+    id: 'neumorphic_calm',
+    name: 'Neumorphic Calm',
+    description: 'Monochrome surfaces that look softly pressed out of the background.',
   },
   {
     id: 'glitch_hairline',
     name: 'Kinetic Hairline',
-    description:
-      'Minimal, sharp-cornered, flat interface with hairline borders and generous whitespace; glitch effects (RGB split, scanlines, brief jitter) on interaction states only',
+    description: 'Flat, sharp-cornered, hairline borders, generous whitespace, subtle glitch motion.',
   },
   {
-    id: 'swiss_editorial',
-    name: 'Swiss Editorial',
-    description: 'Flat high-contrast planes, strict 1px grid rules, crisp corners, zero blur',
+    id: 'swiss_grid',
+    name: 'Swiss Grid',
+    description: 'Strict grid, bold sans-serif type, tight alignment and almost no decoration.',
   },
   {
-    id: 'bento_soft',
-    name: 'Tactile Bento',
-    description: 'Generous 22px rounded tiles, airy whitespace, and pillowy elevation',
+    id: 'paper_white',
+    name: 'Paper White',
+    description: 'Ultra-clean white surfaces, thin gray dividers and quiet black text.',
   },
   {
-    id: 'terminal_hud',
-    name: 'Monolith HUD',
-    description: 'Square-cornered instrumentation panels, crisp gridlines, and monospace readouts',
+    id: 'mono_ink',
+    name: 'Mono Ink',
+    description: 'Pure black-and-white with one accent color, used sparingly.',
   },
   {
-    id: 'zen_ink',
-    name: 'Silent Canvas',
-    description: 'Distraction-free flat canvas with faint hairline dividers and zero shadows',
+    id: 'blueprint',
+    name: 'Blueprint',
+    description: 'Thin white lines on deep blue, technical labels and drafting-style annotations.',
+  },
+  {
+    id: 'custom',
+    name: 'Custom (.tokens.json)',
+    description: 'Upload a custom visual layout in W3C Design Tokens (.tokens.json) format.',
   },
 ];
 
@@ -559,12 +587,95 @@ const VALID_SPARK_COLORS = new Set<ClickSparkColorId>([
 
 const VALID_INTERFACES = new Set<InterfaceStyleId>([
   'default',
+  'liquid_crystal',
+  'frosted_mist',
+  'soft_clay',
+  'neumorphic_calm',
   'glitch_hairline',
-  'swiss_editorial',
-  'bento_soft',
-  'terminal_hud',
-  'zen_ink',
+  'swiss_grid',
+  'paper_white',
+  'mono_ink',
+  'blueprint',
+  'custom',
 ]);
+
+const LEGACY_INTERFACE_STYLE_MAP: Record<string, InterfaceStyleId> = {
+  aurora_glow: 'default',
+  swiss_editorial: 'swiss_grid',
+  bento_soft: 'soft_clay',
+  terminal_hud: 'blueprint',
+  zen_ink: 'paper_white',
+};
+
+function sanitizeCustomGlows(raw: unknown): CustomGlowItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomGlowItem[] = [];
+  for (let i = 0; i < raw.length && out.length < 8; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawColor = typeof obj.color === 'string' ? obj.color.trim() : '';
+    const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#3b82f6';
+    const clamp = (v: unknown, min: number, max: number, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.max(min, Math.min(max, Math.round(v)))
+        : fallback;
+    out.push({
+      id:
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim().slice(0, 64)
+          : `glow_${i + 1}`,
+      color,
+      opacity: clamp(obj.opacity, 10, 80, 34),
+      size: clamp(obj.size, 25, 90, 56),
+      x: clamp(obj.x, 0, 100, 25),
+      y: clamp(obj.y, 0, 100, 25),
+    });
+  }
+  return out;
+}
+
+function sanitizeCustomVisualTokens(
+  raw: unknown
+): CustomVisualTokensConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.fileName !== 'string' || !obj.fileName.trim()) return undefined;
+  const strOrUndef = (v: unknown) =>
+    typeof v === 'string' && v.trim() ? v.trim().slice(0, 180) : undefined;
+  return {
+    fileName: obj.fileName.trim().slice(0, 120),
+    uploadedAt: typeof obj.uploadedAt === 'number' ? obj.uploadedAt : Date.now(),
+    tokenCount: typeof obj.tokenCount === 'number' ? Math.max(0, Math.round(obj.tokenCount)) : 0,
+    isDark: typeof obj.isDark === 'boolean' ? obj.isDark : undefined,
+    bgCanvas: strOrUndef(obj.bgCanvas),
+    glassSurface: strOrUndef(obj.glassSurface),
+    glassSurface2: strOrUndef(obj.glassSurface2),
+    glassBorder: strOrUndef(obj.glassBorder),
+    glassBorderHi: strOrUndef(obj.glassBorderHi),
+    accentPrimary: strOrUndef(obj.accentPrimary),
+    accentHover: strOrUndef(obj.accentHover),
+    glassRadius: strOrUndef(obj.glassRadius),
+    glassBlur: strOrUndef(obj.glassBlur),
+    glassShadow: strOrUndef(obj.glassShadow),
+    fontSans: strOrUndef(obj.fontSans),
+    fontDisplay: strOrUndef(obj.fontDisplay),
+    fontMono: strOrUndef(obj.fontMono),
+    panelPadding: strOrUndef(obj.panelPadding),
+  };
+}
+
+function resolveInterfaceStyleId(rawStyle: unknown): InterfaceStyleId {
+  if (typeof rawStyle === 'string') {
+    if (VALID_INTERFACES.has(rawStyle as InterfaceStyleId)) {
+      return rawStyle as InterfaceStyleId;
+    }
+    if (rawStyle in LEGACY_INTERFACE_STYLE_MAP) {
+      return LEGACY_INTERFACE_STYLE_MAP[rawStyle];
+    }
+  }
+  return DEFAULT_APPEARANCE.interfaceStyle!;
+}
 
 export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): UiAppearanceSettings {
   const cleanCustomHex =
@@ -581,10 +692,9 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
     themeId: raw?.themeId && THEMES[raw.themeId] ? raw.themeId : DEFAULT_APPEARANCE.themeId,
     accentId: raw?.accentId && ACCENTS[raw.accentId] ? raw.accentId : DEFAULT_APPEARANCE.accentId,
     customAccentHex: cleanCustomHex,
-    interfaceStyle:
-      raw?.interfaceStyle && VALID_INTERFACES.has(raw.interfaceStyle)
-        ? raw.interfaceStyle
-        : DEFAULT_APPEARANCE.interfaceStyle,
+    interfaceStyle: resolveInterfaceStyleId(raw?.interfaceStyle),
+    customVisualTokens: sanitizeCustomVisualTokens(raw?.customVisualTokens),
+    customGlows: sanitizeCustomGlows(raw?.customGlows),
     wallpaperId:
       raw?.wallpaperId && WALLPAPERS.some((w) => w.id === raw.wallpaperId)
         ? raw.wallpaperId
@@ -750,15 +860,343 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
   };
 }
 
+function formatW3cColorValue(val: unknown): string | undefined {
+  if (typeof val === 'string') {
+    const clean = val.trim();
+    if (/^(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)|hsla?\([^)]+\)|oklch\([^)]+\)|color\([^)]+\))$/.test(clean)) {
+      return clean;
+    }
+    return undefined;
+  }
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.hex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.hex.trim())) {
+      const alpha = typeof obj.alpha === 'number' ? Math.max(0, Math.min(1, obj.alpha)) : 1;
+      if (alpha < 1) return hexToRgba(obj.hex.trim().slice(0, 7), alpha);
+      return obj.hex.trim();
+    }
+    if (Array.isArray(obj.components) && obj.components.length >= 3) {
+      const comps = obj.components.slice(0, 3).map((n) => Number(n));
+      if (comps.every((n) => Number.isFinite(n))) {
+        // W3C sRGB components are 0..1 floats
+        const scale = comps.every((n) => n >= 0 && n <= 1) ? 255 : 1;
+        const [r, g, b] = comps.map((n) => Math.max(0, Math.min(255, Math.round(n * scale))));
+        const alpha = typeof obj.alpha === 'number' ? Math.max(0, Math.min(1, obj.alpha)) : 1;
+        return alpha < 1 ? `rgba(${r}, ${g}, ${b}, ${alpha})` : `rgb(${r}, ${g}, ${b})`;
+      }
+    }
+  }
+  return undefined;
+}
+
+function formatW3cDimensionValue(val: unknown): string | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return `${val}px`;
+  if (typeof val === 'string') {
+    const clean = val.trim();
+    if (/^-?\d+(\.\d+)?(px|rem|em|%)?$/.test(clean)) {
+      return /^\d+(\.\d+)?$/.test(clean) ? `${clean}px` : clean;
+    }
+    return undefined;
+  }
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.value === 'number' && Number.isFinite(obj.value)) {
+      const unit = typeof obj.unit === 'string' && /^(px|rem|em|%)$/.test(obj.unit) ? obj.unit : 'px';
+      return `${obj.value}${unit}`;
+    }
+  }
+  return undefined;
+}
+
+function formatW3cFontValue(val: unknown): string | undefined {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  if (Array.isArray(val)) {
+    const parts = val
+      .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+      .map((f) => (f.includes(' ') && !f.startsWith('"') && !f.startsWith("'") ? `"${f}"` : f));
+    if (parts.length > 0) return parts.join(', ');
+  }
+  return undefined;
+}
+
+function formatW3cShadowValue(val: unknown): string | undefined {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  const formatOne = (item: unknown): string | undefined => {
+    if (!item || typeof item !== 'object') return undefined;
+    const o = item as Record<string, unknown>;
+    const x = formatW3cDimensionValue(o.offsetX) || '0px';
+    const y = formatW3cDimensionValue(o.offsetY) || '8px';
+    const blur = formatW3cDimensionValue(o.blur) || '24px';
+    const spread = formatW3cDimensionValue(o.spread) || '0px';
+    const color = formatW3cColorValue(o.color) || 'rgba(0, 0, 0, 0.35)';
+    const inset = o.inset ? 'inset ' : '';
+    return `${inset}${x} ${y} ${blur} ${spread} ${color}`;
+  };
+  if (Array.isArray(val)) {
+    const list = val.map(formatOne).filter((s): s is string => Boolean(s));
+    return list.length > 0 ? list.join(', ') : undefined;
+  }
+  return formatOne(val);
+}
+
+function inferIsDarkColor(colorStr?: string): boolean | undefined {
+  if (!colorStr) return undefined;
+  const s = colorStr.trim();
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (s.startsWith('#')) {
+    const hex = s.slice(1);
+    const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex.slice(0, 6);
+    if (full.length !== 6) return undefined;
+    r = parseInt(full.slice(0, 2), 16);
+    g = parseInt(full.slice(2, 4), 16);
+    b = parseInt(full.slice(4, 6), 16);
+  } else {
+    const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (!m) return undefined;
+    r = Number(m[1]);
+    g = Number(m[2]);
+    b = Number(m[3]);
+  }
+  if (![r, g, b].every(Number.isFinite)) return undefined;
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return luminance < 0.5;
+}
+
+export function parseW3cTokensJson(
+  raw: unknown,
+  fileName = 'custom.tokens.json'
+): { ok: true; tokens: CustomVisualTokensConfig } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Token file must be a JSON object in W3C Design Tokens format.' };
+  }
+
+  const flat = new Map<string, { value: unknown; type?: string }>();
+  const walk = (node: Record<string, unknown>, prefix: string[], inheritedType?: string) => {
+    const groupType = typeof node.$type === 'string' ? node.$type : inheritedType;
+    if ('$value' in node) {
+      flat.set(prefix.join('.'), { value: node.$value, type: groupType });
+      return;
+    }
+    if ('value' in node && Object.keys(node).every((k) => k === 'value' || k === 'type' || k === 'description' || k.startsWith('$'))) {
+      const t = typeof node.type === 'string' ? node.type : groupType;
+      flat.set(prefix.join('.'), { value: node.value, type: t });
+      return;
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (k.startsWith('$')) continue;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        walk(v as Record<string, unknown>, [...prefix, k], groupType);
+      }
+    }
+  };
+  walk(raw as Record<string, unknown>, []);
+
+  if (flat.size === 0) {
+    return {
+      ok: false,
+      error: 'No W3C design tokens ($value) found. Expected keys like color.surface.$value.',
+    };
+  }
+
+  const resolveRef = (val: unknown, seen = new Set<string>()): unknown => {
+    if (typeof val === 'string') {
+      const m = val.trim().match(/^\{([^{}]+)\}$/);
+      if (m) {
+        const refPath = m[1].trim();
+        if (seen.has(refPath)) return val;
+        const target = flat.get(refPath);
+        if (target) {
+          seen.add(refPath);
+          return resolveRef(target.value, seen);
+        }
+      }
+    }
+    return val;
+  };
+
+  const entries = Array.from(flat.entries()).map(([pathKey, meta]) => ({
+    path: pathKey,
+    lower: pathKey.toLowerCase(),
+    type: (meta.type || '').toLowerCase(),
+    value: resolveRef(meta.value),
+  }));
+
+  const pickByPatterns = (
+    patterns: RegExp[],
+    formatter: (v: unknown) => string | undefined,
+    expectedTypes?: string[]
+  ): string | undefined => {
+    for (const rx of patterns) {
+      for (const entry of entries) {
+        if (expectedTypes && entry.type && !expectedTypes.includes(entry.type)) continue;
+        if (rx.test(entry.lower)) {
+          const formatted = formatter(entry.value);
+          if (formatted) return formatted;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const bgCanvas = pickByPatterns(
+    [/(^|\.)(bg|background|canvas|backdrop|bgcanvas|bg-canvas)$/i, /(canvas|background)/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const glassSurface = pickByPatterns(
+    [/(^|\.)(surface|card|panel|glasssurface|glass-surface)$/i, /(surface|card|panel)/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const glassSurface2 = pickByPatterns(
+    [/(^|\.)(surface2|surfacealt|surface-alt|subtle|elevated|surface_2)$/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const glassBorder = pickByPatterns(
+    [/(^|\.)(border|stroke|divider|hairline|glassborder)$/i, /(border|divider|stroke)/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const accentPrimary = pickByPatterns(
+    [/(^|\.)(accent|primary|brand|accentprimary)$/i, /(accent|primary)/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const accentHover = pickByPatterns(
+    [/(^|\.)(accenthover|accent-hover|primaryhover|primary-hover)$/i],
+    formatW3cColorValue,
+    ['color']
+  );
+  const glassRadius = pickByPatterns(
+    [/(^|\.)(radius|cornerradius|border-radius|glassradius)$/i, /(radius)/i],
+    formatW3cDimensionValue,
+    ['dimension', 'borderRadius', 'number']
+  );
+  const glassBlur = pickByPatterns(
+    [/(^|\.)(blur|glassblur|backdropblur|glass-blur)$/i, /(blur)/i],
+    formatW3cDimensionValue,
+    ['dimension', 'number']
+  );
+  const panelPadding = pickByPatterns(
+    [/(^|\.)(padding|panelpadding|cardpadding|spacing\.panel)$/i],
+    formatW3cDimensionValue,
+    ['dimension', 'spacing', 'number']
+  );
+  const glassShadow = pickByPatterns(
+    [/(^|\.)(shadow|card|elevation|glassshadow)$/i, /(shadow|elevation)/i],
+    formatW3cShadowValue,
+    ['shadow']
+  );
+  const fontSans = pickByPatterns(
+    [/(^|\.)(font\.sans|fontfamily\.sans|typography\.sans|sans)$/i],
+    formatW3cFontValue,
+    ['fontFamily', 'font']
+  );
+  const fontDisplay = pickByPatterns(
+    [/(^|\.)(font\.display|fontfamily\.display|typography\.display|display|heading)$/i],
+    formatW3cFontValue,
+    ['fontFamily', 'font']
+  );
+  const fontMono = pickByPatterns(
+    [/(^|\.)(font\.mono|fontfamily\.mono|typography\.mono|mono|code)$/i],
+    formatW3cFontValue,
+    ['fontFamily', 'font']
+  );
+
+  let isDark: boolean | undefined;
+  const rawObj = raw as Record<string, unknown>;
+  const ext = (rawObj.$extensions as Record<string, unknown> | undefined) || {};
+  const modeEntry = entries.find((e) => /(^|\.)(mode|colorscheme|theme\.mode)$/i.test(e.lower));
+  if (typeof ext.mode === 'string') {
+    isDark = ext.mode.toLowerCase() === 'dark';
+  } else if (typeof modeEntry?.value === 'string') {
+    isDark = modeEntry.value.toLowerCase() === 'dark';
+  } else {
+    isDark = inferIsDarkColor(bgCanvas) ?? inferIsDarkColor(glassSurface);
+  }
+
+  return {
+    ok: true,
+    tokens: {
+      fileName: fileName || 'custom.tokens.json',
+      uploadedAt: Date.now(),
+      tokenCount: flat.size,
+      isDark,
+      bgCanvas,
+      glassSurface,
+      glassSurface2,
+      glassBorder,
+      accentPrimary,
+      accentHover: accentHover || accentPrimary,
+      glassRadius,
+      glassBlur,
+      glassShadow,
+      fontSans,
+      fontDisplay,
+      fontMono,
+      panelPadding,
+    },
+  };
+}
+
+export function buildStarterW3cTokensJson(): string {
+  return JSON.stringify(
+    {
+      $schema: 'https://tr.designtokens.org/format/',
+      $extensions: { mode: 'dark' },
+      color: {
+        canvas: { $type: 'color', $value: '#0b1120', $description: 'Page canvas background' },
+        surface: { $type: 'color', $value: 'rgba(17, 24, 39, 0.82)', $description: 'Primary card surface' },
+        surfaceAlt: { $type: 'color', $value: 'rgba(30, 41, 59, 0.88)', $description: 'Nested subtle surface' },
+        border: { $type: 'color', $value: 'rgba(148, 163, 184, 0.22)', $description: 'Panel divider border' },
+        accent: { $type: 'color', $value: '#14b8a6', $description: 'Primary interactive accent' },
+        accentHover: { $type: 'color', $value: '#2dd4bf' },
+      },
+      dimension: {
+        radius: { $type: 'dimension', $value: '18px' },
+        blur: { $type: 'dimension', $value: '20px' },
+        padding: { $type: 'dimension', $value: '20px' },
+      },
+      shadow: {
+        card: {
+          $type: 'shadow',
+          $value: '0 14px 34px -12px rgba(0, 0, 0, 0.55)',
+        },
+      },
+      fontFamily: {
+        sans: { $type: 'fontFamily', $value: '"Plus Jakarta Sans", sans-serif' },
+        display: { $type: 'fontFamily', $value: '"Outfit", sans-serif' },
+        mono: { $type: 'fontFamily', $value: '"JetBrains Mono", monospace' },
+      },
+    },
+    null,
+    2
+  );
+}
+
 export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
   const theme = THEMES[cfg.themeId] || THEMES.obsidian;
   const accent = ACCENTS[cfg.accentId] || ACCENTS.blue;
   const root = document.documentElement;
+  const styleId = cfg.interfaceStyle || 'default';
+  const customTok = styleId === 'custom' ? cfg.customVisualTokens : undefined;
 
-  root.classList.toggle('dark', theme.isDark);
+  let isDark = theme.isDark;
+  if (styleId === 'paper_white') {
+    isDark = false;
+  } else if (styleId === 'blueprint') {
+    isDark = true;
+  } else if (customTok && typeof customTok.isDark === 'boolean') {
+    isDark = customTok.isDark;
+  }
+
+  root.classList.toggle('dark', isDark);
   root.classList.toggle('reduced-motion', cfg.animations === 'reduced');
   root.dataset.theme = theme.id;
-  root.dataset.interface = cfg.interfaceStyle || 'default';
+  root.dataset.interface = styleId;
   root.dataset.solid = cfg.solidMode ? '1' : '0';
   root.dataset.density = cfg.uiDensity || 'comfortable';
   root.style.fontSize = `${cfg.fontScale || 100}%`;
@@ -777,6 +1215,7 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
     root.style.setProperty('--font-sans', '"Noto Sans Sinhala", "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif');
     root.style.setProperty('--font-display', '"Outfit", "Noto Sans Sinhala", sans-serif');
   }
+  root.style.setProperty('--font-mono', '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace');
 
   const cardAlpha = cfg.solidMode ? 0.98 : cfg.cardOpacity / 100;
   const subAlpha = cfg.solidMode ? 0.96 : Math.min(0.95, cardAlpha + 0.08);
@@ -786,35 +1225,544 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
 
   const strength = cfg.borderStrength ?? 50;
   const borderAlpha = Number((0.03 + (strength / 100) * 0.24).toFixed(3));
-  const computedBorder = theme.isDark
+  const computedBorder = isDark
     ? `rgba(255, 255, 255, ${borderAlpha})`
     : `rgba(15, 23, 42, ${borderAlpha})`;
 
-  root.style.setProperty('--bg-canvas', theme.bgHex);
-  root.style.setProperty('--glass-surface', `rgba(${theme.surfaceRgb}, ${cardAlpha.toFixed(2)})`);
-  root.style.setProperty('--glass-surface-2', `rgba(${theme.surface2Rgb}, ${subAlpha.toFixed(2)})`);
-  root.style.setProperty('--glass-border', computedBorder);
-  root.style.setProperty('--glass-border-hi', theme.borderHiRgba);
-  root.style.setProperty('--glass-blur', `${blurPx}px`);
-  root.style.setProperty('--glass-radius', `${radiusPx}px`);
-  root.style.setProperty(
-    '--glass-spec',
+  let bgCanvas = theme.bgHex;
+  let glassSurface = `rgba(${theme.surfaceRgb}, ${cardAlpha.toFixed(2)})`;
+  let glassSurface2 = `rgba(${theme.surface2Rgb}, ${subAlpha.toFixed(2)})`;
+  let glassBorder = computedBorder;
+  let glassBorderHi = theme.borderHiRgba;
+  let glassBlur = `${blurPx}px`;
+  let glassRadius = `${radiusPx}px`;
+  let glassSpec =
     cfg.specularRim === false
       ? 'none'
-      : theme.isDark
+      : isDark
         ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.04)'
-        : 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(15, 23, 42, 0.04)'
-  );
-  root.style.setProperty(
-    '--glass-shadow',
-    theme.isDark
-      ? '0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.25)'
-      : '0 10px 26px -10px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05)'
-  );
+        : 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(15, 23, 42, 0.04)';
+  let glassShadow = isDark
+    ? '0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.25)'
+    : '0 10px 26px -10px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05)';
 
-  const activeHex = cfg.customAccentHex || accent.hex;
-  const activeHoverHex = cfg.customAccentHex || accent.hoverHex;
-  const activeSoft = cfg.customAccentHex ? hexToRgba(cfg.customAccentHex, 0.18) : accent.softRgba;
+  if (styleId === 'liquid_crystal') {
+    glassRadius = '24px';
+    glassBlur = `${Math.max(22, blurPx)}px`;
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.72)';
+    glassBorderHi = isDark ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.92)';
+  } else if (styleId === 'frosted_mist') {
+    glassRadius = '20px';
+    glassBlur = `${Math.max(28, blurPx)}px`;
+    glassSurface = isDark ? `rgba(${theme.surfaceRgb}, 0.62)` : `rgba(${theme.surfaceRgb}, 0.74)`;
+    glassSurface2 = isDark ? `rgba(${theme.surface2Rgb}, 0.72)` : `rgba(${theme.surface2Rgb}, 0.84)`;
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.10)';
+  } else if (styleId === 'soft_clay') {
+    glassRadius = '24px';
+    glassBlur = '10px';
+    glassSurface = isDark
+      ? `color-mix(in srgb, rgba(${theme.surfaceRgb}, 0.94) 90%, ${accent.hex} 10%)`
+      : `color-mix(in srgb, #ffffff 90%, ${accent.hex} 10%)`;
+    glassSurface2 = isDark
+      ? `color-mix(in srgb, rgba(${theme.surface2Rgb}, 0.96) 88%, ${accent.hex} 12%)`
+      : `color-mix(in srgb, #f1f5f9 88%, ${accent.hex} 12%)`;
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.88)';
+  } else if (styleId === 'neumorphic_calm') {
+    bgCanvas = isDark ? `color-mix(in srgb, ${theme.bgHex} 86%, #334155 14%)` : '#e7edf5';
+    glassSurface = isDark ? `color-mix(in srgb, ${theme.bgHex} 80%, #475569 20%)` : '#e7edf5';
+    glassSurface2 = isDark ? `color-mix(in srgb, ${theme.bgHex} 90%, #1e293b 10%)` : '#dfe7f1';
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.70)';
+    glassBorderHi = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.90)';
+    glassBlur = '0px';
+    glassRadius = '18px';
+    glassSpec = 'none';
+  } else if (styleId === 'glitch_hairline') {
+    glassSurface = isDark ? `color-mix(in srgb, ${theme.bgHex} 72%, rgba(${theme.surfaceRgb}, 1) 28%)` : '#ffffff';
+    glassSurface2 = isDark ? `color-mix(in srgb, ${theme.bgHex} 58%, rgba(${theme.surface2Rgb}, 1) 42%)` : '#f8fafc';
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.20)';
+    glassBorderHi = isDark ? 'rgba(255, 255, 255, 0.38)' : 'rgba(15, 23, 42, 0.36)';
+    glassBlur = '0px';
+    glassRadius = '2px';
+    glassSpec = 'none';
+    glassShadow = 'none';
+  } else if (styleId === 'swiss_grid') {
+    glassSurface = isDark ? `rgba(${theme.surfaceRgb}, 0.94)` : '#ffffff';
+    glassSurface2 = isDark ? `rgba(${theme.surface2Rgb}, 0.96)` : '#f1f5f9';
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(15, 23, 42, 0.18)';
+    glassBorderHi = isDark ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.34)';
+    glassBlur = '0px';
+    glassRadius = '0px';
+    glassSpec = 'none';
+    glassShadow = 'none';
+  } else if (styleId === 'paper_white') {
+    bgCanvas = '#f4f6fa';
+    glassSurface = '#ffffff';
+    glassSurface2 = '#f1f5f9';
+    glassBorder = '#e2e8f0';
+    glassBorderHi = '#cbd5e1';
+    glassBlur = '0px';
+    glassRadius = '10px';
+    glassSpec = 'none';
+    glassShadow = '0 1px 2px rgba(15, 23, 42, 0.04)';
+  } else if (styleId === 'mono_ink') {
+    bgCanvas = isDark ? '#050506' : '#f4f4f5';
+    glassSurface = isDark ? '#101012' : '#ffffff';
+    glassSurface2 = isDark ? '#1a1a1e' : '#f4f4f5';
+    glassBorder = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.18)';
+    glassBorderHi = isDark ? 'rgba(255, 255, 255, 0.44)' : 'rgba(0, 0, 0, 0.36)';
+    glassBlur = '0px';
+    glassRadius = '6px';
+    glassSpec = 'none';
+    glassShadow = 'none';
+  } else if (styleId === 'blueprint') {
+    bgCanvas = '#0a2149';
+    glassSurface = 'rgba(13, 41, 92, 0.90)';
+    glassSurface2 = 'rgba(18, 54, 118, 0.92)';
+    glassBorder = 'rgba(255, 255, 255, 0.36)';
+    glassBorderHi = 'rgba(255, 255, 255, 0.68)';
+    glassBlur = '0px';
+    glassRadius = '2px';
+    glassSpec = 'none';
+    glassShadow = 'none';
+  }
+
+  let activeHex = cfg.customAccentHex || accent.hex;
+  let activeHoverHex = cfg.customAccentHex || accent.hoverHex;
+  let activeSoft = cfg.customAccentHex ? hexToRgba(cfg.customAccentHex, 0.18) : accent.softRgba;
+
+  if (styleId === 'blueprint' && !cfg.customAccentHex) {
+    activeHex = '#38bdf8';
+    activeHoverHex = '#7dd3fc';
+    activeSoft = 'rgba(56, 189, 248, 0.22)';
+  }
+
+  if (customTok) {
+    if (customTok.bgCanvas) bgCanvas = customTok.bgCanvas;
+    if (customTok.glassSurface) glassSurface = customTok.glassSurface;
+    if (customTok.glassSurface2) glassSurface2 = customTok.glassSurface2;
+    if (customTok.glassBorder) glassBorder = customTok.glassBorder;
+    if (customTok.glassBorderHi) glassBorderHi = customTok.glassBorderHi;
+    if (customTok.glassRadius) glassRadius = customTok.glassRadius;
+    if (customTok.glassBlur) glassBlur = customTok.glassBlur;
+    if (customTok.glassShadow) glassShadow = customTok.glassShadow;
+    if (customTok.accentPrimary) {
+      activeHex = customTok.accentPrimary;
+      activeHoverHex = customTok.accentHover || customTok.accentPrimary;
+      activeSoft = customTok.accentPrimary.startsWith('#')
+        ? hexToRgba(customTok.accentPrimary.slice(0, 7), 0.18)
+        : 'rgba(59, 130, 246, 0.18)';
+    }
+    if (customTok.fontSans) root.style.setProperty('--font-sans', customTok.fontSans);
+    if (customTok.fontDisplay) root.style.setProperty('--font-display', customTok.fontDisplay);
+    if (customTok.fontMono) root.style.setProperty('--font-mono', customTok.fontMono);
+    if (customTok.panelPadding) {
+      root.style.setProperty('--custom-panel-padding', customTok.panelPadding);
+    } else {
+      root.style.removeProperty('--custom-panel-padding');
+    }
+  } else {
+    root.style.removeProperty('--custom-panel-padding');
+  }
+
+  // Global form field & control surface tokens (--field-*)
+  let fieldBg = isDark ? 'rgba(9, 13, 24, 0.72)' : 'rgba(255, 255, 255, 0.88)';
+  let fieldBgHover = isDark ? 'rgba(14, 20, 36, 0.84)' : 'rgba(255, 255, 255, 0.96)';
+  let fieldBgFocus = isDark ? 'rgba(16, 23, 41, 0.94)' : '#ffffff';
+  let fieldBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.16)';
+  let fieldRadius = `${Math.max(6, Math.round(radiusPx * 0.62))}px`;
+  let fieldShadow = isDark
+    ? 'inset 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.05)'
+    : 'inset 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 0 rgba(255, 255, 255, 0.85)';
+  let fieldBlur = `${Math.min(12, blurPx)}px`;
+  let fieldText = isDark ? '#f1f5f9' : '#0f172a';
+
+  // Global action button tokens (--btn-*) with dimensional gradients & visual-style craft
+  let btnRadius = `${Math.max(6, Math.round(radiusPx * 0.62))}px`;
+  let btnPrimaryBg = `linear-gradient(135deg, color-mix(in srgb, ${activeHoverHex} 82%, #ffffff 18%) 0%, ${activeHex} 55%, color-mix(in srgb, ${activeHex} 78%, #000000 22%) 100%)`;
+  let btnPrimaryHoverBg = `linear-gradient(135deg, color-mix(in srgb, ${activeHoverHex} 72%, #ffffff 28%) 0%, ${activeHoverHex} 52%, ${activeHex} 100%)`;
+  let btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(15, 23, 42, 0.12)';
+  let btnPrimaryShadow = `inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 6px 16px -6px color-mix(in srgb, ${activeHex} 58%, transparent)`;
+  let btnPrimaryText = '#ffffff';
+
+  let btnSecondaryBg = isDark
+    ? `linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, ${glassSurface2} 100%)`
+    : `linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, ${glassSurface2} 100%)`;
+  let btnSecondaryHoverBg = isDark
+    ? `linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, ${glassSurface2} 100%)`
+    : `linear-gradient(180deg, #ffffff 0%, rgba(241, 245, 249, 0.96) 100%)`;
+  let btnSecondaryBorder = glassBorder;
+  let btnSecondaryShadow = isDark
+    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 3px 10px -4px rgba(0, 0, 0, 0.45)'
+    : 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 2px 6px -2px rgba(15, 23, 42, 0.09)';
+
+  let btnEmeraldBg = 'linear-gradient(135deg, #34d399 0%, #10b981 52%, #059669 100%)';
+  let btnEmeraldHoverBg = 'linear-gradient(135deg, #6ee7b7 0%, #10b981 55%, #047857 100%)';
+  let btnEmeraldBorder = 'rgba(255, 255, 255, 0.24)';
+  let btnEmeraldShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 16px -6px rgba(16, 185, 129, 0.55)';
+
+  let btnAmberBg = 'linear-gradient(135deg, #fbbf24 0%, #d97706 55%, #b45309 100%)';
+  let btnAmberHoverBg = 'linear-gradient(135deg, #fcd34d 0%, #f59e0b 52%, #d97706 100%)';
+  let btnAmberBorder = 'rgba(255, 255, 255, 0.26)';
+  let btnAmberShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 16px -6px rgba(245, 158, 11, 0.50)';
+
+  let btnRoseBg = 'linear-gradient(135deg, #fb7185 0%, #e11d48 55%, #be123c 100%)';
+  let btnRoseHoverBg = 'linear-gradient(135deg, #fda4af 0%, #f43f5e 52%, #e11d48 100%)';
+  let btnRoseBorder = 'rgba(255, 255, 255, 0.24)';
+  let btnRoseShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 6px 16px -6px rgba(244, 63, 94, 0.52)';
+
+  const btnOutlineRoseBg = isDark
+    ? 'linear-gradient(180deg, rgba(244, 63, 94, 0.14) 0%, rgba(244, 63, 94, 0.05) 100%)'
+    : 'linear-gradient(180deg, rgba(254, 226, 226, 0.72) 0%, rgba(254, 242, 242, 0.45) 100%)';
+  const btnOutlineRoseHoverBg = isDark
+    ? 'linear-gradient(180deg, rgba(244, 63, 94, 0.24) 0%, rgba(244, 63, 94, 0.11) 100%)'
+    : 'linear-gradient(180deg, rgba(254, 205, 211, 0.85) 0%, rgba(254, 226, 226, 0.65) 100%)';
+  const btnOutlineRoseBorder = isDark ? 'rgba(251, 113, 133, 0.40)' : 'rgba(225, 29, 72, 0.32)';
+  const btnOutlineRoseShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.14)';
+
+  if (styleId === 'liquid_crystal') {
+    fieldBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.58)';
+    fieldBgHover = isDark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.75)';
+    fieldBgFocus = isDark ? 'rgba(255, 255, 255, 0.17)' : 'rgba(255, 255, 255, 0.88)';
+    fieldBorder = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.84)';
+    fieldRadius = '14px';
+    fieldShadow = isDark
+      ? 'inset 0 1.5px 1px rgba(255, 255, 255, 0.28), inset 0 -1px 2px rgba(0, 0, 0, 0.25)'
+      : 'inset 0 1.5px 2px rgba(255, 255, 255, 0.94), 0 2px 8px rgba(15, 23, 42, 0.06)';
+    fieldBlur = '16px';
+
+    btnRadius = '14px';
+    btnPrimaryBg = `linear-gradient(155deg, color-mix(in srgb, ${activeHoverHex} 66%, #ffffff 34%) 0%, ${activeHex} 50%, color-mix(in srgb, ${activeHex} 78%, #020617 22%) 100%)`;
+    btnPrimaryBorder = 'rgba(255, 255, 255, 0.42)';
+    btnPrimaryShadow = `inset 0 1.5px 1px rgba(255, 255, 255, 0.56), inset 0 -1.5px 2px rgba(255, 255, 255, 0.18), 0 8px 20px -6px color-mix(in srgb, ${activeHex} 62%, transparent)`;
+    btnSecondaryBg = isDark
+      ? 'linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.10) 100%)'
+      : 'linear-gradient(145deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.56) 100%)';
+    btnSecondaryHoverBg = isDark
+      ? 'linear-gradient(145deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.10) 100%)'
+      : 'linear-gradient(145deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.72) 100%)';
+    btnSecondaryBorder = isDark ? 'rgba(255, 255, 255, 0.30)' : 'rgba(255, 255, 255, 0.88)';
+    btnSecondaryShadow = isDark
+      ? 'inset 0 1.5px 1px rgba(255, 255, 255, 0.36), 0 6px 16px -8px rgba(0, 0, 0, 0.48)'
+      : 'inset 0 1.5px 2px rgba(255, 255, 255, 0.96), 0 4px 14px -6px rgba(15, 23, 42, 0.14)';
+    btnEmeraldShadow = 'inset 0 1.5px 1px rgba(255, 255, 255, 0.55), 0 8px 20px -6px rgba(16, 185, 129, 0.56)';
+    btnAmberShadow = 'inset 0 1.5px 1px rgba(255, 255, 255, 0.55), 0 8px 20px -6px rgba(245, 158, 11, 0.52)';
+    btnRoseShadow = 'inset 0 1.5px 1px rgba(255, 255, 255, 0.50), 0 8px 20px -6px rgba(244, 63, 94, 0.52)';
+  } else if (styleId === 'frosted_mist') {
+    fieldBg = isDark ? 'rgba(15, 23, 42, 0.44)' : 'rgba(255, 255, 255, 0.64)';
+    fieldBgHover = isDark ? 'rgba(15, 23, 42, 0.58)' : 'rgba(255, 255, 255, 0.80)';
+    fieldBgFocus = isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.92)';
+    fieldBorder = isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.12)';
+    fieldRadius = '12px';
+    fieldShadow = isDark
+      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+      : 'inset 0 1px 0 rgba(255, 255, 255, 0.85)';
+    fieldBlur = '14px';
+
+    btnRadius = '12px';
+    btnPrimaryBg = `linear-gradient(180deg, color-mix(in srgb, ${activeHoverHex} 80%, #ffffff 20%) 0%, color-mix(in srgb, ${activeHex} 88%, transparent) 100%)`;
+    btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.60)';
+    btnPrimaryShadow = `inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 8px 22px -10px color-mix(in srgb, ${activeHex} 55%, transparent)`;
+    btnSecondaryBg = isDark
+      ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%)'
+      : 'linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(248, 250, 252, 0.56) 100%)';
+    btnSecondaryShadow = isDark
+      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px -12px rgba(0, 0, 0, 0.45)'
+      : 'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 14px -8px rgba(15, 23, 42, 0.10)';
+  } else if (styleId === 'soft_clay') {
+    fieldBg = glassSurface2;
+    fieldBgHover = isDark ? `color-mix(in srgb, ${glassSurface2} 90%, #ffffff 10%)` : '#ffffff';
+    fieldBgFocus = isDark ? `color-mix(in srgb, ${glassSurface2} 84%, ${activeHex} 16%)` : '#ffffff';
+    fieldBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.92)';
+    fieldRadius = '16px';
+    fieldShadow = isDark
+      ? 'inset 0 3px 6px rgba(0, 0, 0, 0.38), inset 0 -2px 5px rgba(255, 255, 255, 0.08)'
+      : 'inset 0 3px 6px rgba(148, 163, 184, 0.24), inset 0 -2px 5px rgba(255, 255, 255, 0.94)';
+    fieldBlur = '4px';
+
+    btnRadius = '16px';
+    btnPrimaryBg = `linear-gradient(160deg, color-mix(in srgb, ${activeHoverHex} 76%, #ffffff 24%) 0%, ${activeHex} 60%, color-mix(in srgb, ${activeHex} 82%, #000000 18%) 100%)`;
+    btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.65)';
+    btnPrimaryShadow =
+      'inset 0 3px 5px rgba(255, 255, 255, 0.40), inset 0 -4px 7px rgba(0, 0, 0, 0.25), 0 8px 16px -8px rgba(0, 0, 0, 0.42)';
+    btnSecondaryBg = isDark
+      ? `linear-gradient(165deg, color-mix(in srgb, ${glassSurface} 88%, #ffffff 12%), ${glassSurface2})`
+      : `linear-gradient(165deg, #ffffff, ${glassSurface2})`;
+    btnSecondaryShadow = isDark
+      ? 'inset 0 2px 4px rgba(255, 255, 255, 0.16), inset 0 -3px 6px rgba(0, 0, 0, 0.28), 0 6px 14px -8px rgba(0, 0, 0, 0.45)'
+      : 'inset 0 3px 5px rgba(255, 255, 255, 0.96), inset 0 -3px 6px rgba(148, 163, 184, 0.22), 0 6px 14px -8px rgba(100, 116, 139, 0.24)';
+    btnEmeraldShadow =
+      'inset 0 3px 5px rgba(255, 255, 255, 0.42), inset 0 -4px 7px rgba(0, 0, 0, 0.24), 0 8px 16px -8px rgba(5, 150, 105, 0.46)';
+    btnAmberShadow =
+      'inset 0 3px 5px rgba(255, 255, 255, 0.42), inset 0 -4px 7px rgba(0, 0, 0, 0.22), 0 8px 16px -8px rgba(217, 119, 6, 0.44)';
+    btnRoseShadow =
+      'inset 0 3px 5px rgba(255, 255, 255, 0.36), inset 0 -4px 7px rgba(0, 0, 0, 0.24), 0 8px 16px -8px rgba(225, 29, 72, 0.44)';
+  } else if (styleId === 'neumorphic_calm') {
+    fieldBg = glassSurface2;
+    fieldBgHover = glassSurface2;
+    fieldBgFocus = glassSurface;
+    fieldBorder = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.72)';
+    fieldRadius = '12px';
+    fieldShadow = isDark
+      ? 'inset 3px 3px 7px rgba(0, 0, 0, 0.45), inset -2px -2px 6px rgba(255, 255, 255, 0.05)'
+      : 'inset 3px 3px 7px rgba(148, 163, 184, 0.34), inset -3px -3px 7px rgba(255, 255, 255, 0.90)';
+    fieldBlur = '0px';
+
+    btnRadius = '12px';
+    btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.45)';
+    btnPrimaryShadow = isDark
+      ? '4px 4px 10px rgba(0, 0, 0, 0.48), -3px -3px 8px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.26)'
+      : '4px 4px 10px rgba(148, 163, 184, 0.38), -3px -3px 8px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.42)';
+    btnSecondaryBg = glassSurface;
+    btnSecondaryHoverBg = glassSurface;
+    btnSecondaryBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.80)';
+    btnSecondaryShadow = isDark
+      ? '4px 4px 10px rgba(0, 0, 0, 0.46), -3px -3px 8px rgba(255, 255, 255, 0.06)'
+      : '4px 4px 10px rgba(148, 163, 184, 0.34), -3px -3px 8px rgba(255, 255, 255, 0.92)';
+  } else if (styleId === 'glitch_hairline') {
+    fieldBg = isDark
+      ? `color-mix(in srgb, ${bgCanvas} 82%, rgba(${theme.surfaceRgb}, 1) 18%)`
+      : '#ffffff';
+    fieldBgHover = isDark
+      ? `color-mix(in srgb, ${bgCanvas} 68%, rgba(${theme.surface2Rgb}, 1) 32%)`
+      : '#f8fafc';
+    fieldBgFocus = isDark
+      ? `color-mix(in srgb, ${bgCanvas} 58%, rgba(${theme.surface2Rgb}, 1) 42%)`
+      : '#ffffff';
+    fieldBorder = glassBorderHi;
+    fieldRadius = '2px';
+    fieldShadow = 'none';
+    fieldBlur = '0px';
+
+    btnRadius = '2px';
+    btnPrimaryBg = isDark
+      ? `linear-gradient(135deg, color-mix(in srgb, ${activeHex} 34%, #090d16 66%) 0%, color-mix(in srgb, ${activeHoverHex} 22%, #0f172a 78%) 100%)`
+      : `linear-gradient(135deg, ${activeHex} 0%, color-mix(in srgb, ${activeHex} 82%, #000000 18%) 100%)`;
+    btnPrimaryHoverBg = isDark
+      ? `linear-gradient(135deg, color-mix(in srgb, ${activeHex} 52%, #090d16 48%) 0%, color-mix(in srgb, ${activeHoverHex} 34%, #0f172a 66%) 100%)`
+      : `linear-gradient(135deg, ${activeHoverHex} 0%, ${activeHex} 100%)`;
+    btnPrimaryBorder = isDark
+      ? `color-mix(in srgb, ${activeHoverHex} 72%, #ffffff 28%)`
+      : activeHex;
+    btnPrimaryShadow = isDark
+      ? `inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 14px -6px ${activeHex}`
+      : 'none';
+    btnPrimaryText = '#ffffff';
+
+    btnSecondaryBg = isDark
+      ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%)'
+      : 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)';
+    btnSecondaryHoverBg = isDark
+      ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 100%)'
+      : '#f1f5f9';
+    btnSecondaryBorder = glassBorderHi;
+    btnSecondaryShadow = 'none';
+
+    btnEmeraldBg = isDark
+      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.34) 0%, rgba(5, 150, 105, 0.18) 100%)'
+      : 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
+    btnEmeraldHoverBg = isDark
+      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.50) 0%, rgba(5, 150, 105, 0.28) 100%)'
+      : 'linear-gradient(135deg, #34d399 0%, #10b981 100%)';
+    btnEmeraldBorder = isDark ? 'rgba(52, 211, 153, 0.72)' : '#059669';
+    btnEmeraldShadow = isDark ? 'inset 0 1px 0 rgba(167, 243, 208, 0.25)' : 'none';
+
+    btnAmberBg = isDark
+      ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.34) 0%, rgba(180, 83, 9, 0.18) 100%)'
+      : 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
+    btnAmberHoverBg = isDark
+      ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.50) 0%, rgba(180, 83, 9, 0.28) 100%)'
+      : 'linear-gradient(135deg, #fbbf24 0%, #d97706 100%)';
+    btnAmberBorder = isDark ? 'rgba(251, 191, 36, 0.72)' : '#d97706';
+    btnAmberShadow = isDark ? 'inset 0 1px 0 rgba(253, 230, 138, 0.25)' : 'none';
+
+    btnRoseBg = isDark
+      ? 'linear-gradient(135deg, rgba(244, 63, 94, 0.34) 0%, rgba(190, 18, 60, 0.18) 100%)'
+      : 'linear-gradient(135deg, #f43f5e 0%, #e11d48 100%)';
+    btnRoseHoverBg = isDark
+      ? 'linear-gradient(135deg, rgba(244, 63, 94, 0.50) 0%, rgba(190, 18, 60, 0.28) 100%)'
+      : 'linear-gradient(135deg, #fb7185 0%, #e11d48 100%)';
+    btnRoseBorder = isDark ? 'rgba(251, 113, 133, 0.75)' : '#e11d48';
+    btnRoseShadow = isDark ? 'inset 0 1px 0 rgba(254, 205, 211, 0.25)' : 'none';
+  } else if (styleId === 'swiss_grid') {
+    fieldBg = isDark ? `rgba(${theme.surface2Rgb}, 0.96)` : '#f8fafc';
+    fieldBgHover = isDark ? `rgba(${theme.surface2Rgb}, 1)` : '#ffffff';
+    fieldBgFocus = isDark ? `rgba(${theme.surfaceRgb}, 1)` : '#ffffff';
+    fieldBorder = glassBorderHi;
+    fieldRadius = '0px';
+    fieldShadow = 'none';
+    fieldBlur = '0px';
+
+    btnRadius = '0px';
+    btnPrimaryBg = `linear-gradient(180deg, color-mix(in srgb, ${activeHoverHex} 88%, #ffffff 12%) 0%, ${activeHex} 100%)`;
+    btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.34)' : 'rgba(15, 23, 42, 0.30)';
+    btnPrimaryShadow = isDark
+      ? '2px 2px 0 rgba(255, 255, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.25)'
+      : '2px 2px 0 rgba(15, 23, 42, 0.85)';
+    btnSecondaryBg = isDark
+      ? `linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, ${glassSurface2} 100%)`
+      : 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)';
+    btnSecondaryBorder = glassBorderHi;
+    btnSecondaryShadow = isDark
+      ? '2px 2px 0 rgba(255, 255, 255, 0.10)'
+      : '2px 2px 0 rgba(15, 23, 42, 0.14)';
+    btnEmeraldBg = 'linear-gradient(180deg, #10b981 0%, #059669 100%)';
+    btnEmeraldBorder = isDark ? 'rgba(167, 243, 208, 0.42)' : 'rgba(15, 23, 42, 0.28)';
+    btnEmeraldShadow = isDark
+      ? '2px 2px 0 rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.24)'
+      : '2px 2px 0 rgba(15, 23, 42, 0.78)';
+    btnAmberBg = 'linear-gradient(180deg, #f59e0b 0%, #d97706 100%)';
+    btnAmberBorder = isDark ? 'rgba(253, 230, 138, 0.42)' : 'rgba(15, 23, 42, 0.28)';
+    btnAmberShadow = isDark
+      ? '2px 2px 0 rgba(245, 158, 11, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.26)'
+      : '2px 2px 0 rgba(15, 23, 42, 0.78)';
+    btnRoseBg = 'linear-gradient(180deg, #f43f5e 0%, #e11d48 100%)';
+    btnRoseBorder = isDark ? 'rgba(254, 205, 211, 0.42)' : 'rgba(15, 23, 42, 0.28)';
+    btnRoseShadow = isDark
+      ? '2px 2px 0 rgba(244, 63, 94, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.24)'
+      : '2px 2px 0 rgba(15, 23, 42, 0.78)';
+  } else if (styleId === 'paper_white') {
+    fieldBg = '#f8fafc';
+    fieldBgHover = '#ffffff';
+    fieldBgFocus = '#ffffff';
+    fieldBorder = '#cbd5e1';
+    fieldRadius = '8px';
+    fieldShadow = 'inset 0 1px 2px rgba(15, 23, 42, 0.05)';
+    fieldBlur = '0px';
+    fieldText = '#0f172a';
+
+    btnRadius = '8px';
+    btnPrimaryBg = `linear-gradient(180deg, color-mix(in srgb, ${activeHoverHex} 88%, #ffffff 12%) 0%, ${activeHex} 100%)`;
+    btnPrimaryBorder = 'rgba(15, 23, 42, 0.08)';
+    btnPrimaryShadow = `inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 5px -1px color-mix(in srgb, ${activeHex} 38%, transparent)`;
+    btnSecondaryBg = 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)';
+    btnSecondaryHoverBg = 'linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%)';
+    btnSecondaryBorder = '#cbd5e1';
+    btnSecondaryShadow = 'inset 0 1px 0 #ffffff, 0 1px 2px rgba(15, 23, 42, 0.06)';
+  } else if (styleId === 'mono_ink') {
+    fieldBg = isDark ? '#09090b' : '#ffffff';
+    fieldBgHover = isDark ? '#121215' : '#fafafa';
+    fieldBgFocus = isDark ? '#18181b' : '#ffffff';
+    fieldBorder = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 0, 0, 0.24)';
+    fieldRadius = '5px';
+    fieldShadow = 'none';
+    fieldBlur = '0px';
+    fieldText = isDark ? '#fafafa' : '#09090b';
+
+    btnRadius = '6px';
+    btnPrimaryBg = isDark
+      ? 'linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%)'
+      : 'linear-gradient(180deg, #27272a 0%, #09090b 100%)';
+    btnPrimaryHoverBg = isDark
+      ? 'linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%)'
+      : 'linear-gradient(180deg, #3f3f46 0%, #18181b 100%)';
+    btnPrimaryBorder = isDark ? 'rgba(255, 255, 255, 0.85)' : '#09090b';
+    btnPrimaryShadow = isDark
+      ? '0 2px 10px -4px rgba(255, 255, 255, 0.28)'
+      : '0 2px 8px -3px rgba(0, 0, 0, 0.28)';
+    btnPrimaryText = isDark ? '#09090b' : '#ffffff';
+
+    btnSecondaryBg = isDark
+      ? 'linear-gradient(180deg, #1f1f24 0%, #141418 100%)'
+      : 'linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%)';
+    btnSecondaryHoverBg = isDark
+      ? 'linear-gradient(180deg, #27272c 0%, #18181c 100%)'
+      : 'linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%)';
+    btnSecondaryBorder = isDark ? 'rgba(255, 255, 255, 0.26)' : 'rgba(0, 0, 0, 0.22)';
+    btnSecondaryShadow = 'none';
+  } else if (styleId === 'blueprint') {
+    fieldBg = 'rgba(7, 25, 62, 0.88)';
+    fieldBgHover = 'rgba(11, 36, 86, 0.94)';
+    fieldBgFocus = 'rgba(13, 44, 102, 0.98)';
+    fieldBorder = 'rgba(255, 255, 255, 0.44)';
+    fieldRadius = '2px';
+    fieldShadow = 'inset 0 0 0 1px rgba(56, 189, 248, 0.10)';
+    fieldBlur = '0px';
+    fieldText = '#f8fafc';
+
+    btnRadius = '2px';
+    btnPrimaryBg = `linear-gradient(135deg, color-mix(in srgb, ${activeHoverHex} 44%, #0d2b60 56%) 0%, color-mix(in srgb, ${activeHex} 36%, #091e47 64%) 100%)`;
+    btnPrimaryHoverBg = `linear-gradient(135deg, color-mix(in srgb, ${activeHoverHex} 60%, #0d2b60 40%) 0%, color-mix(in srgb, ${activeHex} 48%, #091e47 52%) 100%)`;
+    btnPrimaryBorder = 'rgba(125, 211, 252, 0.80)';
+    btnPrimaryShadow = 'inset 0 1px 0 rgba(224, 242, 254, 0.28), 0 0 14px -5px rgba(56, 189, 248, 0.50)';
+    btnSecondaryBg = 'linear-gradient(180deg, rgba(24, 68, 146, 0.72) 0%, rgba(13, 41, 92, 0.88) 100%)';
+    btnSecondaryHoverBg = 'linear-gradient(180deg, rgba(30, 82, 174, 0.82) 0%, rgba(18, 54, 118, 0.94) 100%)';
+    btnSecondaryBorder = 'rgba(255, 255, 255, 0.42)';
+    btnSecondaryShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.18)';
+
+    btnEmeraldBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.40) 0%, rgba(6, 78, 59, 0.65) 100%)';
+    btnEmeraldHoverBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.56) 0%, rgba(6, 78, 59, 0.76) 100%)';
+    btnEmeraldBorder = 'rgba(110, 231, 183, 0.75)';
+    btnEmeraldShadow = 'inset 0 1px 0 rgba(209, 250, 229, 0.28), 0 0 12px -5px rgba(52, 211, 153, 0.45)';
+
+    btnAmberBg = 'linear-gradient(135deg, rgba(245, 158, 11, 0.40) 0%, rgba(120, 53, 15, 0.65) 100%)';
+    btnAmberHoverBg = 'linear-gradient(135deg, rgba(245, 158, 11, 0.56) 0%, rgba(120, 53, 15, 0.76) 100%)';
+    btnAmberBorder = 'rgba(253, 224, 71, 0.75)';
+    btnAmberShadow = 'inset 0 1px 0 rgba(254, 243, 199, 0.28), 0 0 12px -5px rgba(251, 191, 36, 0.42)';
+
+    btnRoseBg = 'linear-gradient(135deg, rgba(244, 63, 94, 0.40) 0%, rgba(136, 19, 55, 0.65) 100%)';
+    btnRoseHoverBg = 'linear-gradient(135deg, rgba(244, 63, 94, 0.56) 0%, rgba(136, 19, 55, 0.76) 100%)';
+    btnRoseBorder = 'rgba(253, 164, 175, 0.75)';
+    btnRoseShadow = 'inset 0 1px 0 rgba(255, 228, 230, 0.26), 0 0 12px -5px rgba(251, 113, 133, 0.42)';
+  } else if (styleId === 'custom') {
+    fieldBg = glassSurface2;
+    fieldBgHover = glassSurface;
+    fieldBgFocus = glassSurface;
+    fieldBorder = glassBorder;
+    fieldRadius = `calc(max(4px, ${glassRadius} * 0.65))`;
+    fieldShadow = isDark
+      ? 'inset 0 1px 2px rgba(0, 0, 0, 0.30)'
+      : 'inset 0 1px 2px rgba(15, 23, 42, 0.08)';
+    fieldBlur = `calc(${glassBlur} * 0.45)`;
+
+    btnRadius = `calc(max(4px, ${glassRadius} * 0.65))`;
+  }
+
+  root.style.setProperty('--bg-canvas', bgCanvas);
+  root.style.setProperty('--glass-surface', glassSurface);
+  root.style.setProperty('--glass-surface-2', glassSurface2);
+  root.style.setProperty('--glass-border', glassBorder);
+  root.style.setProperty('--glass-border-hi', glassBorderHi);
+  root.style.setProperty('--glass-blur', glassBlur);
+  root.style.setProperty('--glass-radius', glassRadius);
+  root.style.setProperty('--glass-spec', glassSpec);
+  root.style.setProperty('--glass-shadow', glassShadow);
+
+  root.style.setProperty('--field-bg', fieldBg);
+  root.style.setProperty('--field-bg-hover', fieldBgHover);
+  root.style.setProperty('--field-bg-focus', fieldBgFocus);
+  root.style.setProperty('--field-border', fieldBorder);
+  root.style.setProperty('--field-radius', fieldRadius);
+  root.style.setProperty('--field-shadow', fieldShadow);
+  root.style.setProperty('--field-blur', fieldBlur);
+  root.style.setProperty('--field-text', fieldText);
+
+  root.style.setProperty('--btn-radius', btnRadius);
+  root.style.setProperty('--btn-primary-bg', btnPrimaryBg);
+  root.style.setProperty('--btn-primary-hover-bg', btnPrimaryHoverBg);
+  root.style.setProperty('--btn-primary-border', btnPrimaryBorder);
+  root.style.setProperty('--btn-primary-shadow', btnPrimaryShadow);
+  root.style.setProperty('--btn-primary-text', btnPrimaryText);
+  root.style.setProperty('--btn-secondary-bg', btnSecondaryBg);
+  root.style.setProperty('--btn-secondary-hover-bg', btnSecondaryHoverBg);
+  root.style.setProperty('--btn-secondary-border', btnSecondaryBorder);
+  root.style.setProperty('--btn-secondary-shadow', btnSecondaryShadow);
+  root.style.setProperty('--btn-emerald-bg', btnEmeraldBg);
+  root.style.setProperty('--btn-emerald-hover-bg', btnEmeraldHoverBg);
+  root.style.setProperty('--btn-emerald-border', btnEmeraldBorder);
+  root.style.setProperty('--btn-emerald-shadow', btnEmeraldShadow);
+  root.style.setProperty('--btn-amber-bg', btnAmberBg);
+  root.style.setProperty('--btn-amber-hover-bg', btnAmberHoverBg);
+  root.style.setProperty('--btn-amber-border', btnAmberBorder);
+  root.style.setProperty('--btn-amber-shadow', btnAmberShadow);
+  root.style.setProperty('--btn-rose-bg', btnRoseBg);
+  root.style.setProperty('--btn-rose-hover-bg', btnRoseHoverBg);
+  root.style.setProperty('--btn-rose-border', btnRoseBorder);
+  root.style.setProperty('--btn-rose-shadow', btnRoseShadow);
+  root.style.setProperty('--btn-outline-rose-bg', btnOutlineRoseBg);
+  root.style.setProperty('--btn-outline-rose-hover-bg', btnOutlineRoseHoverBg);
+  root.style.setProperty('--btn-outline-rose-border', btnOutlineRoseBorder);
+  root.style.setProperty('--btn-outline-rose-shadow', btnOutlineRoseShadow);
+
   root.style.setProperty('--accent-primary', activeHex);
   root.style.setProperty('--accent-hover', activeHoverHex);
   root.style.setProperty('--accent-soft', activeSoft);
@@ -915,28 +1863,47 @@ const ACCENT_SI: Record<AccentId, string> = {
 const INTERFACE_STYLE_SI: Record<InterfaceStyleId, { name: string; description: string }> = {
   default: {
     name: 'ස්ටුඩියෝ වීදුරු',
-    description: 'සුමට වීදුරු කාඩ්පත්, මෘදු දාර දීප්තිය සහ සමතුලිත ගැඹුර',
+    description: 'සුමට වීදුරු කාඩ්පත්, මෘදු දාර දීප්තිය සහ සමතුලිත ගැඹුර.',
+  },
+  liquid_crystal: {
+    name: 'ද්‍රව ස්ඵටික (Liquid Crystal)',
+    description: 'පසුබිම වර්තනය කරන ඉහළ වටකුරු වීදුරු මතුපිට.',
+  },
+  frosted_mist: {
+    name: 'හිම මීදුම (Frosted Mist)',
+    description: 'ගැඹුරු බොඳවීම, ලා වර්ණ, පුළුල් ඉඩකඩ සහ සෞම්‍ය සෙවනැලි.',
+  },
+  soft_clay: {
+    name: 'මෘදු මැටි (Soft Clay)',
+    description: 'මෘදු අභ්‍යන්තර සෙවනැලි සහ පැස්ටල් වර්ණ සහිත වටකුරු මතුපිට.',
+  },
+  neumorphic_calm: {
+    name: 'නියුමෝර්ෆික් සන්සුන්',
+    description: 'පසුබිමෙන් මෘදු ලෙස මතු වී ඇති ඒකවර්ණ මතුපිට.',
   },
   glitch_hairline: {
-    name: 'චලන රේඛා (කෙස් රේඛා)',
-    description:
-      'තියුණු කෙළවර, පැතලි මතුපිට, සියුම් කෙස් රේඛා දාර හා පුළුල් ඉඩකඩ; ස්පර්ශ කරන විට පමණක් සියුම් වර්ණ විභේදන හා කම්පන ප්‍රයෝග',
+    name: 'චලන කෙස් රේඛා',
+    description: 'තියුණු කෙළවර, සියුම් රේඛා, පුළුල් ඉඩකඩ සහ සියුම් කම්පන චලන.',
   },
-  swiss_editorial: {
-    name: 'ස්විස් මුද්‍රණ ශෛලිය',
-    description: 'පැතලි පැහැදිලි මතුපිට, තියුණු රේඛා සහ බොඳවීම් රහිත පිරිසැලසුම',
+  swiss_grid: {
+    name: 'ස්විස් ජාලය (Swiss Grid)',
+    description: 'තද ජාල රටා, පැහැදිලි සැන්ස්-සෙරිෆ් අකුරු සහ සරල පිරිසැලසුම.',
   },
-  bento_soft: {
-    name: 'මෘදු බෙන්ටෝ කොටු',
-    description: 'වටකුරු කෙළවර, සුවපහසු ඉඩකඩ සහ සැහැල්ලු ගැඹුර',
+  paper_white: {
+    name: 'පිරිසිදු සුදු කඩදාසි',
+    description: 'පිරිසිදු සුදු මතුපිට, සියුම් අළු රේඛා සහ සන්සුන් කළු අකුරු.',
   },
-  terminal_hud: {
-    name: 'ඒකලිත පර්යන්ත පුවරුව',
-    description: 'කොටු හැඩැති දාර, නිරවද්‍ය ඉලක්කම් සහ පැහැදිලි සීමා රේඛා',
+  mono_ink: {
+    name: 'ඒකවර්ණ තීන්ත',
+    description: 'පිරිසිදු කළු-සුදු පසුබිම සහ අවම වශයෙන් භාවිත කරන එක් උප වර්ණයක්.',
   },
-  zen_ink: {
-    name: 'නිහඬ කැන්වසය',
-    description: 'සෙවනැලි රහිත, සියුම් බෙදුම් රේඛා සහිත සන්සුන් වැඩබිම',
+  blueprint: {
+    name: 'නිල් සැලසුම් (Blueprint)',
+    description: 'තද නිල් පසුබිම මත සුදු තාක්ෂණික රේඛා සහ සැලසුම් ලේබල්.',
+  },
+  custom: {
+    name: 'අභිරුචි (.tokens.json)',
+    description: 'W3C Design Tokens (.tokens.json) ආකෘතියෙන් පිරිසැලසුමක් උඩුගත කරන්න.',
   },
 };
 

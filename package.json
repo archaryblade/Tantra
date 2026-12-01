@@ -25,15 +25,17 @@
     "install-cli": "sh scripts/install-cli.sh",
     "desktop:prep": "node scripts/build-desktop.mjs",
     "desktop:dev": "npm run desktop:prep && electron .",
+    "pack:appimage": "npm run desktop:prep && electron-builder --linux AppImage --x64",
     "pack:linux": "npm run desktop:prep && electron-builder --linux --x64",
     "pack:win": "npm run desktop:prep && electron-builder --win --x64",
-    "pack:win-zip": "npm run desktop:prep && electron-builder --win zip --x64",
+    "pack:win-zip": "npm run desktop:prep && electron-builder --win zip --x64 -c.win.signAndEditExecutable=false",
     "pack:all": "npm run desktop:prep && electron-builder --linux --win --x64"
   },
   "build": {
     "appId": "com.tantranous.app",
     "productName": "Tantra-Nous",
     "executableName": "Tantra-Nous",
+    "compression": "normal",
     "directories": {
       "output": "release",
       "buildResources": "build"

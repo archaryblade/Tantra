@@ -14,6 +14,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { AppSelect } from '../components/ui.tsx';
 import { useI18n } from '../lib/i18n.ts';
 import { scheduleBreakOrFreeTimeActivity } from '../lib/scheduler.ts';
 import { formatMin12 } from '../lib/time.ts';
@@ -1816,18 +1817,17 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 </p>
               </div>
               <span className="flex items-center gap-2 shrink-0">
-                <select
-                  value={planDurMin}
-                  onChange={(e) => setPlanDurMin(Number(e.target.value))}
-                  aria-label={isSi ? 'විවේක කාල සීමාව' : 'Break slot duration'}
-                  className="glass-subtle rounded-lg px-2 py-1 font-mono text-[11px] text-slate-800 dark:text-slate-100"
-                >
-                  {[5, 10, 15, 20, 30, 45].map((m) => (
-                    <option key={m} value={m}>
-                      {isSi ? `මිනි ${m}` : `${m}m slot`}
-                    </option>
-                  ))}
-                </select>
+                <AppSelect
+                  value={String(planDurMin)}
+                  onValueChange={(val) => setPlanDurMin(Number(val))}
+                  ariaLabel={isSi ? 'විවේක කාල සීමාව' : 'Break slot duration'}
+                  size="xs"
+                  className="font-mono"
+                  options={[5, 10, 15, 20, 30, 45].map((m) => ({
+                    value: String(m),
+                    label: isSi ? `මිනි ${m}` : `${m}m slot`,
+                  }))}
+                />
                 <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
                   {isSi ? `ඉතිරි ${openCount}` : `${openCount} open`}
                 </span>

@@ -37,6 +37,7 @@ import {
   ShimmerButton,
 } from './magicui.tsx';
 import { SpotlightCard } from './reactbits.tsx';
+import { AppSelect } from './ui.tsx';
 import type { WizardFlow } from './GuidedTaskWizard.tsx';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import type {
@@ -1041,22 +1042,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               </div>
             </div>
 
-            <label className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900/[0.06] px-2.5 whitespace-nowrap dark:bg-white/[0.06]">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {isSi ? 'නින්ද' : 'Sleep'}
-              </span>
-              <select
-                value={prefSleep}
-                onChange={(e) => onSetSleepCutoff(Number(e.target.value))}
-                className="bg-transparent font-mono text-xs font-medium text-slate-800 focus:outline-none dark:text-slate-100"
-              >
-                {[1320, 1350, 1380, 1410, 1440, 1500, 1560, 1590, 1620, 1650, 1680].map((val) => (
-                  <option key={val} value={val}>
-                    {formatClockTime(val, clockFmt, lang)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AppSelect
+              value={String(prefSleep)}
+              onValueChange={(val) => onSetSleepCutoff(Number(val))}
+              ariaLabel={isSi ? 'නින්ද' : 'Sleep'}
+              prefix={isSi ? 'නින්ද' : 'Sleep'}
+              variant="inline"
+              size="sm"
+              className="font-mono whitespace-nowrap"
+              options={[1320, 1350, 1380, 1410, 1440, 1500, 1560, 1590, 1620, 1650, 1680].map((val) => ({
+                value: String(val),
+                label: formatClockTime(val, clockFmt, lang),
+              }))}
+            />
 
             <button
               type="button"
@@ -2148,39 +2146,52 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
                     {/* Optional Syllabus Unit Sync */}
                     <div className="mt-2 flex items-center gap-1.5">
-                      <select
+                      <AppSelect
                         value={sec.unitId || ''}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           updatePaperSection(key, {
-                            unitId: e.target.value || undefined,
+                            unitId: val || undefined,
                           })
                         }
-                        className="min-w-0 flex-1 rounded border border-slate-300/70 bg-white/80 px-2 py-1 text-[11px] text-slate-800 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-200"
-                      >
-                        <option value="">{isSi ? 'ඒකකයක් සම්බන්ධ කරන්න (අත්‍යවශ්‍ය නොවේ)' : 'Link unit (optional)'}</option>
-                        {scopedLinkUnits.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {translateUnitCode(u.code, lang)} · {translateUnitTitle(u.id, lang, u.title)}
-                          </option>
-                        ))}
-                      </select>
-                      <select
+                        ariaLabel={isSi ? 'ඒකකයක් සම්බන්ධ කරන්න' : 'Link unit (optional)'}
+                        size="xs"
+                        className="min-w-0 flex-1"
+                        options={[
+                          {
+                            value: '',
+                            label: isSi
+                              ? 'ඒකකයක් සම්බන්ධ කරන්න (අත්‍යවශ්‍ය නොවේ)'
+                              : 'Link unit (optional)',
+                          },
+                          ...scopedLinkUnits.map((u) => ({
+                            value: u.id,
+                            label: `${translateUnitCode(u.code, lang)} · ${translateUnitTitle(u.id, lang, u.title)}`,
+                          })),
+                        ]}
+                      />
+                      <AppSelect
                         value={sec.year || defaultPaperYear}
-                        onChange={(e) => updatePaperSection(key, { year: e.target.value })}
-                        aria-label={isSi ? `${title} වර්ෂය` : `${title} paper year`}
-                        className="w-20 rounded border border-slate-300/70 bg-white/80 px-1.5 py-1 font-mono text-[11px] text-slate-800 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-200"
-                      >
-                        {!configuredYears.some((y) => String(y) === (sec.year || defaultPaperYear)) && (
-                          <option value={sec.year || defaultPaperYear}>
-                            {sec.year || defaultPaperYear}
-                          </option>
-                        )}
-                        {configuredYears.map((y) => (
-                          <option key={y} value={String(y)}>
-                            {y}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(val) => updatePaperSection(key, { year: val })}
+                        ariaLabel={isSi ? `${title} වර්ෂය` : `${title} paper year`}
+                        size="xs"
+                        className="w-20 shrink-0 font-mono"
+                        options={[
+                          ...(!configuredYears.some(
+                            (y) => String(y) === (sec.year || defaultPaperYear)
+                          )
+                            ? [
+                                {
+                                  value: sec.year || defaultPaperYear,
+                                  label: sec.year || defaultPaperYear,
+                                },
+                              ]
+                            : []),
+                          ...configuredYears.map((y) => ({
+                            value: String(y),
+                            label: String(y),
+                          })),
+                        ]}
+                      />
                       <button
                         type="button"
                         disabled={!sec.unitId || (sec.total || 0) <= 0}

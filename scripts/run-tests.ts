@@ -76,7 +76,7 @@ import {
   verifyAuditChainFull,
   verifySignedAuditProof,
 } from '../src/lib/trustAndGraph.ts';
-import { INTERFACE_STYLES, resolveAppearance } from '../src/lib/themes.ts';
+import { INTERFACE_STYLES, parseW3cTokensJson, resolveAppearance } from '../src/lib/themes.ts';
 import { MOODIST_CATEGORIES, MOODIST_SOUNDS } from '../src/lib/useStudyAudioTools.ts';
 import { resolveEnabledToolIds } from '../src/tools/index.ts';
 import { parseOmrAnswerKey, scoreOmrQuestions } from '../src/tools/omrSheetTool.tsx';
@@ -772,7 +772,7 @@ async function main() {
     assert.notEqual(noCamCog.confidenceLevel, 'Low');
   });
 
-  await test('13. Empty enabledTools support, Moodist soundscape catalog, & appearance defaults', () => {
+  await test('13. Empty enabledTools support, soundscape catalog, visual styles & W3C tokens', () => {
     const emptyDb = { ...createEmptyWorklogDb(), enabledTools: [] };
     assert.deepEqual(resolveEnabledToolIds(emptyDb), []);
 
@@ -782,8 +782,48 @@ async function main() {
     assert.equal(defApp.menuBar?.showClock, true);
     assert.equal(defApp.menuBar?.showNavTabs, true);
 
-    assert.equal(INTERFACE_STYLES.length, 6);
+    assert.equal(INTERFACE_STYLES.length, 11);
+    assert.ok(!INTERFACE_STYLES.some((s) => s.id === ('aurora_glow' as never)));
     assert.ok(INTERFACE_STYLES.some((s) => s.id === 'glitch_hairline'));
+    assert.ok(INTERFACE_STYLES.some((s) => s.id === 'liquid_crystal'));
+    assert.ok(INTERFACE_STYLES.some((s) => s.id === 'blueprint'));
+    assert.ok(INTERFACE_STYLES.some((s) => s.id === 'custom'));
+    assert.equal(resolveAppearance({ interfaceStyle: 'swiss_editorial' as never }).interfaceStyle, 'swiss_grid');
+    assert.equal(resolveAppearance({ interfaceStyle: 'aurora_glow' as never }).interfaceStyle, 'default');
+
+    const withGlows = resolveAppearance({
+      customGlows: [
+        { id: 'g1', color: '#3b82f6', opacity: 150, size: 10, x: -5, y: 120 },
+        { id: 'g2', color: 'not-hex', opacity: 40, size: 50, x: 50, y: 50 },
+      ],
+    });
+    assert.equal(withGlows.customGlows?.length, 2);
+    assert.equal(withGlows.customGlows?.[0].opacity, 80);
+    assert.equal(withGlows.customGlows?.[0].size, 25);
+    assert.equal(withGlows.customGlows?.[0].x, 0);
+    assert.equal(withGlows.customGlows?.[0].y, 100);
+    assert.equal(withGlows.customGlows?.[1].color, '#3b82f6');
+
+    const tokenRes = parseW3cTokensJson({
+      color: {
+        canvas: { $type: 'color', $value: '#0a1020' },
+        surface: { $type: 'color', $value: '#141c30' },
+        accent: { $type: 'color', $value: '#10b981' },
+        primary: { $type: 'color', $value: '{color.accent}' },
+      },
+      dimension: {
+        radius: { $type: 'dimension', $value: '20px' },
+        blur: { $type: 'dimension', $value: '18px' },
+      },
+    }, 'demo.tokens.json');
+    assert.equal(tokenRes.ok, true);
+    if (tokenRes.ok) {
+      assert.equal(tokenRes.tokens.bgCanvas, '#0a1020');
+      assert.equal(tokenRes.tokens.accentPrimary, '#10b981');
+      assert.equal(tokenRes.tokens.glassRadius, '20px');
+      assert.equal(tokenRes.tokens.isDark, true);
+    }
+
     assert.ok(MOODIST_SOUNDS.length >= 24);
     assert.equal(MOODIST_CATEGORIES.length, 6);
   });

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
+import { AppSelect } from '../components/ui.tsx';
 import { useI18n } from '../lib/i18n.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
@@ -618,19 +619,22 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   UUID v4
                 </span>
                 <div className="flex items-center gap-2">
-                  <select
-                    value={uuidCount}
-                    onChange={(e) => {
-                      const c = Number(e.target.value);
+                  <AppSelect
+                    value={String(uuidCount)}
+                    onValueChange={(val) => {
+                      const c = Number(val);
                       setUuidCount(c);
                       setUuidList(Array.from({ length: c }, () => crypto.randomUUID()));
                     }}
-                    className="glass-panel rounded-lg px-2 py-1 font-mono text-xs"
-                  >
-                    {[1, 5, 10, 20].map((n) => (
-                      <option key={n} value={n}>{n}</option>
-                    ))}
-                  </select>
+                    ariaLabel="UUID count"
+                    variant="panel"
+                    size="xs"
+                    className="font-mono"
+                    options={[1, 5, 10, 20].map((n) => ({
+                      value: String(n),
+                      label: String(n),
+                    }))}
+                  />
                   <button
                     type="button"
                     onClick={() => setUuidList(Array.from({ length: uuidCount }, () => crypto.randomUUID()))}
@@ -1009,16 +1013,20 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 {isSi ? 'සංඛ්‍යා පාද පරිවර්තනය' : 'Arbitrary-Precision Base Converter'}
               </div>
               <div className="flex gap-2">
-                <select
-                  value={baseFrom}
-                  onChange={(e) => setBaseFrom(Number(e.target.value) as 2 | 8 | 10 | 16)}
-                  className="glass-panel rounded-xl px-2.5 py-2 font-mono text-xs"
-                >
-                  <option value={10}>DEC (10)</option>
-                  <option value={16}>HEX (16)</option>
-                  <option value={8}>OCT (8)</option>
-                  <option value={2}>BIN (2)</option>
-                </select>
+                <AppSelect
+                  value={String(baseFrom)}
+                  onValueChange={(val) => setBaseFrom(Number(val) as 2 | 8 | 10 | 16)}
+                  ariaLabel="Base"
+                  variant="panel"
+                  size="md"
+                  className="shrink-0 font-mono"
+                  options={[
+                    { value: '10', label: 'DEC (10)' },
+                    { value: '16', label: 'HEX (16)' },
+                    { value: '8', label: 'OCT (8)' },
+                    { value: '2', label: 'BIN (2)' },
+                  ]}
+                />
                 <input type="text" value={baseNumInput} onChange={(e) => setBaseNumInput(e.target.value)} className={inputCls} />
               </div>
               {baseConverted ? (
@@ -1041,15 +1049,18 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </div>
               <div className="flex gap-2">
                 <input type="number" min={0} value={byteAmt} onChange={(e) => setByteAmt(e.target.value)} className={inputCls} />
-                <select
+                <AppSelect
                   value={byteUnit}
-                  onChange={(e) => setByteUnit(e.target.value as typeof byteUnit)}
-                  className="glass-panel rounded-xl px-2.5 py-2 font-mono text-xs"
-                >
-                  {(['B', 'KB', 'MB', 'GB', 'KiB', 'MiB', 'GiB'] as const).map((u) => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
+                  onValueChange={(val) => setByteUnit(val as typeof byteUnit)}
+                  ariaLabel="Byte unit"
+                  variant="panel"
+                  size="md"
+                  className="shrink-0 font-mono"
+                  options={(['B', 'KB', 'MB', 'GB', 'KiB', 'MiB', 'GiB'] as const).map((u) => ({
+                    value: u,
+                    label: u,
+                  }))}
+                />
               </div>
               {byteTable && (
                 <div className="grid grid-cols-2 gap-1.5 font-mono text-xs tabular-nums">

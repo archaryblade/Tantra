@@ -1983,7 +1983,7 @@ export default function App() {
       >
         <div
           className={`mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5 ${
-            menuBarCfg.compact ? 'h-9 text-xs' : 'h-12 text-[13px]'
+            menuBarCfg.compact ? 'h-10 text-xs' : 'h-14 text-[13px]'
           }`}
         >
           {/* Left Zone: Brand + Primary Menu Navigation */}
@@ -1993,13 +1993,13 @@ export default function App() {
                 type="button"
                 onClick={() => setTab('planner')}
                 title={t('nav.backToPlanner')}
-                className="inline-flex items-center gap-2 font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity cursor-pointer focus:outline-none"
+                className="inline-flex items-center gap-2.5 font-display font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity cursor-pointer focus:outline-none"
               >
                 {menuBarCfg.showBrandLogo && (
                   <img
-                    src="/assets/aistudio/main_logo_14281a03.png"
+                    src="./assets/aistudio/logo_dfc8bc7e.png"
                     alt={t('brand.full')}
-                    className={`${menuBarCfg.compact ? 'h-5 w-5 rounded' : 'h-6 w-6 rounded-md'} object-contain shrink-0`}
+                    className={`${menuBarCfg.compact ? 'h-7 w-auto' : 'h-10 w-auto'} object-contain shrink-0 drop-shadow-sm`}
                   />
                 )}
                 {menuBarCfg.showBrandText && (

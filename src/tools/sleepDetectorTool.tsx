@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { AppSelect } from '../components/ui.tsx';
 import { useI18n } from '../lib/i18n.ts';
 import type { WakefulController, WakefulRotationSetting } from '../lib/useWakeful.ts';
 import type { ToolPlugin } from './types.ts';
@@ -341,24 +342,33 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
             {lang === 'si' ? 'හඳුනාගැනීමේ සැකසුම්' : 'Detection Settings'}
           </h3>
 
-          <label className="block text-xs text-slate-600 dark:text-slate-300">
-            {lang === 'si' ? 'හිසේ පිහිටීම' : 'Head position'}
-            <select
+          <div className="block text-xs text-slate-600 dark:text-slate-300">
+            <div className="mb-1">{lang === 'si' ? 'හිසේ පිහිටීම' : 'Head position'}</div>
+            <AppSelect
               value={wakeful.settings.sRot}
-              onChange={(e) =>
-                wakeful.updateSettings({ sRot: e.target.value as WakefulRotationSetting })
+              onValueChange={(val) =>
+                wakeful.updateSettings({ sRot: val as WakefulRotationSetting })
               }
-              className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-            >
-              <option value="auto">
-                {lang === 'si' ? 'ස්වයංක්‍රීයව හඳුනාගන්න' : 'Auto-detect (any angle)'}
-              </option>
-              <option value="0">{lang === 'si' ? 'සෘජු' : 'Upright'}</option>
-              <option value="90">{lang === 'si' ? 'වම් පසට ඇලවී' : 'Sideways, top of head to the left'}</option>
-              <option value="270">{lang === 'si' ? 'දකුණු පසට ඇලවී' : 'Sideways, top of head to the right'}</option>
-              <option value="180">{lang === 'si' ? 'උඩු යටිකුරු' : 'Upside down'}</option>
-            </select>
-          </label>
+              ariaLabel={lang === 'si' ? 'හිසේ පිහිටීම' : 'Head position'}
+              className="w-full"
+              options={[
+                {
+                  value: 'auto',
+                  label: lang === 'si' ? 'ස්වයංක්‍රීයව හඳුනාගන්න' : 'Auto-detect (any angle)',
+                },
+                { value: '0', label: lang === 'si' ? 'සෘජු' : 'Upright' },
+                {
+                  value: '90',
+                  label: lang === 'si' ? 'වම් පසට ඇලවී' : 'Sideways, top of head to the left',
+                },
+                {
+                  value: '270',
+                  label: lang === 'si' ? 'දකුණු පසට ඇලවී' : 'Sideways, top of head to the right',
+                },
+                { value: '180', label: lang === 'si' ? 'උඩු යටිකුරු' : 'Upside down' },
+              ]}
+            />
+          </div>
 
           <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
             <label className="flex cursor-pointer items-start gap-2">

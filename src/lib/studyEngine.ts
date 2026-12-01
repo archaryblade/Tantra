@@ -311,7 +311,7 @@ export function getUpcomingDefaultSitting(todayKey = getTodayKey()): {
 
 export function getConfiguredPaperYears(db?: WorklogDB): number[] {
   const rawStart = Number(db?.routineBlueprint?.paperYearStart) || 2015;
-  const rawEnd = Number(db?.routineBlueprint?.paperYearEnd) || 2025;
+  const rawEnd = Number(db?.routineBlueprint?.paperYearEnd) || 2026;
   const lo = Math.max(1970, Math.min(2035, Math.min(rawStart, rawEnd)));
   const hi = Math.max(lo, Math.min(2035, Math.max(rawStart, rawEnd)));
   const years: number[] = [];
@@ -342,7 +342,7 @@ export function createDefaultBlueprint(opts: {
     opts.targetExamDate ||
     (opts.examYear ? getDefaultExamDateForYear(opts.examYear) : upcoming.targetExamDate);
   const paperStart = Math.max(1970, Math.min(2035, opts.paperYearStart ?? 2015));
-  const paperEnd = Math.max(paperStart, Math.min(2035, opts.paperYearEnd ?? 2025));
+  const paperEnd = Math.max(paperStart, Math.min(2035, opts.paperYearEnd ?? 2026));
 
   const defaultGoal =
     opts.goalTitle ||

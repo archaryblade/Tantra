@@ -13,6 +13,7 @@ import { getSubjectDisplayName } from '../lib/studyEngine.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
 import { addDays, diffDays, getTodayKey } from '../lib/time.ts';
+import { AppSelect } from './ui.tsx';
 
 interface ExamPrepModalProps {
   db: WorklogDB;
@@ -165,57 +166,89 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isSi
-                ? 'ඉලක්ක විෂයය'
-                : `Target Subject (${db.academicProfile?.streamOrProgram || 'G.C.E. A/L · Physical Science'})`}
-              <select
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="mb-1.5">
+                {isSi
+                  ? 'ඉලක්ක විෂයය'
+                  : `Target Subject (${db.academicProfile?.streamOrProgram || 'G.C.E. A/L · Physical Science'})`}
+              </div>
+              <AppSelect
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-              >
-                {hasMaths && (activeMathsPart === 'all' || activeMathsPart === 'applied') && (
-                  <option value="applied_maths">
-                    {isSi ? 'ව්‍යවහාරික ගණිතය (ඒකක 30–44)' : 'Applied Mathematics (cm30–44)'}
-                  </option>
-                )}
-                {hasMaths && (activeMathsPart === 'all' || activeMathsPart === 'pure') && (
-                  <option value="pure_maths">
-                    {isSi ? 'ශුද්ධ ගණිතය (ඒකක 01–29)' : 'Pure Mathematics (cm01–29)'}
-                  </option>
-                )}
-                {hasMaths && activeMathsPart === 'all' && (
-                  <option value="maths">
-                    {isSi ? 'සංයුක්ත ගණිතය (සම්පූර්ණ ඒකක 44)' : 'Combined Mathematics (Full 44 units)'}
-                  </option>
-                )}
-                {hasPhysics && (
-                  <option value="physics">
-                    {isSi ? 'භෞතික විද්‍යාව (ඒකක 11)' : 'Physics (11 units · ph01–11)'}
-                  </option>
-                )}
-                {hasChemistry && (
-                  <option value="chemistry">
-                    {isSi ? 'රසායන විද්‍යාව (ඒකක 14)' : 'Chemistry (14 units · ch01–14)'}
-                  </option>
-                )}
-                {nonNieSubjects.map((subj) => (
-                  <option key={subj} value={subj}>
-                    {getSubjectLabelI18n(subj, lang, getSubjectDisplayName(subj, db))}
-                  </option>
-                ))}
-                {activeSubjects.length >= 2 && (
-                  <option value="all">
-                    {isSi ? 'සියලුම සක්‍රීය විෂයයන්' : 'All Active Subjects'} (
-                    {activeSubjects
-                      .slice(0, 4)
-                      .map((s) => getSubjectLabelI18n(s, lang, getSubjectDisplayName(s, db)))
-                      .join(' + ')}
-                    {activeSubjects.length > 4 ? ` +${activeSubjects.length - 4}` : ''})
-                  </option>
-                )}
-              </select>
-            </label>
+                onValueChange={setSubject}
+                ariaLabel={isSi ? 'ඉලක්ක විෂයය' : 'Target Subject'}
+                size="md"
+                className="w-full"
+                options={[
+                  ...(hasMaths && (activeMathsPart === 'all' || activeMathsPart === 'applied')
+                    ? [
+                        {
+                          value: 'applied_maths',
+                          label: isSi
+                            ? 'ව්‍යවහාරික ගණිතය (ඒකක 30–44)'
+                            : 'Applied Mathematics (cm30–44)',
+                        },
+                      ]
+                    : []),
+                  ...(hasMaths && (activeMathsPart === 'all' || activeMathsPart === 'pure')
+                    ? [
+                        {
+                          value: 'pure_maths',
+                          label: isSi
+                            ? 'ශුද්ධ ගණිතය (ඒකක 01–29)'
+                            : 'Pure Mathematics (cm01–29)',
+                        },
+                      ]
+                    : []),
+                  ...(hasMaths && activeMathsPart === 'all'
+                    ? [
+                        {
+                          value: 'maths',
+                          label: isSi
+                            ? 'සංයුක්ත ගණිතය (සම්පූර්ණ ඒකක 44)'
+                            : 'Combined Mathematics (Full 44 units)',
+                        },
+                      ]
+                    : []),
+                  ...(hasPhysics
+                    ? [
+                        {
+                          value: 'physics',
+                          label: isSi
+                            ? 'භෞතික විද්‍යාව (ඒකක 11)'
+                            : 'Physics (11 units · ph01–11)',
+                        },
+                      ]
+                    : []),
+                  ...(hasChemistry
+                    ? [
+                        {
+                          value: 'chemistry',
+                          label: isSi
+                            ? 'රසායන විද්‍යාව (ඒකක 14)'
+                            : 'Chemistry (14 units · ch01–14)',
+                        },
+                      ]
+                    : []),
+                  ...nonNieSubjects.map((subj) => ({
+                    value: subj,
+                    label: getSubjectLabelI18n(subj, lang, getSubjectDisplayName(subj, db)),
+                  })),
+                  ...(activeSubjects.length >= 2
+                    ? [
+                        {
+                          value: 'all',
+                          label: `${isSi ? 'සියලුම සක්‍රීය විෂයයන්' : 'All Active Subjects'} (${activeSubjects
+                            .slice(0, 4)
+                            .map((s) =>
+                              getSubjectLabelI18n(s, lang, getSubjectDisplayName(s, db))
+                            )
+                            .join(' + ')}${activeSubjects.length > 4 ? ` +${activeSubjects.length - 4}` : ''})`,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
 
             <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {isSi

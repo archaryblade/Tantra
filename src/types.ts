@@ -166,11 +166,46 @@ export type AccentId =
   | 'slate';
 export type InterfaceStyleId =
   | 'default'
+  | 'liquid_crystal'
+  | 'frosted_mist'
+  | 'soft_clay'
+  | 'neumorphic_calm'
   | 'glitch_hairline'
-  | 'swiss_editorial'
-  | 'bento_soft'
-  | 'terminal_hud'
-  | 'zen_ink';
+  | 'swiss_grid'
+  | 'paper_white'
+  | 'mono_ink'
+  | 'blueprint'
+  | 'custom';
+
+export interface CustomGlowItem {
+  id: string;
+  color: string;
+  opacity: number;
+  size: number;
+  x: number;
+  y: number;
+}
+
+export interface CustomVisualTokensConfig {
+  fileName: string;
+  uploadedAt: number;
+  tokenCount: number;
+  isDark?: boolean;
+  bgCanvas?: string;
+  glassSurface?: string;
+  glassSurface2?: string;
+  glassBorder?: string;
+  glassBorderHi?: string;
+  accentPrimary?: string;
+  accentHover?: string;
+  glassRadius?: string;
+  glassBlur?: string;
+  glassShadow?: string;
+  fontSans?: string;
+  fontDisplay?: string;
+  fontMono?: string;
+  panelPadding?: string;
+}
 export type WallpaperId =
   | 'aurora_mesh'
   | 'starfield'
@@ -338,6 +373,8 @@ export interface UiAppearanceSettings {
   clickSpark?: ClickSparkConfig;
   dock?: DockConfig;
   interfaceStyle?: InterfaceStyleId;
+  customVisualTokens?: CustomVisualTokensConfig;
+  customGlows?: CustomGlowItem[];
   menuBar?: MenuBarConfig;
 }
 

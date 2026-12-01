@@ -27,6 +27,7 @@ import {
   type ToolPluginContext,
 } from '../tools/index.ts';
 import { MagicCard } from './magicui.tsx';
+import { AppSelect } from './ui.tsx';
 
 interface ToolsViewProps {
   db: WorklogDB;
@@ -633,19 +634,20 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                 <span className="text-slate-500 dark:text-slate-400">
                   {lang === 'si' ? 'දකුණු පුවරුව:' : 'Right Pane:'}
                 </span>
-                <select
+                <AppSelect
                   value={secondaryPlugin.id}
-                  onChange={(e) => setSecondaryToolId(e.target.value)}
-                  className="glass-panel rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-900 dark:text-white"
-                >
-                  {enabledPlugins
+                  onValueChange={setSecondaryToolId}
+                  ariaLabel={lang === 'si' ? 'දකුණු පුවරුව' : 'Right Pane'}
+                  variant="panel"
+                  size="sm"
+                  className="font-semibold"
+                  options={enabledPlugins
                     .filter((p) => p.id !== activePlugin.id)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {getToolTitle(p.id, p.name)}
-                      </option>
-                    ))}
-                </select>
+                    .map((p) => ({
+                      value: p.id,
+                      label: getToolTitle(p.id, p.name),
+                    }))}
+                />
               </div>
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <div className="@container min-w-0 overflow-x-hidden">

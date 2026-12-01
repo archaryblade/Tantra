@@ -1,0 +1,498 @@
+{
+ "language": "en",
+ "days": {
+  "2026-12-01": {
+   "track": "class",
+   "intensity": "normal",
+   "focus": "balanced",
+   "class": [
+    {
+     "id": "2026-12-01csch0",
+     "start": 450,
+     "end": 810,
+     "orig": [
+      450,
+      810
+     ],
+     "ideal": 360,
+     "cat": "class_session",
+     "unit": null,
+     "stage": null,
+     "pin": true,
+     "fixed": true,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "[SCHOOL] School",
+     "blueprintId": "school"
+    },
+    {
+     "id": "2026-12-01cst5",
+     "start": 1101,
+     "end": 1161,
+     "orig": [
+      975,
+      1035
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "maths_practice",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Combined Maths Past Paper Drill (2025)",
+     "was": [
+      975,
+      1035
+     ]
+    },
+    {
+     "id": "2026-12-01cft1",
+     "start": 1200,
+     "end": 1245,
+     "orig": [
+      1200,
+      1245
+     ],
+     "ideal": 45,
+     "cat": "free_time",
+     "unit": null,
+     "stage": null,
+     "pin": true,
+     "fixed": true,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "[FREE TIME] Dinner & Unwind",
+     "blueprintId": "ft_evening"
+    },
+    {
+     "id": "2026-12-01cst3",
+     "start": 1250,
+     "end": 1310,
+     "orig": [
+      825,
+      885
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "physics_practice",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Physics Past Paper Drill (2025)",
+     "was": [
+      825,
+      885
+     ]
+    },
+    {
+     "id": "2026-12-01cst2",
+     "start": 1325,
+     "end": 1385,
+     "orig": [
+      360,
+      420
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "maths_theory",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Combined Maths Core Theory",
+     "was": [
+      360,
+      420
+     ]
+    },
+    {
+     "id": "2026-12-01cst4",
+     "start": 1400,
+     "end": 1435,
+     "orig": [
+      900,
+      960
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "chem_theory",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Chemistry Core Theory",
+     "was": [
+      900,
+      960
+     ]
+    }
+   ],
+   "cutoff": 1380
+  },
+  "2026-12-02": {
+   "track": "class",
+   "intensity": "normal",
+   "focus": "balanced",
+   "cutoff": 1380,
+   "class": [
+    {
+     "id": "2026-12-02cst4",
+     "start": 360,
+     "end": 420,
+     "orig": [
+      360,
+      420
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "physics_theory",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Physics Core Theory"
+    },
+    {
+     "id": "2026-12-02csch0",
+     "start": 450,
+     "end": 810,
+     "orig": [
+      450,
+      810
+     ],
+     "ideal": 360,
+     "cat": "class_session",
+     "unit": null,
+     "stage": null,
+     "pin": true,
+     "fixed": true,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "[SCHOOL] School",
+     "blueprintId": "school"
+    },
+    {
+     "id": "2026-12-02cst5",
+     "start": 825,
+     "end": 885,
+     "orig": [
+      825,
+      885
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "chem_practice",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Chemistry Past Paper Drill (2024)"
+    },
+    {
+     "id": "2026-12-02cst6",
+     "start": 900,
+     "end": 960,
+     "orig": [
+      900,
+      960
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "maths_theory",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Combined Maths Core Theory"
+    },
+    {
+     "id": "2026-12-02cfit2",
+     "start": 1020,
+     "end": 1065,
+     "orig": [
+      1020,
+      1065
+     ],
+     "ideal": 45,
+     "baseIdeal": 45,
+     "cat": "vtaper",
+     "unit": null,
+     "stage": 1,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Calisthenics & Strength Session",
+     "blueprintId": "body_training"
+    },
+    {
+     "id": "2026-12-02cst7",
+     "start": 1080,
+     "end": 1140,
+     "orig": [
+      1080,
+      1140
+     ],
+     "ideal": 60,
+     "baseIdeal": 60,
+     "cat": "physics_practice",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Physics Past Paper Drill (2024)"
+    },
+    {
+     "id": "2026-12-02chb3",
+     "start": 1140,
+     "end": 1185,
+     "orig": [
+      1140,
+      1185
+     ],
+     "ideal": 45,
+     "baseIdeal": 45,
+     "cat": "hobby",
+     "unit": null,
+     "stage": null,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "Reading / Personal Interest",
+     "blueprintId": "hb_reading"
+    },
+    {
+     "id": "2026-12-02cft1",
+     "start": 1200,
+     "end": 1245,
+     "orig": [
+      1200,
+      1245
+     ],
+     "ideal": 45,
+     "cat": "free_time",
+     "unit": null,
+     "stage": null,
+     "pin": true,
+     "fixed": true,
+     "status": "pending",
+     "elapsedSec": 0,
+     "title": "[FREE TIME] Dinner & Unwind",
+     "blueprintId": "ft_evening"
+    }
+   ]
+  }
+ },
+ "theoryUnits": {},
+ "lessonChecks": {},
+ "unitMarks": {},
+ "units": {},
+ "intensity": "normal",
+ "focus": "balanced",
+ "sleepCutoffMin": 1380,
+ "appearance": {
+  "themeId": "obsidian",
+  "accentId": "blue",
+  "customAccentHex": "",
+  "interfaceStyle": "default",
+  "wallpaperId": "aurora_mesh",
+  "glassBlur": 18,
+  "cardOpacity": 78,
+  "wallpaperOpacity": 60,
+  "borderStrength": 50,
+  "specularRim": true,
+  "animations": "expressive",
+  "solidMode": false,
+  "customWallpaperUrl": "",
+  "cornerRadius": "balanced",
+  "uiDensity": "comfortable",
+  "fontScale": 100,
+  "fontPreset": "outfit",
+  "clockFormat": "12h",
+  "showClockSeconds": true,
+  "showKpiStrip": true,
+  "hideCompletedBlocks": false,
+  "videoPlaylist": [],
+  "videoMode": "rotate",
+  "activeVideoId": "",
+  "videoRotateSec": 45,
+  "videoRotateOnEnd": false,
+  "videoShuffle": false,
+  "videoMuted": true,
+  "videoVolume": 50,
+  "videoPlaybackRate": 1,
+  "videoDimming": 35,
+  "videoBlur": 0,
+  "snapCursor": {
+   "enabled": false,
+   "mode": "always",
+   "strength": "balanced",
+   "snapRangePx": 2,
+   "showOutline": false,
+   "showDot": false,
+   "showGuide": false
+  },
+  "cursorStyle": "system",
+  "clickSpark": {
+   "enabled": true,
+   "trigger": "controls",
+   "color": "accent",
+   "customHex": "#60a5fa",
+   "count": 7,
+   "size": 8,
+   "radius": 16,
+   "duration": 320
+  },
+  "dock": {
+   "enabled": true,
+   "autoHide": false,
+   "showViews": true,
+   "scope": "enabled",
+   "pinnedToolIds": [
+    "paper_hub",
+    "omr_sheet",
+    "sleep_detector",
+    "body_doubling",
+    "ambient_mixer",
+    "mini_tools",
+    "extra_tools"
+   ],
+   "iconSize": 36,
+   "magnification": 48
+  },
+  "menuBar": {
+   "autoHide": false,
+   "compact": true,
+   "showBrandLogo": true,
+   "showBrandText": true,
+   "showNavTabs": true,
+   "showClock": true,
+   "showEndDay": true,
+   "showSearch": true,
+   "showLanguage": true,
+   "showSound": false,
+   "showThemeToggle": false,
+   "showAccount": true
+  }
+ },
+ "rev": 3,
+ "updated": 1796130258471,
+ "xpSpent": 0,
+ "xpPenalty": 0,
+ "antiCheatLog": [],
+ "paperLog": {},
+ "pastPapers": {},
+ "paperClasses": [],
+ "termTests": [],
+ "sprint": {
+  "tags": {}
+ },
+ "examCampaigns": [],
+ "academicProfile": {
+  "setupCompleted": true,
+  "educationLevel": "al",
+  "streamId": "physical_science",
+  "streamOrProgram": "Physical Science (Maths) · G.C.E. A/L",
+  "mathsPart": "all",
+  "subjects": [
+   "maths",
+   "physics",
+   "chemistry"
+  ],
+  "updatedAt": 1796129491964
+ },
+ "routineBlueprint": {
+  "wakeUpClassMin": 360,
+  "wakeUpHomeMin": 420,
+  "goalTitle": "G.C.E. A/L 2027 Target",
+  "examYear": 2027,
+  "targetExamDate": "2027-08-02",
+  "paperYearStart": 2015,
+  "paperYearEnd": 2025,
+  "paperGoal": 120,
+  "studyBlockMin": 60,
+  "hasSchool": true,
+  "schoolLabel": "School",
+  "schoolDays": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "schoolStartMin": 450,
+  "schoolEndMin": 810,
+  "recurringClasses": [],
+  "freeTimes": [
+   {
+    "id": "ft_evening",
+    "label": "Dinner & Unwind",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "startMin": 1200,
+    "durationMin": 45
+   }
+  ],
+  "hobbies": [
+   {
+    "id": "hb_reading",
+    "title": "Reading / Personal Interest",
+    "days": [
+     0,
+     3,
+     6
+    ],
+    "durationMin": 45,
+    "preferredWindow": "evening"
+   }
+  ],
+  "bodyTraining": {
+   "enabled": true,
+   "style": "vtaper_calisthenics",
+   "title": "Calisthenics & Strength Session",
+   "days": [
+    1,
+    3,
+    5,
+    6
+   ],
+   "durationMin": 45,
+   "preferredStartMin": 1020,
+   "exercises": [
+    {
+     "name": "Wide / Neutral Pull-Ups",
+     "prescription": "4 × 6–10 reps",
+     "cue": "Full dead-hang stretch, drive chest up"
+    },
+    {
+     "name": "Pike Push-Ups / Dips",
+     "prescription": "4 × 8–12 reps",
+     "cue": "Elbows tucked 45°, control eccentric"
+    },
+    {
+     "name": "Inverted Rows / Australian Pulls",
+     "prescription": "3 × 10–14 reps",
+     "cue": "Squeeze shoulder blades 1s at top"
+    },
+    {
+     "name": "Hanging Knee Raises / Plank",
+     "prescription": "3 × 12–15 reps",
+     "cue": "Brace core, avoid swinging"
+    }
+   ]
+  },
+  "autoAdaptEnabled": true
+ },
+ "enabledTools": [
+  "sleep_detector"
+ ],
+ "cognitiveAutoPilot": false,
+ "schemaVersion": 2,
+ "tourCompleted": true
+}

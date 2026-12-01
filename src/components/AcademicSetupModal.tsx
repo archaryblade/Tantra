@@ -60,6 +60,7 @@ import {
 import type { SetupImportBundle } from '../lib/storageApi.ts';
 import { formatMin12, getTodayKey } from '../lib/time.ts';
 import { getDayNameI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { AppSelect } from './ui.tsx';
 
 interface AcademicSetupModalProps {
   initialProfile?: AcademicProfile;
@@ -1361,19 +1362,21 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                   (_, i) => Math.max(curYear, 2026) - i
                 );
                 const pStart = blueprint.paperYearStart ?? 2015;
-                const pEnd = blueprint.paperYearEnd ?? 2025;
+                const pEnd = blueprint.paperYearEnd ?? 2026;
 
                 return (
                   <>
                     <div className="glass-subtle grid grid-cols-1 gap-3 rounded-xl p-3.5 sm:grid-cols-4">
-                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {level === 'ol' || level === 'al'
-                          ? isSi ? 'විභාග වර්ෂය' : 'Exam Sitting Year'
-                          : isSi ? 'ඉලක්ක වර්ෂය' : 'Target Year'}
-                        <select
-                          value={selectedExamYear}
-                          onChange={(e) => {
-                            const yr = Number(e.target.value);
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <div className="mb-1">
+                          {level === 'ol' || level === 'al'
+                            ? isSi ? 'විභාග වර්ෂය' : 'Exam Sitting Year'
+                            : isSi ? 'ඉලක්ක වර්ෂය' : 'Target Year'}
+                        </div>
+                        <AppSelect
+                          value={String(selectedExamYear)}
+                          onValueChange={(val) => {
+                            const yr = Number(val);
                             const nextDate = getDefaultExamDateForYear(yr);
                             setBlueprint((prev) => ({
                               ...prev,
@@ -1385,20 +1388,20 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                                   : prev.goalTitle,
                             }));
                           }}
-                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                        >
-                          {sittingYears.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}{' '}
-                              {level === 'al'
-                                ? isSi ? 'උ.පෙළ' : 'A/L'
+                          ariaLabel={level === 'ol' || level === 'al' ? 'Exam Sitting Year' : 'Target Year'}
+                          className="w-full font-mono"
+                          options={sittingYears.map((yr) => ({
+                            value: String(yr),
+                            label: `${yr}${
+                              level === 'al'
+                                ? isSi ? ' උ.පෙළ' : ' A/L'
                                 : level === 'ol'
-                                  ? isSi ? 'සා.පෙළ' : 'O/L'
-                                  : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                                  ? isSi ? ' සා.පෙළ' : ' O/L'
+                                  : ''
+                            }`,
+                          }))}
+                        />
+                      </div>
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         {isSi ? 'නිශ්චිත ඉලක්ක දිනය' : 'Exact Target Date'}
                         <input
@@ -1419,69 +1422,75 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                           className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                         />
                       </label>
-                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {isSi ? 'ප්‍රශ්න පත්‍ර ආරම්භක වර්ෂය' : 'Past Papers From'}
-                        <select
-                          value={pStart}
-                          onChange={(e) => {
-                            const nextStart = Number(e.target.value);
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <div className="mb-1">
+                          {isSi ? 'ප්‍රශ්න පත්‍ර ආරම්භක වර්ෂය' : 'Past Papers From'}
+                        </div>
+                        <AppSelect
+                          value={String(pStart)}
+                          onValueChange={(val) => {
+                            const nextStart = Number(val);
                             setBlueprint((prev) => ({
                               ...prev,
                               paperYearStart: nextStart,
-                              paperYearEnd: Math.max(nextStart, prev.paperYearEnd ?? 2025),
+                              paperYearEnd: Math.max(nextStart, prev.paperYearEnd ?? 2026),
                             }));
                           }}
-                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                        >
-                          {paperYearsAll.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {isSi ? 'ප්‍රශ්න පත්‍ර අවසන් වර්ෂය' : 'Past Papers To'}
-                        <select
-                          value={pEnd}
-                          onChange={(e) => {
-                            const nextEnd = Number(e.target.value);
+                          ariaLabel={isSi ? 'ප්‍රශ්න පත්‍ර ආරම්භක වර්ෂය' : 'Past Papers From'}
+                          className="w-full font-mono"
+                          options={paperYearsAll.map((yr) => ({
+                            value: String(yr),
+                            label: String(yr),
+                          }))}
+                        />
+                      </div>
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <div className="mb-1">
+                          {isSi ? 'ප්‍රශ්න පත්‍ර අවසන් වර්ෂය' : 'Past Papers To'}
+                        </div>
+                        <AppSelect
+                          value={String(pEnd)}
+                          onValueChange={(val) => {
+                            const nextEnd = Number(val);
                             setBlueprint((prev) => ({
                               ...prev,
                               paperYearEnd: nextEnd,
                               paperYearStart: Math.min(nextEnd, prev.paperYearStart ?? 2015),
                             }));
                           }}
-                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                        >
-                          {paperYearsAll.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          ariaLabel={isSi ? 'ප්‍රශ්න පත්‍ර අවසන් වර්ෂය' : 'Past Papers To'}
+                          className="w-full font-mono"
+                          options={paperYearsAll.map((yr) => ({
+                            value: String(yr),
+                            label: String(yr),
+                          }))}
+                        />
+                      </div>
                     </div>
 
                     {/* Pacing & Wake Window */}
                     <div className="glass-subtle grid grid-cols-1 gap-3 rounded-xl p-3.5 sm:grid-cols-3">
-                      <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
-                        <select
-                          value={blueprint.studyBlockMin}
-                          onChange={(e) =>
+                      <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <div className="mb-1">
+                          {isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
+                        </div>
+                        <AppSelect
+                          value={String(blueprint.studyBlockMin)}
+                          onValueChange={(val) =>
                             setBlueprint((prev) => ({
                               ...prev,
-                              studyBlockMin: Number(e.target.value) as 45 | 60 | 90,
+                              studyBlockMin: Number(val) as 45 | 60 | 90,
                             }))
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                        >
-                          <option value={45}>{isSi ? 'මිනිත්තු 45 සැසි' : '45 min blocks'}</option>
-                          <option value={60}>{isSi ? 'මිනිත්තු 60 සැසි' : '60 min blocks'}</option>
-                          <option value={90}>{isSi ? 'මිනිත්තු 90 සැසි' : '90 min blocks'}</option>
-                        </select>
-                      </label>
+                          ariaLabel={isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
+                          className="w-full font-mono"
+                          options={[
+                            { value: '45', label: isSi ? 'මිනිත්තු 45 සැසි' : '45 min blocks' },
+                            { value: '60', label: isSi ? 'මිනිත්තු 60 සැසි' : '60 min blocks' },
+                            { value: '90', label: isSi ? 'මිනිත්තු 90 සැසි' : '90 min blocks' },
+                          ]}
+                        />
+                      </div>
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         {isSi ? 'අවදි වීම (පන්ති/පාසල් දින)' : 'Wake (Class/School)'}
                         <input
@@ -1721,31 +1730,31 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                     placeholder={isSi ? 'පන්තියේ නම (උදා: භෞතික විද්‍යා සිද්ධාන්ත)' : 'Class / Lecture name (e.g. Physics Theory)'}
                     className="sm:col-span-2 rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
-                  <select
+                  <AppSelect
                     value={clsSubject}
-                    onChange={(e) => setClsSubject(e.target.value)}
-                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    <option value="General">{isSi ? 'පොදු විෂයය' : 'General Subject'}</option>
-                    {allSubjectChoices
-                      .filter((s) => selectedSubjects.includes(s.id))
-                      .map((s) => (
-                        <option key={s.id} value={s.name}>
-                          {getSubjectLabelI18n(s.id, lang, s.name)}
-                        </option>
-                      ))}
-                  </select>
-                  <select
-                    value={clsDurMin}
-                    onChange={(e) => setClsDurMin(Number(e.target.value))}
-                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    {CLASS_DURATION_OPTIONS.map((m) => (
-                      <option key={m} value={m}>
-                        {formatHoursDuration(m, lang)} ({m}{minUnit})
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setClsSubject}
+                    ariaLabel={isSi ? 'විෂයය' : 'Subject'}
+                    className="w-full"
+                    options={[
+                      { value: 'General', label: isSi ? 'පොදු විෂයය' : 'General Subject' },
+                      ...allSubjectChoices
+                        .filter((s) => selectedSubjects.includes(s.id))
+                        .map((s) => ({
+                          value: s.name,
+                          label: getSubjectLabelI18n(s.id, lang, s.name),
+                        })),
+                    ]}
+                  />
+                  <AppSelect
+                    value={String(clsDurMin)}
+                    onValueChange={(val) => setClsDurMin(Number(val))}
+                    ariaLabel={isSi ? 'කාලසීමාව' : 'Duration'}
+                    className="w-full font-mono"
+                    options={CLASS_DURATION_OPTIONS.map((m) => ({
+                      value: String(m),
+                      label: `${formatHoursDuration(m, lang)} (${m}${minUnit})`,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1898,17 +1907,16 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                     onChange={(e) => setFtStartMin(timeInputToMin(e.target.value, 960))}
                     className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
-                  <select
-                    value={ftDurMin}
-                    onChange={(e) => setFtDurMin(Number(e.target.value))}
-                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    {[15, 30, 45, 60, 90, 120, 180, 240].map((m) => (
-                      <option key={m} value={m}>
-                        {isSi ? `මිනිත්තු ${m}` : `${m} min`}
-                      </option>
-                    ))}
-                  </select>
+                  <AppSelect
+                    value={String(ftDurMin)}
+                    onValueChange={(val) => setFtDurMin(Number(val))}
+                    ariaLabel={isSi ? 'කාලසීමාව' : 'Duration'}
+                    className="w-full font-mono"
+                    options={[15, 30, 45, 60, 90, 120, 180, 240].map((m) => ({
+                      value: String(m),
+                      label: isSi ? `මිනිත්තු ${m}` : `${m} min`,
+                    }))}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
@@ -2020,27 +2028,28 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                     placeholder={isSi ? 'අභිරුචි විනෝදාංශය (උදා: චෙස්, ගිටාර්, ඉවුම්)' : 'Custom hobby (e.g. Chess, Guitar, Cooking)'}
                     className="sm:col-span-2 rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
-                  <select
-                    value={hbDurMin}
-                    onChange={(e) => setHbDurMin(Number(e.target.value))}
-                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    {[15, 20, 30, 45, 60, 90, 120, 180].map((m) => (
-                      <option key={m} value={m}>
-                        {isSi ? `මිනිත්තු ${m}` : `${m} min`}
-                      </option>
-                    ))}
-                  </select>
-                  <select
+                  <AppSelect
+                    value={String(hbDurMin)}
+                    onValueChange={(val) => setHbDurMin(Number(val))}
+                    ariaLabel={isSi ? 'කාලසීමාව' : 'Duration'}
+                    className="w-full font-mono"
+                    options={[15, 20, 30, 45, 60, 90, 120, 180].map((m) => ({
+                      value: String(m),
+                      label: isSi ? `මිනිත්තු ${m}` : `${m} min`,
+                    }))}
+                  />
+                  <AppSelect
                     value={hbWindow}
-                    onChange={(e) => setHbWindow(e.target.value as HobbyWindow)}
-                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                  >
-                    <option value="morning">{getWindowLabel('morning', lang)}</option>
-                    <option value="afternoon">{getWindowLabel('afternoon', lang)}</option>
-                    <option value="evening">{getWindowLabel('evening', lang)}</option>
-                    <option value="any">{getWindowLabel('any', lang)}</option>
-                  </select>
+                    onValueChange={(val) => setHbWindow(val as HobbyWindow)}
+                    ariaLabel={isSi ? 'කැමති වේලාව' : 'Preferred Window'}
+                    className="w-full"
+                    options={[
+                      { value: 'morning', label: getWindowLabel('morning', lang) },
+                      { value: 'afternoon', label: getWindowLabel('afternoon', lang) },
+                      { value: 'evening', label: getWindowLabel('evening', lang) },
+                      { value: 'any', label: getWindowLabel('any', lang) },
+                    ]}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
@@ -2142,28 +2151,29 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                         className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                       />
                     </label>
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      {isSi ? 'කාලසීමාව (මිනිත්තු)' : 'Duration (min)'}
-                      <select
-                        value={blueprint.bodyTraining.durationMin}
-                        onChange={(e) =>
+                    <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <div className="mb-1">
+                        {isSi ? 'කාලසීමාව (මිනිත්තු)' : 'Duration (min)'}
+                      </div>
+                      <AppSelect
+                        value={String(blueprint.bodyTraining.durationMin)}
+                        onValueChange={(val) =>
                           setBlueprint((prev) => ({
                             ...prev,
                             bodyTraining: {
                               ...prev.bodyTraining,
-                              durationMin: Number(e.target.value),
+                              durationMin: Number(val),
                             },
                           }))
                         }
-                        className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                      >
-                        {[15, 25, 30, 40, 45, 60, 75, 90, 120, 150].map((m) => (
-                          <option key={m} value={m}>
-                            {isSi ? `මිනිත්තු ${m}` : `${m} min`}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        ariaLabel={isSi ? 'කාලසීමාව (මිනිත්තු)' : 'Duration (min)'}
+                        className="w-full font-mono"
+                        options={[15, 25, 30, 40, 45, 60, 75, 90, 120, 150].map((m) => ({
+                          value: String(m),
+                          label: isSi ? `මිනිත්තු ${m}` : `${m} min`,
+                        }))}
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2363,8 +2373,8 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500 dark:text-slate-400">{isSi ? 'පසුගිය ප්‍රශ්න පත්‍ර පරාසය:' : 'Past-Paper Range:'}</span>
                     <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {blueprint.paperYearStart ?? 2015}–{blueprint.paperYearEnd ?? 2025}{' '}
-                      ({Math.max(1, (blueprint.paperYearEnd ?? 2025) - (blueprint.paperYearStart ?? 2015) + 1)}{' '}
+                      {blueprint.paperYearStart ?? 2015}–{blueprint.paperYearEnd ?? 2026}{' '}
+                      ({Math.max(1, (blueprint.paperYearEnd ?? 2026) - (blueprint.paperYearStart ?? 2015) + 1)}{' '}
                       {isSi ? 'වසර' : 'yrs'})
                     </span>
                   </div>

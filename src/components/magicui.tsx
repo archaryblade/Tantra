@@ -440,9 +440,10 @@ export const Dock: React.FC<DockProps> = ({
 
   return (
     <motion.div
+      data-slot="dock"
       onMouseMove={(e) => mouseX.set(e.clientX)}
       onMouseLeave={() => mouseX.set(Infinity)}
-      className={`glass-panel no-scrollbar mx-auto flex min-h-[52px] w-max max-w-[calc(100vw-1rem)] items-end gap-1 overflow-x-auto rounded-2xl !px-2.5 !py-2 shadow-[0_18px_46px_-8px_rgba(0,0,0,0.65)] ring-1 ring-slate-900/10 backdrop-blur-xl sm:gap-1.5 md:overflow-visible dark:ring-white/15 ${className}`}
+      className={`glass-panel no-scrollbar mx-auto flex min-h-[52px] w-max max-w-[calc(100vw-1rem)] items-end gap-1 overflow-x-auto rounded-2xl !px-2.5 !py-2 shadow-[0_18px_46px_-8px_rgba(0,0,0,0.65)] sm:gap-1.5 md:overflow-visible ${className}`}
     >
       {enhancedChildren}
     </motion.div>

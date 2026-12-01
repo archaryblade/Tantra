@@ -7,7 +7,7 @@ import {
   getTrainingShortLabel,
   isTrainingEnabled,
 } from '../lib/studyEngine.ts';
-import { AppDialog } from './ui.tsx';
+import { AppDialog, AppSelect } from './ui.tsx';
 import { getActiveExamSubjects, getAllActiveSubjects } from '../lib/examPrep.ts';
 import { getCatLabelI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
@@ -193,12 +193,12 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
           </label>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isSi ? 'ප්‍රවර්ගය' : 'Category'}
-              <select
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="mb-1.5">{isSi ? 'ප්‍රවර්ගය' : 'Category'}</div>
+              <AppSelect
                 value={cat}
-                onChange={(e) => {
-                  const nextCat = e.target.value as CategoryId;
+                onValueChange={(val) => {
+                  const nextCat = val as CategoryId;
                   setCat(nextCat);
                   setUnit('');
                   if (nextCat === 'class_session') {
@@ -209,52 +209,57 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                     setDurMin((prev) => Math.max(15, Math.min(360, prev)));
                   }
                 }}
-                className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-              >
-                {categoryOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                ariaLabel={isSi ? 'ප්‍රවර්ගය' : 'Category'}
+                size="md"
+                className="w-full"
+                options={categoryOptions.map((opt) => ({
+                  value: opt.id,
+                  label: opt.label,
+                }))}
+              />
+            </div>
 
             {showUnitSelect ? (
-              <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {isSi ? 'විෂය ඒකකය (විකල්ප)' : 'Link Syllabus Unit (Optional)'}
-                <select
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <div className="mb-1.5">
+                  {isSi ? 'විෂය ඒකකය (විකල්ප)' : 'Link Syllabus Unit (Optional)'}
+                </div>
+                <AppSelect
                   value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                >
-                  <option value="">{t('common.none')}</option>
-                  {filteredUnits.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {translateUnitCode(u.code, lang)} · {translateUnitTitle(u.id, lang, u.title)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onValueChange={setUnit}
+                  ariaLabel={isSi ? 'විෂය ඒකකය (විකල්ප)' : 'Link Syllabus Unit (Optional)'}
+                  size="md"
+                  className="w-full"
+                  options={[
+                    { value: '', label: t('common.none') },
+                    ...filteredUnits.map((u) => ({
+                      value: u.id,
+                      label: `${translateUnitCode(u.code, lang)} · ${translateUnitTitle(u.id, lang, u.title)}`,
+                    })),
+                  ]}
+                />
+              </div>
             ) : showSubjectTag ? (
-              <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {isSi ? 'විෂයය (විකල්ප)' : 'Subject Tag (Optional)'}
-                <select
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <div className="mb-1.5">
+                  {isSi ? 'විෂයය (විකල්ප)' : 'Subject Tag (Optional)'}
+                </div>
+                <AppSelect
                   value={customSubject}
-                  onChange={(e) => setCustomSubject(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                >
-                  <option value="">{getSubjectLabelI18n('general', lang)}</option>
-                  {allActiveSubjs.map((s) => {
-                    const disp = getSubjectDisplayName(s, db);
-                    const localizedDisp = getSubjectLabelI18n(s, lang, disp);
-                    return (
-                      <option key={s} value={disp}>
-                        {localizedDisp}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
+                  onValueChange={setCustomSubject}
+                  ariaLabel={isSi ? 'විෂයය (විකල්ප)' : 'Subject Tag (Optional)'}
+                  size="md"
+                  className="w-full"
+                  options={[
+                    { value: '', label: getSubjectLabelI18n('general', lang) },
+                    ...allActiveSubjs.map((s) => {
+                      const disp = getSubjectDisplayName(s, db);
+                      const localizedDisp = getSubjectLabelI18n(s, lang, disp);
+                      return { value: disp, label: localizedDisp };
+                    }),
+                  ]}
+                />
+              </div>
             ) : (
               <div className="flex items-end pb-2 text-xs text-slate-500 dark:text-slate-400">
                 {cat === 'free_time'
@@ -273,30 +278,32 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isClassBlock
-                ? isSi
-                  ? 'කාලසීමාව (පැ 1 – 10)'
-                  : 'Duration (1h – 10h)'
-                : isSi
-                  ? 'කාලසීමාව (මිනි)'
-                  : 'Duration (min)'}
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="mb-1.5">
+                {isClassBlock
+                  ? isSi
+                    ? 'කාලසීමාව (පැ 1 – 10)'
+                    : 'Duration (1h – 10h)'
+                  : isSi
+                    ? 'කාලසීමාව (මිනි)'
+                    : 'Duration (min)'}
+              </div>
               {isClassBlock ? (
-                <select
-                  value={Math.max(60, Math.min(600, Math.round(durMin / 30) * 30))}
-                  onChange={(e) => setDurMin(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                >
-                  {Array.from({ length: 19 }, (_, i) => 60 + i * 30).map((m) => {
+                <AppSelect
+                  value={String(Math.max(60, Math.min(600, Math.round(durMin / 30) * 30)))}
+                  onValueChange={(val) => setDurMin(Number(val))}
+                  ariaLabel={isSi ? 'කාලසීමාව (පැ 1 – 10)' : 'Duration (1h – 10h)'}
+                  size="md"
+                  className="w-full font-mono"
+                  options={Array.from({ length: 19 }, (_, i) => 60 + i * 30).map((m) => {
                     const hrs = m / 60;
                     const hrsFmt = Number.isInteger(hrs) ? `${hrs}` : hrs.toFixed(1);
-                    return (
-                      <option key={m} value={m}>
-                        {hrsFmt}{t('common.hoursShort')} ({m}{t('common.minutesShort')})
-                      </option>
-                    );
+                    return {
+                      value: String(m),
+                      label: `${hrsFmt}${t('common.hoursShort')} (${m}${t('common.minutesShort')})`,
+                    };
                   })}
-                </select>
+                />
               ) : (
                 <input
                   type="number"
@@ -305,10 +312,10 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                   step={5}
                   value={durMin}
                   onChange={(e) => setDurMin(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                  className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                 />
               )}
-            </label>
+            </div>
 
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
