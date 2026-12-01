@@ -1,0 +1,27 @@
+{
+ "language": "en",
+ "days": {},
+ "theoryUnits": {},
+ "lessonChecks": {},
+ "unitMarks": {},
+ "units": {},
+ "intensity": "normal",
+ "focus": "balanced",
+ "sleepCutoffMin": 1380,
+ "rev": 2,
+ "updated": 1796129376205,
+ "xpSpent": 0,
+ "xpPenalty": 0,
+ "antiCheatLog": [],
+ "paperLog": {},
+ "pastPapers": {},
+ "paperClasses": [],
+ "termTests": [],
+ "sprint": {
+  "tags": {}
+ },
+ "examCampaigns": [],
+ "cognitiveAutoPilot": false,
+ "schemaVersion": 2,
+ "tourCompleted": false
+}

@@ -1,11 +1,16 @@
-<div align="center">
+# Tantra Nous
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Bilingual (English & Sinhala) smart study, syllabus, past-paper, focus, and training planner.
 
-  <h1>Built with AI Studio</h2>
+## Run Locally
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+**Prerequisites:** Node.js
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+1. Install dependencies:
+   `npm install`
+2. Configure environment variables in `.env` if using Gemini planning or YouTube Data API search (optional; see `.env.example`).
+3. Start the app:
+   `npm run dev`
+4. Optional global CLI (`tantra start`):
+   `npm run install-cli`
+   Then launch from anywhere with `tantra start` (or `tantra start --bg --open`).

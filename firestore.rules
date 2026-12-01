@@ -1,0 +1,176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default-deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasMasterUserDoc(userId) {
+      return (
+        exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
+      ) || (
+        existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'language', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.language is string
+        && data.language in ['en', 'si']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceDoc(data, userId, docId) {
+      return data.keys().hasAll(['ownerId', 'docType', 'rev', 'clientUpdatedMs', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'docType', 'rev', 'clientUpdatedMs', 'payload', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.docType is string
+        && data.docType == docId
+        && data.docType in ['core', 'plan', 'studyBank']
+        && data.rev is int
+        && data.rev >= 1
+        && data.rev <= 100000000
+        && data.clientUpdatedMs is int
+        && data.clientUpdatedMs >= 0
+        && data.payload is map
+        && data.payload.keys().size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDayRecord(data, userId, dayKey) {
+      return data.keys().hasAll(['ownerId', 'dayKey', 'track', 'blocksClass', 'blocksHome', 'meta', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'dayKey', 'track', 'blocksClass', 'blocksHome', 'meta', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.dayKey is string
+        && data.dayKey == dayKey
+        && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.track is string
+        && data.track in ['class', 'home']
+        && data.blocksClass is list
+        && data.blocksClass.size() <= 60
+        && (data.blocksClass.size() == 0 || data.blocksClass[0] is map)
+        && data.blocksHome is list
+        && data.blocksHome.size() <= 60
+        && (data.blocksHome.size() == 0 || data.blocksHome[0] is map)
+        && data.meta is map
+        && data.meta.keys().size() <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'language', 'updatedAt']);
+      allow delete: if false;
+
+      match /workspace/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidWorkspaceDoc(incoming(), userId, docId)
+          && hasMasterUserDoc(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidWorkspaceDoc(incoming(), userId, docId)
+          && hasMasterUserDoc(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().docType == existing().docType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['rev', 'clientUpdatedMs', 'payload', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId) && hasMasterUserDoc(userId);
+      }
+
+      match /days/{dayKey} {
+        allow get: if isValidId(userId) && isValidId(dayKey) && isOwner(userId);
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(dayKey)
+          && isOwner(userId)
+          && isValidDayRecord(incoming(), userId, dayKey)
+          && hasMasterUserDoc(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(dayKey)
+          && isOwner(userId)
+          && isValidDayRecord(incoming(), userId, dayKey)
+          && hasMasterUserDoc(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dayKey == existing().dayKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['track', 'blocksClass', 'blocksHome', 'meta', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(dayKey) && isOwner(userId) && hasMasterUserDoc(userId);
+      }
+    }
+  }
+}

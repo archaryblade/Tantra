@@ -1,0 +1,471 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Noto Sans Sinhala", "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-display: "Outfit", "Noto Sans Sinhala", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --bg-canvas: #060913;
+    --glass-surface: rgba(14, 19, 32, 0.78);
+    --glass-surface-2: rgba(22, 30, 50, 0.86);
+    --glass-border: rgba(255, 255, 255, 0.11);
+    --glass-border-hi: rgba(255, 255, 255, 0.22);
+    --glass-blur: 18px;
+    --glass-radius: 16px;
+    --glass-spec: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+    --glass-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.25);
+    --accent-primary: #2563eb;
+    --accent-hover: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --wp-1: rgba(59, 130, 246, 0.30);
+    --wp-2: rgba(16, 185, 129, 0.22);
+    --wp-3: rgba(99, 102, 241, 0.20);
+    --wp-opacity: 0.75;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply text-slate-900 dark:text-slate-100;
+    background-color: var(--bg-canvas);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    transition: background-color 0.28s ease;
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+  }
+
+  select option {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  .dark select {
+    color-scheme: dark;
+  }
+
+  .dark select option {
+    background-color: #0b1220;
+    color: #f1f5f9;
+  }
+
+  *:focus {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+.glass-panel {
+  background-color: var(--glass-surface);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 36%);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--glass-radius);
+  box-shadow: var(--glass-spec), 0 8px 24px -12px rgba(0, 0, 0, 0.42);
+}
+
+html[data-density='compact'] .glass-panel {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.glass-subtle {
+  background-color: var(--glass-surface-2);
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.65));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.65));
+  border: 1px solid var(--glass-border);
+}
+
+.glass-header {
+  background-color: var(--glass-surface);
+  backdrop-filter: blur(calc(var(--glass-blur) + 4px));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 4px));
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.accent-btn {
+  background-color: var(--accent-primary);
+  color: #ffffff;
+}
+.accent-btn:hover {
+  background-color: var(--accent-hover);
+}
+.accent-ring {
+  border-color: var(--accent-primary);
+}
+.accent-text {
+  color: var(--accent-hover);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.3);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.5);
+}
+
+.learnos-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.34) transparent;
+}
+
+.katex-display {
+  margin: 0.35em 0 !important;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+}
+
+.katex {
+  font-size: 1.02em;
+}
+
+@keyframes auroraDriftA {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6%, 5%, 0) scale(1.08);
+  }
+}
+
+@keyframes auroraDriftB {
+  0%, 100% {
+    transform: translate3d(5%, 4%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(0.96);
+  }
+}
+
+@keyframes nebulaWave {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(-3%, 2%, 0) rotate(6deg) scale(1.07);
+  }
+}
+
+@keyframes minimalPulse {
+  0%, 100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes shimmerSlide {
+  to {
+    transform: translate(calc(100cqw - 100%), 0);
+  }
+}
+
+@keyframes spinAround {
+  0% {
+    transform: translateZ(0) rotate(0);
+  }
+  15%, 35% {
+    transform: translateZ(0) rotate(90deg);
+  }
+  65%, 85% {
+    transform: translateZ(0) rotate(270deg);
+  }
+  100% {
+    transform: translateZ(0) rotate(360deg);
+  }
+}
+
+@keyframes starMovementBottom {
+  0% {
+    transform: translate(0%, 0%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-100%, 0%);
+    opacity: 0;
+  }
+}
+
+@keyframes starMovementTop {
+  0% {
+    transform: translate(0%, 0%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(100%, 0%);
+    opacity: 0;
+  }
+}
+
+.animate-aurora-a {
+  animation: auroraDriftA 18s ease-in-out infinite;
+}
+.animate-aurora-b {
+  animation: auroraDriftB 22s ease-in-out infinite;
+}
+.animate-nebula {
+  animation: nebulaWave 20s ease-in-out infinite;
+}
+.animate-minimal {
+  animation: minimalPulse 14s ease-in-out infinite;
+}
+.animate-shimmer-slide {
+  animation: shimmerSlide var(--speed, 3s) ease-in-out infinite alternate;
+}
+.animate-spin-around {
+  animation: spinAround calc(var(--speed, 3s) * 2) infinite linear;
+}
+.animate-star-movement-bottom {
+  animation: starMovementBottom linear infinite alternate;
+}
+.animate-star-movement-top {
+  animation: starMovementTop linear infinite alternate;
+}
+
+.reduced-motion .animate-aurora-a,
+.reduced-motion .animate-aurora-b,
+.reduced-motion .animate-nebula,
+.reduced-motion .animate-minimal,
+.reduced-motion .animate-shimmer-slide,
+.reduced-motion .animate-spin-around,
+.reduced-motion .animate-star-movement-bottom,
+.reduced-motion .animate-star-movement-top {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.tantra-cursor-none,
+.tantra-cursor-none * {
+  cursor: none !important;
+}
+
+/* -----------------------------------------------------------------------------
+ * Interface Architectural Styles ([data-interface="..."])
+ * Default remains Studio Glass untouched.
+ * -------------------------------------------------------------------------- */
+
+/* 1. Kinetic Hairline: sharp corners, flat matte panels, hairline 1px borders,
+   generous whitespace, and glitch effects (RGB split, scanlines, brief jitter)
+   on interaction states ONLY */
+@keyframes hairlineGlitchJitter {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-1px, 0.5px); }
+  50% { transform: translate(1px, -0.5px); }
+  75% { transform: translate(-0.5px, 0); }
+  100% { transform: translate(0, 0); }
+}
+
+html[data-interface='glitch_hairline'] {
+  --glass-radius: 2px;
+  --glass-blur: 0px;
+  --glass-spec: none;
+  --glass-shadow: none;
+}
+
+html[data-interface='glitch_hairline'] .glass-panel,
+html[data-interface='glitch_hairline'] .glass-subtle,
+html[data-interface='glitch_hairline'] .glass-header {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  border-radius: 2px !important;
+  border-color: var(--glass-border) !important;
+}
+
+html[data-interface='glitch_hairline'] .glass-panel {
+  border-width: 1px;
+  padding: 1.5rem;
+}
+
+html[data-interface='glitch_hairline'] main {
+  gap: 1.75rem;
+}
+
+html[data-interface='glitch_hairline'] button,
+html[data-interface='glitch_hairline'] [role='tab'],
+html[data-interface='glitch_hairline'] a,
+html[data-interface='glitch_hairline'] input,
+html[data-interface='glitch_hairline'] select {
+  border-radius: 2px;
+}
+
+html[data-interface='glitch_hairline'] button,
+html[data-interface='glitch_hairline'] a[href],
+html[data-interface='glitch_hairline'] [role='tab'] {
+  position: relative;
+}
+
+html[data-interface='glitch_hairline'] button:hover,
+html[data-interface='glitch_hairline'] button:focus-visible,
+html[data-interface='glitch_hairline'] a[href]:hover,
+html[data-interface='glitch_hairline'] [role='tab']:hover {
+  text-shadow:
+    -1.25px 0 rgba(34, 211, 238, 0.72),
+    1.25px 0 rgba(244, 63, 94, 0.72);
+  box-shadow:
+    -1px 0 0 rgba(34, 211, 238, 0.45),
+    1px 0 0 rgba(244, 63, 94, 0.45);
+  background-image: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(255, 255, 255, 0.04) 2px,
+    rgba(255, 255, 255, 0.04) 3px
+  );
+}
+
+html[data-interface='glitch_hairline'] button:active,
+html[data-interface='glitch_hairline'] [role='tab']:active {
+  animation: hairlineGlitchJitter 130ms steps(2, end) 1;
+}
+
+html[data-interface='glitch_hairline'].reduced-motion button:active,
+html[data-interface='glitch_hairline'].reduced-motion [role='tab']:active {
+  animation: none !important;
+}
+
+/* 2. Swiss Editorial: stark matte grid surfaces, razor corners, editorial rhythm */
+html[data-interface='swiss_editorial'] {
+  --glass-radius: 4px;
+  --glass-blur: 0px;
+  --glass-spec: none;
+}
+
+html[data-interface='swiss_editorial'] .glass-panel,
+html[data-interface='swiss_editorial'] .glass-subtle {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  border-radius: 4px !important;
+}
+
+html[data-interface='swiss_editorial'] h1,
+html[data-interface='swiss_editorial'] h2,
+html[data-interface='swiss_editorial'] h3 {
+  letter-spacing: -0.02em;
+}
+
+/* 3. Tactile Bento: generous curves and soft pillowy elevation */
+html[data-interface='bento_soft'] {
+  --glass-radius: 22px;
+}
+
+html[data-interface='bento_soft'] .glass-panel {
+  border-radius: 22px !important;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.45), var(--glass-spec) !important;
+}
+
+html[data-interface='bento_soft'] .glass-subtle {
+  border-radius: 16px !important;
+}
+
+/* 4. Monolith HUD: square technical instrumentation panels + tabular discipline */
+html[data-interface='terminal_hud'] {
+  --glass-radius: 4px;
+  --glass-blur: 4px;
+}
+
+html[data-interface='terminal_hud'] .glass-panel,
+html[data-interface='terminal_hud'] .glass-subtle {
+  border-radius: 4px !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 24%) !important;
+  box-shadow: none !important;
+}
+
+html[data-interface='terminal_hud'] button,
+html[data-interface='terminal_hud'] input,
+html[data-interface='terminal_hud'] select {
+  border-radius: 4px !important;
+}
+
+/* 5. Silent Canvas: zero shadows, faintest hairline divisions, matte stillness */
+html[data-interface='zen_ink'] {
+  --glass-radius: 10px;
+  --glass-blur: 0px;
+  --glass-spec: none;
+  --glass-shadow: none;
+}
+
+html[data-interface='zen_ink'] .glass-panel,
+html[data-interface='zen_ink'] .glass-subtle,
+html[data-interface='zen_ink'] .glass-header {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
