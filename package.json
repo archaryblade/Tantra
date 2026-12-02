@@ -115,7 +115,7 @@
     }
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",

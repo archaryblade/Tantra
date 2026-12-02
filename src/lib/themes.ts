@@ -21,6 +21,7 @@ export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
   wallpaperId: 'aurora_mesh',
   glassBlur: 12,
   cardOpacity: 88,
+  overlayOpacity: 96,
   wallpaperOpacity: 60,
   borderStrength: 55,
   specularRim: true,
@@ -711,6 +712,10 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
       typeof raw?.cardOpacity === 'number'
         ? clamp(Math.round(raw.cardOpacity), 50, 96)
         : DEFAULT_APPEARANCE.cardOpacity,
+    overlayOpacity:
+      typeof raw?.overlayOpacity === 'number'
+        ? clamp(Math.round(raw.overlayOpacity), 50, 100)
+        : DEFAULT_APPEARANCE.overlayOpacity,
     wallpaperOpacity:
       typeof raw?.wallpaperOpacity === 'number'
         ? clamp(Math.round(raw.wallpaperOpacity), 15, 100)
@@ -1724,12 +1729,21 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
   }
 
   // High-opacity floating overlay surfaces & nested form fields so underlying dashboard content never bleeds through popovers/modals
+  const overlayAlphaNum = cfg.solidMode
+    ? 1
+    : clamp(cfg.overlayOpacity ?? DEFAULT_APPEARANCE.overlayOpacity ?? 96, 50, 100) / 100;
+  const overlayAlpha = overlayAlphaNum.toFixed(2);
+  const overlaySubAlpha = Math.min(1, overlayAlphaNum + 0.02).toFixed(2);
+  const overlayMixPct = Math.round(overlayAlphaNum * 100);
+  const overlaySubMixPct = Math.min(100, overlayMixPct + 2);
+  const overlayBlurPx = cfg.solidMode ? 0 : Math.min(40, blurPx + 10);
+
   let overlaySurface = isDark
-    ? `rgba(${theme.surfaceRgb}, 0.96)`
-    : 'rgba(255, 255, 255, 0.97)';
+    ? `rgba(${theme.surfaceRgb}, ${overlayAlpha})`
+    : `rgba(${theme.surfaceRgb}, ${overlayAlpha})`;
   let overlaySurface2 = isDark
-    ? `rgba(${theme.surface2Rgb}, 0.96)`
-    : 'rgba(241, 245, 249, 0.98)';
+    ? `rgba(${theme.surface2Rgb}, ${overlaySubAlpha})`
+    : `rgba(${theme.surface2Rgb}, ${overlaySubAlpha})`;
   let overlayBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)';
   let overlayShadow = isDark
     ? '0 24px 56px -12px rgba(0, 0, 0, 0.78), 0 4px 16px rgba(0, 0, 0, 0.48)'
@@ -1745,30 +1759,55 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
     : '#ffffff';
 
   if (styleId === 'paper_white') {
-    overlaySurface = '#ffffff';
-    overlaySurface2 = '#f8fafc';
+    overlaySurface = `rgba(255, 255, 255, ${overlayAlpha})`;
+    overlaySurface2 = `rgba(248, 250, 252, ${overlaySubAlpha})`;
     overlayBorder = '#cbd5e1';
   } else if (styleId === 'mono_ink') {
-    overlaySurface = isDark ? '#111114' : '#ffffff';
-    overlaySurface2 = isDark ? '#1c1c21' : '#f4f4f5';
+    overlaySurface = isDark
+      ? `rgba(17, 17, 20, ${overlayAlpha})`
+      : `rgba(255, 255, 255, ${overlayAlpha})`;
+    overlaySurface2 = isDark
+      ? `rgba(28, 28, 33, ${overlaySubAlpha})`
+      : `rgba(244, 244, 245, ${overlaySubAlpha})`;
     overlayBorder = isDark ? 'rgba(255, 255, 255, 0.26)' : 'rgba(0, 0, 0, 0.22)';
   } else if (styleId === 'blueprint') {
-    overlaySurface = '#0a2149';
-    overlaySurface2 = '#102e63';
+    overlaySurface = `rgba(10, 33, 73, ${overlayAlpha})`;
+    overlaySurface2 = `rgba(16, 46, 99, ${overlaySubAlpha})`;
     overlayBorder = 'rgba(255, 255, 255, 0.44)';
     overlayFieldBg = '#07183a';
     overlayFieldBgHover = '#0c2556';
     overlayFieldBgFocus = '#102f6c';
   } else if (styleId === 'neumorphic_calm') {
-    overlaySurface = isDark ? `color-mix(in srgb, ${theme.bgHex} 78%, #475569 22%)` : '#ecf1f8';
-    overlaySurface2 = isDark ? `color-mix(in srgb, ${theme.bgHex} 88%, #1e293b 12%)` : '#e2e9f3';
+    const neuBase = isDark ? `color-mix(in srgb, ${theme.bgHex} 78%, #475569 22%)` : '#ecf1f8';
+    const neuSub = isDark ? `color-mix(in srgb, ${theme.bgHex} 88%, #1e293b 12%)` : '#e2e9f3';
+    overlaySurface =
+      overlayMixPct >= 100
+        ? neuBase
+        : `color-mix(in srgb, ${neuBase} ${overlayMixPct}%, transparent)`;
+    overlaySurface2 =
+      overlaySubMixPct >= 100
+        ? neuSub
+        : `color-mix(in srgb, ${neuSub} ${overlaySubMixPct}%, transparent)`;
   } else if (styleId === 'soft_clay') {
-    overlaySurface = isDark
+    const clayBase = isDark
       ? `color-mix(in srgb, rgb(${theme.surfaceRgb}) 92%, ${activeHex} 8%)`
       : `color-mix(in srgb, #ffffff 94%, ${activeHex} 6%)`;
-    overlaySurface2 = isDark
+    const claySub = isDark
       ? `color-mix(in srgb, rgb(${theme.surface2Rgb}) 90%, ${activeHex} 10%)`
       : `color-mix(in srgb, #f1f5f9 92%, ${activeHex} 8%)`;
+    overlaySurface =
+      overlayMixPct >= 100
+        ? clayBase
+        : `color-mix(in srgb, ${clayBase} ${overlayMixPct}%, transparent)`;
+    overlaySurface2 =
+      overlaySubMixPct >= 100
+        ? claySub
+        : `color-mix(in srgb, ${claySub} ${overlaySubMixPct}%, transparent)`;
+  } else if (styleId === 'custom' && customTok?.glassSurface) {
+    overlaySurface =
+      overlayMixPct >= 100
+        ? customTok.glassSurface
+        : `color-mix(in srgb, ${customTok.glassSurface} ${overlayMixPct}%, transparent)`;
   }
 
   root.style.setProperty('--bg-canvas', bgCanvas);
@@ -1784,6 +1823,7 @@ export function applyAppearanceToDocument(cfg: UiAppearanceSettings): void {
   root.style.setProperty('--overlay-surface', overlaySurface);
   root.style.setProperty('--overlay-surface-2', overlaySurface2);
   root.style.setProperty('--overlay-border', overlayBorder);
+  root.style.setProperty('--overlay-blur', `${overlayBlurPx}px`);
   root.style.setProperty('--overlay-shadow', overlayShadow);
   root.style.setProperty('--overlay-field-bg', overlayFieldBg);
   root.style.setProperty('--overlay-field-bg-hover', overlayFieldBgHover);

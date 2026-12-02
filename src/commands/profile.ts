@@ -17,6 +17,7 @@ import {
   getDayCapacityInfo,
   getEffectiveIntensity,
   packDaySchedule,
+  replanFromToday,
 } from '../lib/scheduler.ts';
 import { DEFAULT_APPEARANCE, resolveAppearance } from '../lib/themes.ts';
 import { getTodayKey } from '../lib/time.ts';
@@ -117,6 +118,7 @@ export function updateWorkspaceDefaults(
   if (args.patch.breakMin !== undefined) {
     d.breakMin = draft.breakMin = args.patch.breakMin;
   }
+  const prevCutoff = draft.sleepCutoffMin ?? 1380;
   if (args.patch.sleepCutoffMin !== undefined) {
     d.cutoff = draft.sleepCutoffMin = args.patch.sleepCutoffMin;
   }
@@ -126,6 +128,9 @@ export function updateWorkspaceDefaults(
     adjustScheduleForHardcoreHours(args.date, nextHc, draft, plan);
   } else {
     packDaySchedule(args.date, draft, plan, { pullFromNow: args.date === getTodayKey() });
+  }
+  if (args.patch.sleepCutoffMin !== undefined && args.patch.sleepCutoffMin < prevCutoff) {
+    replanFromToday(draft, plan, 'sleep_overrun');
   }
 }
 
@@ -147,8 +152,11 @@ export function saveAcademicSetup(
     autosaveEnabled: boolean;
   }
 ): void {
+  const prevTargetDate = draft.routineBlueprint?.targetExamDate;
+  const prevCutoff = draft.sleepCutoffMin ?? 1380;
   draft.academicProfile = args.profile;
   draft.sleepCutoffMin = args.sleepCutoffMin;
+  draft.minSleepHours = args.routineBlueprint.minSleepHours ?? draft.minSleepHours ?? 7;
   draft.routineBlueprint = args.routineBlueprint;
   draft.autosaveEnabled = args.autosaveEnabled;
   regenerateUpcomingFromBlueprint(draft, plan, getTodayKey());
@@ -161,6 +169,13 @@ export function saveAcademicSetup(
   } else {
     packDaySchedule(args.date, draft, plan, { pullFromNow: args.date === getTodayKey() });
   }
+  const trigger =
+    prevTargetDate && args.routineBlueprint.targetExamDate !== prevTargetDate
+      ? 'deadline_changed'
+      : args.sleepCutoffMin < prevCutoff
+        ? 'sleep_overrun'
+        : 'goal_updated';
+  replanFromToday(draft, plan, trigger);
 }
 
 export function completeTour(draft: WorklogDB): void {

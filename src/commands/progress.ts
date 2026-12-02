@@ -7,6 +7,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { ensureDayRecord } from '../lib/migrate.ts';
+import { replanFromToday } from '../lib/scheduler.ts';
 import { nowMs } from '../lib/time.ts';
 
 export function updateDayLog(
@@ -49,7 +50,8 @@ export function deletePaperClass(draft: WorklogDB, args: { classId: string }): v
 
 export function addPaperClassEntry(
   draft: WorklogDB,
-  args: { classId: string; entry: Omit<PaperClassEntry, 'id'> }
+  args: { classId: string; entry: Omit<PaperClassEntry, 'id'> },
+  plan?: PlanConfig
 ): void {
   draft.paperClasses = (draft.paperClasses || []).map((c) =>
     c.id === args.classId
@@ -65,6 +67,7 @@ export function addPaperClassEntry(
         }
       : c
   );
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function deletePaperClassEntry(
@@ -80,7 +83,8 @@ export function deletePaperClassEntry(
 
 export function updateTermTest(
   draft: WorklogDB,
-  args: { term: 1 | 2 | 3 | 4 | 5 | 6; patch: Partial<TermTestRecord> }
+  args: { term: 1 | 2 | 3 | 4 | 5 | 6; patch: Partial<TermTestRecord> },
+  plan?: PlanConfig
 ): void {
   const list = [...(draft.termTests || [])];
   const idx = list.findIndex((t) => t.term === args.term);
@@ -97,6 +101,7 @@ export function updateTermTest(
     });
   }
   draft.termTests = list.sort((a, b) => a.term - b.term);
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function setAuditChain(draft: WorklogDB, args: { chain: AuditChainEntry[] }): void {

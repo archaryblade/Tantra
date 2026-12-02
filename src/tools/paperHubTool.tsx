@@ -459,7 +459,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       takenAt: Date.now(),
     };
 
-    ctx.mutateDb((draft) => practice.logPaperHubAttempt(draft, { attempt }));
+    ctx.mutateDb((draft, p) => practice.logPaperHubAttempt(draft, { attempt }, p));
     if (linkedBlock && activePaper) {
       ctx.onPausePaperHubSession?.(activePaper.id);
     }

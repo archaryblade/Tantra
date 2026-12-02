@@ -132,8 +132,9 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
+  const hostPcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const hostDcsRef = useRef<Map<string, RTCDataChannel>>(new Map());
   const lastMoveSentRef = useRef<number>(0);
-  const prevViewerCountRef = useRef<number>(0);
 
   const customBookmarks: PortalBookmark[] = useMemo(
     () => (Array.isArray(ctx.db.portalBookmarks) ? ctx.db.portalBookmarks : []),
@@ -166,7 +167,49 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
     [ctx, isSi]
   );
 
+  const refreshHostDcOpen = useCallback(() => {
+    const anyOpen = Array.from(hostDcsRef.current.values()).some(
+      (dc) => dc.readyState === 'open'
+    );
+    setDcOpen(anyOpen || dcRef.current?.readyState === 'open');
+  }, []);
+
+  const closeHostPeer = useCallback(
+    (viewerId: string) => {
+      try {
+        hostDcsRef.current.get(viewerId)?.close();
+      } catch {
+        // ignore
+      }
+      hostDcsRef.current.delete(viewerId);
+      try {
+        hostPcsRef.current.get(viewerId)?.close();
+      } catch {
+        // ignore
+      }
+      hostPcsRef.current.delete(viewerId);
+      refreshHostDcOpen();
+    },
+    [refreshHostDcOpen]
+  );
+
   const closeBridgeConnections = useCallback(() => {
+    for (const dc of hostDcsRef.current.values()) {
+      try {
+        dc.close();
+      } catch {
+        // ignore
+      }
+    }
+    hostDcsRef.current.clear();
+    for (const pc of hostPcsRef.current.values()) {
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
+    }
+    hostPcsRef.current.clear();
     try {
       dcRef.current?.close();
     } catch {
@@ -189,7 +232,6 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
     setWsConnected(false);
     setPeerState(null);
     setViewerHasRemoteStream(false);
-    prevViewerCountRef.current = 0;
   }, []);
 
   const stopCapture = useCallback(() => {
@@ -276,64 +318,75 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
     [mode, pushEventLog]
   );
 
-  // Start Host WebRTC + WebSocket bridge
-  const setupHostRtcForViewer = useCallback((ws: WebSocket) => {
-    try {
-      pcRef.current?.close();
-    } catch {
-      // ignore
-    }
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
-    pcRef.current = pc;
+  // Start Host WebRTC + WebSocket bridge per viewerId
+  const setupHostRtcForViewer = useCallback(
+    (ws: WebSocket, viewerId: string) => {
+      closeHostPeer(viewerId);
+      const pc = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      });
+      hostPcsRef.current.set(viewerId, pc);
 
-    const stream = streamRef.current;
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        pc.addTrack(track, stream);
+      const stream = streamRef.current;
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          pc.addTrack(track, stream);
+        }
       }
-    }
 
-    const dc = pc.createDataChannel('portal-input', { ordered: true });
-    dcRef.current = dc;
-    dc.onopen = () => setDcOpen(true);
-    dc.onclose = () => setDcOpen(false);
-    dc.onmessage = (msgEv) => {
-      try {
-        const msg = JSON.parse(String(msgEv.data)) as { type?: string; event?: unknown };
-        if (msg.type === 'portal_input') {
-          const safe = sanitizePortalInputEvent(msg.event);
-          if (!safe) return;
-          // Host forwards DataChannel input directly to native agent over WebSocket
+      const dc = pc.createDataChannel('portal-input', { ordered: true });
+      hostDcsRef.current.set(viewerId, dc);
+      dc.onopen = () => refreshHostDcOpen();
+      dc.onclose = () => refreshHostDcOpen();
+      dc.onmessage = (msgEv) => {
+        try {
+          const msg = JSON.parse(String(msgEv.data)) as { type?: string; event?: unknown };
+          if (msg.type === 'portal_input') {
+            const safe = sanitizePortalInputEvent(msg.event);
+            if (!safe) return;
+            // Host forwards DataChannel input directly to native agent over WebSocket
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'portal_input', event: safe }));
+            }
+            if (safe.type !== 'pointer_move') {
+              pushEventLog(`viewer:${safe.type}`, 'webrtc-dc');
+            }
+          }
+        } catch {
+          // Ignore malformed DataChannel frame
+        }
+      };
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'rtc_ice',
+              targetViewerId: viewerId,
+              payload: ev.candidate,
+            })
+          );
+        }
+      };
+
+      void pc
+        .createOffer()
+        .then((offer) => pc.setLocalDescription(offer).then(() => offer))
+        .then((offer) => {
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'portal_input', event: safe }));
+            ws.send(
+              JSON.stringify({
+                type: 'rtc_offer',
+                targetViewerId: viewerId,
+                payload: offer,
+              })
+            );
           }
-          if (safe.type !== 'pointer_move') {
-            pushEventLog(`viewer:${safe.type}`, 'webrtc-dc');
-          }
-        }
-      } catch {
-        // Ignore malformed DataChannel frame
-      }
-    };
-
-    pc.onicecandidate = (ev) => {
-      if (ev.candidate && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'rtc_ice', payload: ev.candidate }));
-      }
-    };
-
-    void pc
-      .createOffer()
-      .then((offer) => pc.setLocalDescription(offer).then(() => offer))
-      .then((offer) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'rtc_offer', payload: offer }));
-        }
-      })
-      .catch(() => undefined);
-  }, [pushEventLog]);
+        })
+        .catch(() => undefined);
+    },
+    [closeHostPeer, pushEventLog, refreshHostDcOpen]
+  );
 
   const handleCreateBridgeSession = useCallback(async () => {
     try {
@@ -371,6 +424,7 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
         try {
           const msg = JSON.parse(String(ev.data)) as {
             type?: string;
+            viewerId?: string;
             state?: PortalPeerState;
             payload?: unknown;
             event?: PortalInputEvent;
@@ -383,16 +437,32 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
                 : `Portal bridge room ${creds.roomId} connected.`
             );
           } else if (msg.type === 'peer_state' && msg.state) {
-            const prevViewers = prevViewerCountRef.current;
-            prevViewerCountRef.current = msg.state.viewerCount;
             setPeerState(msg.state);
-            if (msg.state.viewerCount > 0 && (msg.state.viewerCount > prevViewers || !pcRef.current)) {
-              setupHostRtcForViewer(ws);
+            const activeIds = new Set(msg.state.viewerIds || []);
+            for (const existingId of Array.from(hostPcsRef.current.keys())) {
+              if (!activeIds.has(existingId)) {
+                closeHostPeer(existingId);
+              }
             }
-          } else if (msg.type === 'rtc_answer' && msg.payload && pcRef.current) {
-            await pcRef.current.setRemoteDescription(msg.payload as RTCSessionDescriptionInit);
-          } else if (msg.type === 'rtc_ice' && msg.payload && pcRef.current) {
-            await pcRef.current.addIceCandidate(msg.payload as RTCIceCandidateInit);
+            for (const vid of activeIds) {
+              if (!hostPcsRef.current.has(vid)) {
+                setupHostRtcForViewer(ws, vid);
+              }
+            }
+          } else if (msg.type === 'rtc_answer' && msg.payload) {
+            const targetPc = msg.viewerId
+              ? hostPcsRef.current.get(msg.viewerId)
+              : hostPcsRef.current.values().next().value;
+            if (targetPc) {
+              await targetPc.setRemoteDescription(msg.payload as RTCSessionDescriptionInit);
+            }
+          } else if (msg.type === 'rtc_ice' && msg.payload) {
+            const targetPc = msg.viewerId
+              ? hostPcsRef.current.get(msg.viewerId)
+              : hostPcsRef.current.values().next().value;
+            if (targetPc) {
+              await targetPc.addIceCandidate(msg.payload as RTCIceCandidateInit);
+            }
           } else if (msg.type === 'portal_input' && msg.event) {
             if (msg.event.type !== 'pointer_move') {
               pushEventLog(`viewer:${msg.event.type}`, 'ws');
@@ -409,7 +479,7 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
     } catch (err) {
       ctx.showToast(`Bridge error: ${String(err)}`);
     }
-  }, [closeBridgeConnections, ctx, isSi, pushEventLog, setupHostRtcForViewer]);
+  }, [closeBridgeConnections, closeHostPeer, ctx, isSi, pushEventLog, setupHostRtcForViewer]);
 
   const handleConnectAsViewer = useCallback(async () => {
     const roomId = viewerRoomInput.trim().toUpperCase();
@@ -525,8 +595,10 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
         localVideoRef.current.srcObject = stream;
         await localVideoRef.current.play().catch(() => undefined);
       }
-      if (wsRef.current?.readyState === WebSocket.OPEN && (peerState?.viewerCount || 0) > 0) {
-        setupHostRtcForViewer(wsRef.current);
+      if (wsRef.current?.readyState === WebSocket.OPEN && peerState?.viewerIds?.length) {
+        for (const vid of peerState.viewerIds) {
+          setupHostRtcForViewer(wsRef.current, vid);
+        }
       }
     } catch (err) {
       const name = (err as { name?: string })?.name;

@@ -243,7 +243,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     a.href = url;
     a.download = `tantra-nous-db-${today}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExportCsv = () => {
@@ -266,7 +266,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     a.href = url;
     a.download = `tantra-nous-history-${today}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {

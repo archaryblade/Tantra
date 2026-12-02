@@ -92,7 +92,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
     a.href = url;
     a.download = 'layout.tokens.json';
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -531,6 +531,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
                   solidMode: false,
                   glassBlur: 18,
                   cardOpacity: 78,
+                  overlayOpacity: 96,
                   borderStrength: 50,
                   specularRim: true,
                   fontPreset: 'outfit' as FontPresetId,
@@ -548,6 +549,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
                   solidMode: false,
                   glassBlur: 24,
                   cardOpacity: 66,
+                  overlayOpacity: 94,
                   borderStrength: 65,
                   specularRim: true,
                   fontPreset: 'jakarta' as FontPresetId,
@@ -565,6 +567,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
                   solidMode: true,
                   glassBlur: 0,
                   cardOpacity: 96,
+                  overlayOpacity: 100,
                   borderStrength: 35,
                   specularRim: false,
                   fontPreset: 'mono' as FontPresetId,
@@ -582,6 +585,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
                   solidMode: false,
                   glassBlur: 16,
                   cardOpacity: 82,
+                  overlayOpacity: 96,
                   borderStrength: 45,
                   specularRim: true,
                   fontPreset: 'editorial' as FontPresetId,
@@ -919,6 +923,25 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
 
           <div>
             <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+              <span>{isSi ? 'උත්පතන සහ ආවරණ පාරාන්ධතාව' : 'Popup & Overlay Opacity'}</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {appearance.solidMode ? '100%' : `${appearance.overlayOpacity ?? 96}%`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={50}
+              max={100}
+              step={2}
+              disabled={appearance.solidMode}
+              value={appearance.overlayOpacity ?? 96}
+              onChange={(e) => onUpdateAppearance({ overlayOpacity: Number(e.target.value) })}
+              className="mt-2 w-full accent-[var(--accent-primary)] disabled:opacity-40"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
               <span>{isSi ? 'පසුබිම් දීප්තිය' : 'Backdrop Brightness'}</span>
               <span className="font-mono font-semibold tabular-nums">
                 {appearance.wallpaperOpacity}%
@@ -975,7 +998,7 @@ export const SettingsThemesPaletteSection: React.FC<SettingsThemesPaletteSection
             />
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-slate-200/50 px-3 py-2 dark:border-white/10">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200/50 px-3 py-2 dark:border-white/10 sm:col-span-2">
             <div>
               <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
                 {isSi ? 'ඉහළ දාර දිලිසීම' : 'Specular Edge Rim'}

@@ -1,4 +1,5 @@
-import type { UnitMarkYear, WorklogDB } from '../types.ts';
+import type { PlanConfig, UnitMarkYear, WorklogDB } from '../types.ts';
+import { replanFromToday } from '../lib/scheduler.ts';
 import { createDefaultBlueprint } from '../lib/studyEngine.ts';
 import { calcUnitStats } from '../lib/xp.ts';
 
@@ -20,7 +21,8 @@ export function syncPaperSectionToUnit(
     year: string | number;
     got: number;
     total: number;
-  }
+  },
+  plan?: PlanConfig
 ): void {
   draft.unitMarks ||= {};
   draft.unitMarks[args.unitId] ||= {};
@@ -45,16 +47,19 @@ export function syncPaperSectionToUnit(
   }
   draft.unitMarks[args.unitId][yearKey] = prev;
   draft.units[args.unitId] = calcUnitStats(draft, args.unitId).mastered;
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function saveUnitMarksYear(
   draft: WorklogDB,
-  args: { unitId: string; year: string | number; entry: UnitMarkYear }
+  args: { unitId: string; year: string | number; entry: UnitMarkYear },
+  plan?: PlanConfig
 ): void {
   draft.unitMarks ||= {};
   draft.unitMarks[args.unitId] ||= {};
   draft.unitMarks[args.unitId][String(args.year)] = args.entry;
   draft.units[args.unitId] = calcUnitStats(draft, args.unitId).mastered;
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function deleteUnitMarksYear(

@@ -7,9 +7,20 @@ import type {
   CategoryId,
   CustomSubjectItem,
   EducationLevelId,
+  FeasibilityOption,
+  FeasibilityReport,
+  FeasibilityStatus,
   PlanConfig,
   RoutineBlueprint,
+  RunwayPhaseId,
+  RunwayPhaseSlice,
+  RunwayPlan,
+  RunwayWeights,
   ScheduleBlock,
+  SleepConsistencyStats,
+  SleepNightRecord,
+  SubjectMarkForecast,
+  TopicRankEntry,
   TrackType,
   VTaperExercise,
   WorklogDB,
@@ -17,7 +28,15 @@ import type {
 import type { Language } from './i18n.ts';
 import { clamp } from './math.ts';
 import { getBlockEffectiveSec, calcUnitStats } from './xp.ts';
-import { getTodayKey, nowMs, nowDate } from './time.ts';
+import {
+  addDays,
+  diffDays,
+  getTodayKey,
+  inferTrackForDate,
+  nowDate,
+  nowMs,
+  parseDateKey,
+} from './time.ts';
 import type { StudyAudioToolsController, WakefulController } from './controllerTypes.ts';
 
 // -----------------------------------------------------------------------------
@@ -545,6 +564,12 @@ export function computeAdaptiveInsights(
     }
   }
 
+  const sleepConsistency = computeSleepConsistency(db);
+  const runway = plan ? computeRunwayPlanForDb(db, plan) : undefined;
+  const topicRanks = plan ? rankTopicsByMarksPerHour(db, plan) : undefined;
+  const feasibility = plan ? evaluateCoachFeasibility(db, plan) : undefined;
+  const subjectForecasts = plan ? computeSubjectMarkProjections(db, plan) : undefined;
+
   return {
     sampleSize,
     bestWindow,
@@ -553,6 +578,11 @@ export function computeAdaptiveInsights(
     categoryMissRates,
     focusBoosts,
     summaryLines,
+    ...(runway ? { runway } : {}),
+    ...(topicRanks ? { topicRanks } : {}),
+    ...(feasibility ? { feasibility } : {}),
+    ...(subjectForecasts ? { subjectForecasts } : {}),
+    sleepConsistency,
   };
 }
 
@@ -1074,4 +1104,834 @@ export function computeBehavioralAnalytics(db: WorklogDB, plan: PlanConfig): Beh
     chronotypeBins,
     peakWindowLabel,
   };
+}
+
+// -----------------------------------------------------------------------------
+// Timeline-Driven Personal Coach (Phase 1):
+// Runway Phases, Marks/Hour Topic Ranking, Hard Sleep Guard, Feasibility & Forecast
+// -----------------------------------------------------------------------------
+
+export const DEFAULT_RUNWAY_WEIGHTS: RunwayWeights = {
+  learn: 40,
+  practice: 30,
+  simulation: 20,
+  taper: 10,
+};
+
+export function normalizeRunwayWeights(weights?: Partial<RunwayWeights> | null): RunwayWeights {
+  const raw = {
+    learn: Math.max(0, Number(weights?.learn ?? DEFAULT_RUNWAY_WEIGHTS.learn) || 0),
+    practice: Math.max(0, Number(weights?.practice ?? DEFAULT_RUNWAY_WEIGHTS.practice) || 0),
+    simulation: Math.max(0, Number(weights?.simulation ?? DEFAULT_RUNWAY_WEIGHTS.simulation) || 0),
+    taper: Math.max(0, Number(weights?.taper ?? DEFAULT_RUNWAY_WEIGHTS.taper) || 0),
+  };
+  const sum = raw.learn + raw.practice + raw.simulation + raw.taper;
+  if (sum <= 0) return { ...DEFAULT_RUNWAY_WEIGHTS };
+  const learn = Math.round((raw.learn / sum) * 100);
+  const practice = Math.round((raw.practice / sum) * 100);
+  const simulation = Math.round((raw.simulation / sum) * 100);
+  const taper = Math.max(0, 100 - learn - practice - simulation);
+  return { learn, practice, simulation, taper };
+}
+
+export function getCoachTargetDate(db: WorklogDB, plan?: PlanConfig): string | null {
+  const today = getTodayKey();
+  const candidates: string[] = [];
+  if (db.routineBlueprint?.targetExamDate && /^\d{4}-\d{2}-\d{2}$/.test(db.routineBlueprint.targetExamDate)) {
+    candidates.push(db.routineBlueprint.targetExamDate);
+  }
+  for (const camp of db.examCampaigns || []) {
+    if (camp.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(camp.targetDate) && camp.targetDate >= today) {
+      candidates.push(camp.targetDate);
+    }
+  }
+  if (candidates.length === 0 && plan?.meta?.examDate && /^\d{4}-\d{2}-\d{2}$/.test(plan.meta.examDate)) {
+    candidates.push(plan.meta.examDate);
+  }
+  if (candidates.length === 0) return null;
+  // Prefer explicit routineBlueprint targetExamDate if in future or nearest active campaign
+  if (db.routineBlueprint?.targetExamDate && /^\d{4}-\d{2}-\d{2}$/.test(db.routineBlueprint.targetExamDate)) {
+    return db.routineBlueprint.targetExamDate;
+  }
+  return candidates.sort()[0];
+}
+
+function allocateIntegerDaysByWeight(
+  totalDays: number,
+  entries: Array<{ id: RunwayPhaseId; weight: number }>
+): Record<RunwayPhaseId, number> {
+  const result: Record<RunwayPhaseId, number> = { learn: 0, practice: 0, simulation: 0, taper: 0 };
+  const active = entries.filter((e) => e.weight > 0);
+  if (active.length === 0 || totalDays <= 0) return result;
+  const weightSum = active.reduce((acc, e) => acc + e.weight, 0);
+  const exact = active.map((e) => ({
+    id: e.id,
+    raw: (totalDays * e.weight) / weightSum,
+    floor: Math.floor((totalDays * e.weight) / weightSum),
+    rem: ((totalDays * e.weight) / weightSum) % 1,
+  }));
+  let remaining = totalDays - exact.reduce((acc, x) => acc + x.floor, 0);
+  for (const x of exact) result[x.id] = x.floor;
+  const byRem = [...exact].sort((a, b) => b.rem - a.rem);
+  for (let i = 0; i < remaining; i++) {
+    result[byRem[i % byRem.length].id] += 1;
+  }
+  return result;
+}
+
+export function computeRunwayPlan(
+  daysLeftInput: number,
+  weightsInput?: Partial<RunwayWeights> | null,
+  opts: { targetDate?: string | null; highYieldOnly?: boolean } = {}
+): RunwayPlan {
+  const daysLeft = Math.max(1, Math.round(daysLeftInput));
+  const weights = normalizeRunwayWeights(weightsInput);
+  const triageHighYield = daysLeft <= 14 || Boolean(opts.highYieldOnly);
+
+  let dayMap: Record<RunwayPhaseId, number>;
+  if (triageHighYield) {
+    if (daysLeft === 1) {
+      dayMap = { learn: 0, practice: 0, simulation: 0, taper: 1 };
+    } else if (daysLeft === 2) {
+      dayMap = { learn: 0, practice: 1, simulation: 0, taper: 1 };
+    } else {
+      dayMap = allocateIntegerDaysByWeight(daysLeft, [
+        { id: 'practice', weight: Math.max(10, weights.practice) },
+        { id: 'simulation', weight: Math.max(8, weights.simulation) },
+        { id: 'taper', weight: Math.max(5, weights.taper) },
+      ]);
+      if (dayMap.taper === 0) {
+        dayMap.taper = 1;
+        if (dayMap.practice > 1) dayMap.practice -= 1;
+        else if (dayMap.simulation > 1) dayMap.simulation -= 1;
+      }
+      if (dayMap.practice === 0) {
+        dayMap.practice = 1;
+        if (dayMap.simulation > 1) dayMap.simulation -= 1;
+        else if (dayMap.taper > 1) dayMap.taper -= 1;
+      }
+    }
+  } else {
+    dayMap = allocateIntegerDaysByWeight(daysLeft, [
+      { id: 'learn', weight: weights.learn },
+      { id: 'practice', weight: weights.practice },
+      { id: 'simulation', weight: weights.simulation },
+      { id: 'taper', weight: weights.taper },
+    ]);
+  }
+
+  const order: RunwayPhaseId[] = ['learn', 'practice', 'simulation', 'taper'];
+  const phases: RunwayPhaseSlice[] = [];
+  let cursor = 0;
+  for (const id of order) {
+    const d = dayMap[id];
+    const pct = Math.round((d / daysLeft) * 100);
+    phases.push({
+      id,
+      pct,
+      days: d,
+      startDayOffset: cursor,
+      endDayOffset: cursor + Math.max(0, d - 1),
+    });
+    cursor += d;
+  }
+
+  const firstActive = phases.find((p) => p.days > 0)?.id || 'taper';
+  const summaryEn = triageHighYield
+    ? `${daysLeft}d left · Triage mode: Learn skipped, focus on high-yield Practice (${dayMap.practice}d), Exam Simulation (${dayMap.simulation}d), Taper (${dayMap.taper}d).`
+    : `${daysLeft}d runway · Learn ${dayMap.learn}d · Practice ${dayMap.practice}d · Exam Sim ${dayMap.simulation}d · Taper ${dayMap.taper}d.`;
+  const summarySi = triageHighYield
+    ? `දින ${daysLeft} ක් ඉතිරියි · ප්‍රමුඛතා මාදිලිය: ඉහළ ලකුණු පුහුණුව (${dayMap.practice}දි), විභාග අනුකරණ (${dayMap.simulation}දි), ලිහිල් කිරීම (${dayMap.taper}දි).`
+    : `දින ${daysLeft} ක සැලැස්ම · ඉගෙනුම ${dayMap.learn}දි · පුහුණුව ${dayMap.practice}දි · අනුකරණ ${dayMap.simulation}දි · ලිහිල් ${dayMap.taper}දි.`;
+
+  return {
+    daysLeft,
+    targetDate: opts.targetDate ?? null,
+    triageHighYield,
+    activePhase: firstActive,
+    weights,
+    phases,
+    summaryEn,
+    summarySi,
+  };
+}
+
+export function getRunwayPhaseForDayOffset(runway: RunwayPlan, dayOffset: number): RunwayPhaseId {
+  const safeOffset = Math.max(0, Math.round(dayOffset));
+  for (const slice of runway.phases) {
+    if (slice.days > 0 && safeOffset >= slice.startDayOffset && safeOffset <= slice.endDayOffset) {
+      return slice.id;
+    }
+  }
+  const lastActive = [...runway.phases].reverse().find((p) => p.days > 0);
+  return lastActive?.id || 'taper';
+}
+
+export function computeRunwayPlanForDb(
+  db: WorklogDB,
+  plan?: PlanConfig,
+  overrideTargetDate?: string | null
+): RunwayPlan {
+  const today = getTodayKey();
+  const targetDate = overrideTargetDate ?? getCoachTargetDate(db, plan);
+  const rawDaysLeft = targetDate ? diffDays(today, targetDate) : 60;
+  const daysLeft = Math.max(1, rawDaysLeft);
+  return computeRunwayPlan(daysLeft, db.routineBlueprint?.runwayWeights, {
+    targetDate,
+    highYieldOnly: db.routineBlueprint?.highYieldOnly,
+  });
+}
+
+export function getMinSleepMinutes(db: WorklogDB): number {
+  const hrs = db.routineBlueprint?.minSleepHours ?? db.minSleepHours ?? 7;
+  return clamp(Math.round(hrs * 60), 300, 660); // 5h to 11h, default 7h (420m)
+}
+
+export function getNextDayWakeMin(dayKey: string, db: WorklogDB): number {
+  const nextKey = addDays(dayKey, 1);
+  const nextDay = db.days?.[nextKey];
+  const nextTrack: TrackType = nextDay?.track || inferTrackForDate(nextKey, db);
+  return getWakeMinForTrack(nextTrack, db);
+}
+
+export function getHardSleepCutoffMin(
+  dayKey: string,
+  dayPrefCutoff: number | undefined,
+  db: WorklogDB,
+  planMaxCutoff = 1680
+): number {
+  const pref = dayPrefCutoff ?? db.sleepCutoffMin ?? 1380;
+  const minSleepMin = getMinSleepMinutes(db);
+  const nextWakeMin = getNextDayWakeMin(dayKey, db);
+  const sleepFloorCeiling = nextWakeMin + 1440 - minSleepMin;
+  return Math.min(Math.max(planMaxCutoff, 1680), pref, sleepFloorCeiling);
+}
+
+export function recordSleepNightEntry(
+  db: WorklogDB,
+  args: { dayKey: string; bedtimeMin: number; plannedCutoffMin?: number }
+): SleepNightRecord {
+  const day = db.days?.[args.dayKey];
+  const prefCutoff = args.plannedCutoffMin ?? day?.cutoff ?? db.sleepCutoffMin ?? 1380;
+  const wakeMin = getNextDayWakeMin(args.dayKey, db);
+  const minSleepMin = getMinSleepMinutes(db);
+  const actualSleepMin = Math.max(0, wakeMin + 1440 - args.bedtimeMin);
+  const sleepHours = Number((actualSleepMin / 60).toFixed(2));
+  const overrunMin = Math.max(0, Math.round(args.bedtimeMin - prefCutoff));
+  const shortNight = actualSleepMin < minSleepMin;
+  const rec: SleepNightRecord = {
+    date: args.dayKey,
+    plannedCutoffMin: Math.round(prefCutoff),
+    wakeMin,
+    bedtimeMin: Math.round(args.bedtimeMin),
+    sleepHours,
+    overrunMin,
+    shortNight,
+  };
+  db.sleepLogs = {
+    ...(db.sleepLogs || {}),
+    [args.dayKey]: rec,
+  };
+  return rec;
+}
+
+export function computeSleepConsistency(
+  db: WorklogDB,
+  referenceDayKey = getTodayKey()
+): SleepConsistencyStats {
+  const minSleepMin = getMinSleepMinutes(db);
+  const minSleepHours = Number((minSleepMin / 60).toFixed(1));
+  const entries = Object.values(db.sleepLogs || {})
+    .filter((r) => r && typeof r.date === 'string' && r.date <= referenceDayKey)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const recent = entries.slice(-14);
+  const nightsTracked = recent.length;
+  const onTimeNights = recent.filter((r) => r.overrunMin <= 0 && !r.shortNight).length;
+  const shortNights = recent.filter((r) => r.shortNight).length;
+  const overrunNights = recent.filter((r) => r.overrunMin > 0).length;
+  const avgSleepHours =
+    nightsTracked > 0
+      ? Number((recent.reduce((acc, r) => acc + r.sleepHours, 0) / nightsTracked).toFixed(2))
+      : null;
+  const consistencyPct = nightsTracked > 0 ? Math.round((onTimeNights / nightsTracked) * 100) : 100;
+
+  const latestNight = entries.length > 0 ? entries[entries.length - 1] : null;
+  const yesterdayKey = addDays(referenceDayKey, -1);
+  const yesterdayRec = db.sleepLogs?.[yesterdayKey] || (latestNight?.date === referenceDayKey ? latestNight : null);
+  const triggerRec =
+    yesterdayRec ||
+    (latestNight && Math.abs(diffDays(latestNight.date, referenceDayKey)) <= 1 ? latestNight : null);
+  const needsRecoveryLoadCut = Boolean(
+    triggerRec && (triggerRec.overrunMin > 0 || triggerRec.shortNight)
+  );
+  const recoveryCutPct =
+    needsRecoveryLoadCut && triggerRec
+      ? clamp(
+          Math.round(triggerRec.overrunMin / 3) + (triggerRec.shortNight ? 18 : 10),
+          15,
+          35
+        )
+      : 0;
+
+  return {
+    nightsTracked,
+    minSleepHours,
+    avgSleepHours,
+    onTimeNights,
+    shortNights,
+    overrunNights,
+    consistencyPct,
+    latestNight,
+    needsRecoveryLoadCut,
+    recoveryCutPct,
+  };
+}
+
+function unitMatchesTopicString(unit: PlanConfig['units'][number], topicRaw: string): boolean {
+  const t = topicRaw.trim().toLowerCase();
+  if (!t) return false;
+  if (t === unit.id.toLowerCase() || t.includes(unit.code.toLowerCase())) return true;
+  const titleWords = unit.title
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4);
+  if (unit.title.toLowerCase().includes(t) || t.includes(unit.title.toLowerCase())) return true;
+  if (titleWords.some((w) => t.includes(w))) return true;
+  for (const lv of unit.levels || []) {
+    if (lv.lesson && t.includes(lv.lesson.toLowerCase())) return true;
+    for (const subTopic of lv.topics || []) {
+      const subLow = subTopic.toLowerCase();
+      if (subLow.length >= 4 && (t.includes(subLow) || subLow.includes(t))) return true;
+    }
+  }
+  return false;
+}
+
+export function rankTopicsByMarksPerHour(
+  db: WorklogDB,
+  plan: PlanConfig,
+  opts: {
+    subject?: 'maths' | 'physics' | 'chemistry' | 'all';
+    highYieldOnly?: boolean;
+    todayKey?: string;
+  } = {}
+): TopicRankEntry[] {
+  const today = opts.todayKey || getTodayKey();
+  const now = nowMs();
+  const activeSubjects = db.academicProfile?.setupCompleted
+    ? db.academicProfile.subjects.map((s) => (s === 'combined_maths' ? 'maths' : s))
+    : ['maths', 'physics', 'chemistry'];
+  const mathsPart = db.academicProfile?.mathsPart || 'all';
+  const highYieldOnly = opts.highYieldOnly ?? Boolean(db.routineBlueprint?.highYieldOnly);
+
+  const scopedUnits = plan.units.filter((u) => {
+    if (opts.subject && opts.subject !== 'all' && u.subject !== opts.subject) return false;
+    if (!activeSubjects.includes(u.subject)) return false;
+    if (u.subject === 'maths' && mathsPart !== 'all' && u.part && u.part !== mathsPart) return false;
+    return true;
+  });
+
+  if (scopedUnits.length === 0) return [];
+
+  const avgPeriods =
+    scopedUnits.reduce((acc, u) => acc + Math.max(1, u.periods || 25), 0) / scopedUnits.length;
+
+  // Map last studied date per unitId from db.days
+  const lastStudiedByUnit = new Map<string, string>();
+  for (const [dk, dayRec] of Object.entries(db.days || {})) {
+    const blocks = [...(dayRec.class || []), ...(dayRec.home || [])];
+    for (const b of blocks) {
+      if (!b.unit) continue;
+      if (b.status === 'completed' || b.status === 'running' || b.status === 'paused') {
+        const prev = lastStudiedByUnit.get(b.unit);
+        if (!prev || dk > prev) lastStudiedByUnit.set(b.unit, dk);
+      }
+    }
+  }
+
+  const ranked = scopedUnits.map((u): TopicRankEntry => {
+    const st = calcUnitStats(db, u.id);
+    const unitMarkPcts = [st.mcqPct, st.strPct, st.essPct].filter((v): v is number => v !== null);
+
+    // PaperAttempt per-question topic breakdown
+    let attemptGot = 0;
+    let attemptMax = 0;
+    for (const pa of db.paperAttempts || []) {
+      const paSubj = pa.subject.toLowerCase();
+      if (!paSubj.includes(u.subject) && !(u.subject === 'maths' && paSubj.includes('math'))) continue;
+      for (const q of pa.questions || []) {
+        if (unitMatchesTopicString(u, q.topic)) {
+          attemptGot += Math.max(0, Number(q.got) || 0);
+          attemptMax += Math.max(1, Number(q.max) || 1);
+        }
+      }
+    }
+
+    // MockExamResults byTopic breakdown
+    let mockCorrect = 0;
+    let mockTotal = 0;
+    for (const mr of db.mockExamResults || []) {
+      const mrSubj = mr.subject.toLowerCase();
+      if (!mrSubj.includes(u.subject) && !(u.subject === 'maths' && mrSubj.includes('math'))) continue;
+      for (const bt of mr.byTopic || []) {
+        if (unitMatchesTopicString(u, bt.topic)) {
+          mockCorrect += Math.max(0, Number(bt.correct) || 0);
+          mockTotal += Math.max(1, Number(bt.total) || 1);
+        }
+      }
+    }
+
+    const combinedPcts = [...unitMarkPcts];
+    if (attemptMax > 0) combinedPcts.push(Math.round((attemptGot / attemptMax) * 100));
+    if (mockTotal > 0) combinedPcts.push(Math.round((mockCorrect / mockTotal) * 100));
+
+    const currentPct =
+      combinedPcts.length > 0
+        ? Math.round(combinedPcts.reduce((a, b) => a + b, 0) / combinedPcts.length)
+        : null;
+
+    // Mistake notebook count for this unit
+    let mistakeCount = 0;
+    for (const mk of db.mistakeNotebook || []) {
+      const mkSubj = mk.subject.toLowerCase();
+      if (
+        (mkSubj.includes(u.subject) || (u.subject === 'maths' && mkSubj.includes('math'))) &&
+        (unitMatchesTopicString(u, mk.topic) || unitMatchesTopicString(u, mk.prompt))
+      ) {
+        mistakeCount += 1;
+      }
+    }
+
+    // FSRS due items matching this unit (plus small fractional fallback if subject deck has overdue cards)
+    let directDueFsrs = 0;
+    let subjectDueFsrs = 0;
+    for (const c of db.fsrsCards || []) {
+      if (c.dueAt > now && c.state !== 'relearning') continue;
+      const cs = c.subject.toLowerCase();
+      const subjHit = cs.includes(u.subject) || (u.subject === 'maths' && cs.includes('math'));
+      if (!subjHit) continue;
+      subjectDueFsrs += 1;
+      const tagHit =
+        (c.tags || []).some((tg) => unitMatchesTopicString(u, tg)) ||
+        unitMatchesTopicString(u, c.front);
+      if (tagHit) directDueFsrs += 1;
+    }
+    const dueFsrsCount = directDueFsrs > 0 ? directDueFsrs : subjectDueFsrs > 0 ? 1 : 0;
+
+    const theoryDone = Boolean(db.theoryUnits?.[u.id]);
+    const lastStudied = lastStudiedByUnit.get(u.id) || null;
+    const daysSinceStudied = lastStudied ? Math.max(0, diffDays(lastStudied, today)) : null;
+    const isStale = daysSinceStudied !== null && daysSinceStudied >= 7;
+    const isUntested = currentPct === null;
+    const isUntestedOrStale = isUntested || isStale;
+
+    const syllabusWeight = Number(
+      clamp((u.periods || 25) / Math.max(1, avgPeriods), 0.5, 2.2).toFixed(2)
+    );
+    const baselinePct = currentPct ?? (theoryDone ? 58 : 32);
+    const roomToImprove = clamp(100 - baselinePct + Math.min(18, mistakeCount * 4), 5, 100);
+    const allocMin = Math.max(60, u.allocMin || (u.periods || 25) * 25);
+    const remainingFrac = theoryDone
+      ? currentPct !== null
+        ? clamp((100 - currentPct) / 100, 0.25, 0.75)
+        : 0.45
+      : 0.85;
+    const hoursNeeded = Number(clamp((allocMin / 60) * remainingFrac, 0.75, 24).toFixed(2));
+    const marksPerHour = Number(((syllabusWeight * roomToImprove) / hoursNeeded).toFixed(2));
+
+    const untestedOrStaleBoost = isUntested ? 8 : isStale ? 5 : 0;
+    const fsrsBoost = directDueFsrs > 0 ? Math.min(14, directDueFsrs * 4) : subjectDueFsrs > 0 ? 2 : 0;
+    const highYieldBoost = highYieldOnly && syllabusWeight >= 1 ? 4 : 0;
+    const score = Number((marksPerHour + untestedOrStaleBoost + fsrsBoost + highYieldBoost).toFixed(2));
+
+    const reasonsEn: string[] = [];
+    const reasonsSi: string[] = [];
+    if (currentPct !== null) {
+      reasonsEn.push(`${currentPct}% marks`);
+      reasonsSi.push(`ලකුණු ${currentPct}%`);
+    } else {
+      reasonsEn.push('untested');
+      reasonsSi.push('පරීක්ෂා නොකළ');
+    }
+    if (!theoryDone) {
+      reasonsEn.push('theory pending');
+      reasonsSi.push('සිද්ධාන්ත ඉතිරි');
+    }
+    if (mistakeCount > 0) {
+      reasonsEn.push(`${mistakeCount} mistake${mistakeCount === 1 ? '' : 's'}`);
+      reasonsSi.push(`වැරදි ${mistakeCount}`);
+    }
+    if (directDueFsrs > 0) {
+      reasonsEn.push(`${directDueFsrs} FSRS due`);
+      reasonsSi.push(`FSRS ${directDueFsrs} ඉතිරි`);
+    } else if (isStale && daysSinceStudied !== null) {
+      reasonsEn.push(`${daysSinceStudied}d stale`);
+      reasonsSi.push(`දින ${daysSinceStudied} පැරණි`);
+    }
+    if (syllabusWeight >= 1.15) {
+      reasonsEn.push(`${syllabusWeight.toFixed(1)}× weight`);
+      reasonsSi.push(`${syllabusWeight.toFixed(1)}× බර`);
+    }
+
+    const whyEn = `${reasonsEn.join(' · ')} (~${Math.round(marksPerHour)} pts/hr)`;
+    const whySi = `${reasonsSi.join(' · ')} (පැයට ~${Math.round(marksPerHour)} ලකුණු)`;
+
+    return {
+      unitId: u.id,
+      code: u.code,
+      subject: u.subject,
+      title: u.title,
+      score,
+      marksPerHour,
+      syllabusWeight,
+      roomToImprove,
+      hoursNeeded,
+      currentPct,
+      dueFsrsCount,
+      mistakeCount,
+      daysSinceStudied,
+      isUntestedOrStale,
+      theoryDone,
+      whyEn,
+      whySi,
+    };
+  });
+
+  ranked.sort((a, b) => b.score - a.score || b.marksPerHour - a.marksPerHour || a.unitId.localeCompare(b.unitId));
+  if (highYieldOnly && ranked.length > 4) {
+    const keepCount = Math.max(3, Math.ceil(ranked.length * 0.55));
+    return ranked.slice(0, keepCount);
+  }
+  return ranked;
+}
+
+function estimateFixedOccupiedMinutesForWeekday(
+  dayKey: string,
+  track: TrackType,
+  db: WorklogDB
+): number {
+  const dow = parseDateKey(dayKey).getDay();
+  const bp = db.routineBlueprint;
+  if (!bp) {
+    return track === 'class' ? 420 : 90;
+  }
+  let busy = 0;
+  if (track === 'class' && bp.hasSchool && bp.schoolDays?.includes(dow)) {
+    busy += Math.max(0, (bp.schoolEndMin || 810) - (bp.schoolStartMin || 450));
+  }
+  for (const cls of bp.recurringClasses || []) {
+    if (cls.days?.includes(dow)) busy += Math.max(0, cls.durationMin || 0);
+  }
+  for (const ft of bp.freeTimes || []) {
+    if (ft.days?.includes(dow)) busy += Math.max(0, ft.durationMin || 0);
+  }
+  if (bp.bodyTraining?.enabled && bp.bodyTraining.style !== 'none' && bp.bodyTraining.days?.includes(dow)) {
+    busy += Math.max(0, bp.bodyTraining.durationMin || 0);
+  }
+  for (const hb of bp.hobbies || []) {
+    if (hb.days?.includes(dow)) busy += Math.max(0, hb.durationMin || 0);
+  }
+  return busy;
+}
+
+export function evaluateCoachFeasibility(
+  db: WorklogDB,
+  plan: PlanConfig,
+  overrideTargetDate?: string | null
+): FeasibilityReport {
+  const today = getTodayKey();
+  const targetDate = overrideTargetDate ?? getCoachTargetDate(db, plan);
+  const daysLeft = Math.max(1, targetDate ? diffDays(today, targetDate) : 60);
+
+  const ranked = rankTopicsByMarksPerHour(db, plan, { todayKey: today });
+  const activeCustomSubjects = (db.academicProfile?.customSubjects || []).length;
+  const curriculumHours =
+    ranked.length > 0
+      ? ranked.reduce((acc, r) => acc + r.hoursNeeded, 0)
+      : Math.max(12, activeCustomSubjects * 20);
+  const campaignPaperHours = (db.examCampaigns || []).reduce(
+    (acc, c) => acc + Math.max(0, c.targetPapers || 0) * 1.5,
+    0
+  );
+  const strengthGapHours = (db.strengthTargets || []).reduce((acc, st) => {
+    const gap = Math.max(0, st.targetValue - st.currentValue);
+    return acc + (gap > 0 ? 4 : 0);
+  }, 0);
+  const hoursNeeded = Number((curriculumHours + campaignPaperHours + strengthGapHours).toFixed(1));
+
+  // Sample 7-day cycle to compute available study hours up to deadline strictly within hard sleep floor
+  const minSleepMin = getMinSleepMinutes(db);
+  const prefCutoff = db.sleepCutoffMin ?? 1380;
+  let cycleAvailMin = 0;
+  let cycleHeadroomMin = 0;
+  const maxTrackableStudyMinPerDay = (track: TrackType) => (track === 'home' ? 540 : 360);
+
+  const sampleDays = Math.min(7, daysLeft);
+  for (let i = 0; i < sampleDays; i++) {
+    const dk = addDays(today, i);
+    const track = db.days?.[dk]?.track || inferTrackForDate(dk, db);
+    const wakeMin = getWakeMinForTrack(track, db);
+    const nextWake = getNextDayWakeMin(dk, db);
+    const hardCutoff = Math.min(prefCutoff, nextWake + 1440 - minSleepMin);
+    const rawWindow = Math.max(0, hardCutoff - wakeMin);
+    const busy = estimateFixedOccupiedMinutesForWeekday(dk, track, db);
+    const netRoomBeforeSleep = Math.max(0, Math.floor((rawWindow - busy) * 0.88));
+    const plannedCap = Math.min(netRoomBeforeSleep, maxTrackableStudyMinPerDay(track));
+    cycleAvailMin += plannedCap;
+    cycleHeadroomMin += Math.max(0, netRoomBeforeSleep - plannedCap);
+  }
+
+  const dailyAvailMin = cycleAvailMin / Math.max(1, sampleDays);
+  const dailyHeadroomMin = cycleHeadroomMin / Math.max(1, sampleDays);
+  const hoursAvailable = Number(((dailyAvailMin * daysLeft) / 60).toFixed(1));
+  const dailyAvailableAvgHours = Number((dailyAvailMin / 60).toFixed(1));
+  const headroomHoursBeforeSleep = Number(((dailyHeadroomMin * daysLeft) / 60).toFixed(1));
+  const loadRatio = Number((hoursNeeded / Math.max(0.5, hoursAvailable)).toFixed(2));
+
+  let status: FeasibilityStatus = 'on_track';
+  if (loadRatio > 1.05 || hoursAvailable <= 0.5) status = 'unrealistic';
+  else if (loadRatio > 0.85) status = 'at_risk';
+
+  const options: FeasibilityOption[] = [];
+  if (status !== 'on_track') {
+    const highYieldCutHours = Number((hoursNeeded * 0.55).toFixed(1));
+    options.push({
+      action: 'cut_scope_high_yield',
+      labelEn: `Cut scope to high-yield (~${highYieldCutHours}h)`,
+      labelSi: `ඉහළ ලකුණු ඒකක පමණක් තෝරන්න (~පැ ${highYieldCutHours})`,
+      detailEn: 'Focuses on top 55% syllabus topics ranked by marks gained per hour.',
+      detailSi: 'පැයකට වැඩිම ලකුණු ලැබෙන 55% ඒකකවලට සීමා කරයි.',
+    });
+
+    const neededDaysAtCurrentPace = Math.max(
+      daysLeft + 1,
+      Math.ceil((hoursNeeded * 1.05) / Math.max(0.5, dailyAvailableAvgHours || 1))
+    );
+    const suggestedDate = addDays(today, neededDaysAtCurrentPace);
+    options.push({
+      action: 'move_deadline',
+      labelEn: `Move target date to ${suggestedDate}`,
+      labelSi: `ඉලක්ක දිනය ${suggestedDate} දක්වා ගෙන යන්න`,
+      detailEn: `Adds ${neededDaysAtCurrentPace - daysLeft}d so daily load stays under your ${Number((minSleepMin / 60).toFixed(1))}h sleep floor.`,
+      detailSi: `නින්ද පැය ${Number((minSleepMin / 60).toFixed(1))} ආරක්ෂා කරමින් දින ${neededDaysAtCurrentPace - daysLeft} ක් එක් කරයි.`,
+      suggestedDate,
+    });
+
+    const shortfallHours = Math.max(0, hoursNeeded - hoursAvailable);
+    const extraDailyMin =
+      headroomHoursBeforeSleep > 0.5
+        ? Math.min(
+            Math.round((dailyHeadroomMin / 5)) * 5,
+            Math.max(15, Math.ceil(((shortfallHours * 60) / daysLeft) / 5) * 5)
+          )
+        : 0;
+    if (extraDailyMin >= 15) {
+      options.push({
+        action: 'add_hours_within_sleep',
+        labelEn: `Add +${extraDailyMin}m/day inside sleep cap`,
+        labelSi: `නින්ද සීමාව තුළ දිනකට +${extraDailyMin}මි එක් කරන්න`,
+        detailEn: 'Uses spare daytime gaps without crossing your sleep cutoff.',
+        detailSi: 'නින්ද සීමාව නොඉක්මවා දිවා ඉඩ භාවිතා කරයි.',
+        extraDailyMin,
+      });
+    }
+  }
+
+  const summaryEn =
+    status === 'on_track'
+      ? `On track: ${hoursNeeded}h needed vs ${hoursAvailable}h available before sleep limits (${daysLeft}d left).`
+      : status === 'at_risk'
+        ? `At risk: ${hoursNeeded}h needed for ${hoursAvailable}h available (${daysLeft}d left, ${Math.round(loadRatio * 100)}% load).`
+        : `Unrealistic before sleep floor: ${hoursNeeded}h needed, only ${hoursAvailable}h available in ${daysLeft}d.`;
+
+  const summarySi =
+    status === 'on_track'
+      ? `නිවැරදි මඟේ: නින්ද සීමාවට පෙර පැය ${hoursAvailable} ක් ඇත (අවශ්‍ය පැය ${hoursNeeded} · දින ${daysLeft}).`
+      : status === 'at_risk'
+        ? `අවදානම්: ඉතිරි දින ${daysLeft} තුළ පැය ${hoursAvailable} කට පැය ${hoursNeeded} ක් අවශ්‍යයි (${Math.round(loadRatio * 100)}%).`
+        : `නින්ද සීමාව තුළ කළ නොහැක: දින ${daysLeft} තුළ ඇත්තේ පැය ${hoursAvailable} ක් පමණි (අවශ්‍ය පැය ${hoursNeeded}).`;
+
+  return {
+    status,
+    daysLeft,
+    hoursNeeded,
+    hoursAvailable,
+    dailyAvailableAvgHours,
+    loadRatio,
+    headroomHoursBeforeSleep,
+    summaryEn,
+    summarySi,
+    options,
+  };
+}
+
+export function computeSubjectMarkProjections(
+  db: WorklogDB,
+  plan: PlanConfig
+): SubjectMarkForecast[] {
+  const today = getTodayKey();
+  const targetDate = getCoachTargetDate(db, plan);
+  const daysLeft = Math.max(1, targetDate ? diffDays(today, targetDate) : 60);
+  const sleepStats = computeSleepConsistency(db, today);
+  const feasibility = evaluateCoachFeasibility(db, plan, targetDate);
+
+  const rawSubjs =
+    db.academicProfile?.setupCompleted && db.academicProfile.subjects.length > 0
+      ? db.academicProfile.subjects.map((s) => (s === 'combined_maths' ? 'maths' : s))
+      : ['maths', 'physics', 'chemistry'];
+  const uniqueSubjs = Array.from(new Set(rawSubjs));
+  const perSubjectAvailHours = Number(
+    (feasibility.hoursAvailable / Math.max(1, uniqueSubjs.length)).toFixed(1)
+  );
+
+  // Adherence per subject family from past completed vs missed blocks
+  const adherenceBySubj = new Map<string, { done: number; missed: number }>();
+  for (const dayRec of Object.values(db.days || {})) {
+    for (const b of [...(dayRec.class || []), ...(dayRec.home || [])]) {
+      if (b.status !== 'completed' && b.status !== 'missed') continue;
+      if (b.cat === 'adaptive_buffer' || b.cat === 'free_time' || b.cat === 'hobby' || b.cat === 'vtaper' || b.cat === 'walk') continue;
+      const catSubj = plan.categories[b.cat]?.subj;
+      const key = (b.customSubject || catSubj || 'general').toLowerCase();
+      const cur = adherenceBySubj.get(key) || { done: 0, missed: 0 };
+      if (b.status === 'completed') cur.done += 1;
+      else cur.missed += 1;
+      adherenceBySubj.set(key, cur);
+    }
+  }
+
+  return uniqueSubjs.map((subj) => {
+    const subjLower = subj.toLowerCase();
+    const marksSamples: number[] = [];
+
+    // 1. unitMarks
+    for (const u of plan.units) {
+      if (u.subject !== subjLower) continue;
+      const st = calcUnitStats(db, u.id);
+      const tot = st.mt + st.st + st.etot;
+      if (tot > 0) marksSamples.push(Math.round(((st.mg + st.sg + st.eg) / tot) * 100));
+    }
+    // 2. paperAttempts
+    for (const pa of db.paperAttempts || []) {
+      const s = pa.subject.toLowerCase();
+      if ((s === subjLower || (subjLower === 'maths' && s.includes('math'))) && pa.totalMax > 0) {
+        marksSamples.push(Math.round((pa.totalGot / pa.totalMax) * 100));
+      }
+    }
+    // 3. mockExamResults
+    for (const mr of db.mockExamResults || []) {
+      const s = mr.subject.toLowerCase();
+      if (s === subjLower || (subjLower === 'maths' && s.includes('math'))) {
+        marksSamples.push(mr.pct);
+      }
+    }
+    // 4. termTests
+    for (const tt of db.termTests || []) {
+      const slot =
+        subjLower === 'maths'
+          ? tt.maths
+          : subjLower === 'physics'
+            ? tt.physics
+            : subjLower === 'chemistry'
+              ? tt.chemistry
+              : tt.customSubjects?.find((c) => c.name.toLowerCase() === subjLower);
+      if (slot && slot.total > 0) {
+        marksSamples.push(Math.round((slot.got / slot.total) * 100));
+      }
+    }
+    // 5. paperClasses
+    for (const pc of db.paperClasses || []) {
+      const s = (pc.customSubject || pc.subject).toLowerCase();
+      if (s === subjLower || (subjLower === 'maths' && s.includes('math'))) {
+        for (const e of pc.entries || []) {
+          if (e.total > 0) marksSamples.push(Math.round((e.got / e.total) * 100));
+        }
+      }
+    }
+
+    const sampleCount = marksSamples.length;
+    const currentPct =
+      sampleCount > 0
+        ? Math.round(marksSamples.reduce((a, b) => a + b, 0) / sampleCount)
+        : null;
+
+    const adh = adherenceBySubj.get(subjLower);
+    const adhTotal = adh ? adh.done + adh.missed : 0;
+    const adherencePct = adhTotal > 0 ? Math.round((adh!.done / adhTotal) * 100) : 72;
+    const sleepConsistencyPct = sleepStats.consistencyPct;
+
+    const unitRanks = rankTopicsByMarksPerHour(db, plan, {
+      subject:
+        subjLower === 'maths' || subjLower === 'physics' || subjLower === 'chemistry'
+          ? subjLower
+          : undefined,
+      todayKey: today,
+    });
+    const subjHoursNeeded =
+      unitRanks.length > 0
+        ? unitRanks.reduce((acc, r) => acc + r.hoursNeeded, 0)
+        : 24;
+
+    const coverageRatio = clamp(perSubjectAvailHours / Math.max(1, subjHoursNeeded), 0.1, 1.25);
+    const paceEfficiency = clamp(
+      0.42 + 0.38 * (adherencePct / 100) + 0.2 * (sleepConsistencyPct / 100),
+      0.35,
+      1.05
+    );
+    const basePct = currentPct ?? 45;
+    const roomToGrow = Math.max(0, 96 - basePct);
+    const expectedGain = Math.round(roomToGrow * clamp(coverageRatio * paceEfficiency * 0.7, 0, 0.88));
+    const projectedExpected = clamp(basePct + expectedGain, 0, 99);
+
+    const spread = sampleCount >= 6 ? 5 : sampleCount >= 2 ? 9 : 14;
+    const projectedLow = clamp(projectedExpected - spread, 0, projectedExpected);
+    const projectedHigh = clamp(projectedExpected + spread, projectedExpected, 100);
+
+    const targetPct = clamp(
+      Math.round(db.routineBlueprint?.subjectTargetMarks?.[subj] ?? db.routineBlueprint?.subjectTargetMarks?.[subjLower] ?? 75),
+      1,
+      100
+    );
+    const gapToTarget = targetPct - projectedExpected;
+    const confidence: SubjectMarkForecast['confidence'] =
+      sampleCount >= 6 ? 'solid' : sampleCount >= 2 ? 'moderate' : 'sparse';
+
+    const labelEn = getSubjectDisplayName(subj, db);
+    const labelSi =
+      subjLower === 'maths'
+        ? 'සංයුක්ත ගණිතය'
+        : subjLower === 'physics'
+          ? 'භෞතික විද්‍යාව'
+          : subjLower === 'chemistry'
+            ? 'රසායන විද්‍යාව'
+            : labelEn;
+
+    const noteEn =
+      confidence === 'sparse'
+        ? `Low data (${sampleCount} mark sample${sampleCount === 1 ? '' : 's'}): wide ±${spread}% range until more papers or unit marks are logged.`
+        : `${sampleCount} mark samples · ${adherencePct}% adherence · ${sleepConsistencyPct}% sleep consistency over ${daysLeft}d.`;
+    const noteSi =
+      confidence === 'sparse'
+        ? `දත්ත අඩුයි (ලකුණු නියැදි ${sampleCount}): තවත් ලකුණු සටහන් කරන තෙක් ±${spread}% පරාසයක් ඇත.`
+        : `ලකුණු නියැදි ${sampleCount} · සැසි අඛණ්ඩතාව ${adherencePct}% · නින්ද අඛණ්ඩතාව ${sleepConsistencyPct}% (දින ${daysLeft}).`;
+
+    return {
+      subject: subj,
+      labelEn,
+      labelSi,
+      currentPct,
+      targetPct,
+      projectedLow,
+      projectedHigh,
+      projectedExpected,
+      gapToTarget,
+      hoursAvailableToDeadline: perSubjectAvailHours,
+      adherencePct,
+      sleepConsistencyPct,
+      sampleCount,
+      confidence,
+      noteEn,
+      noteSi,
+    };
+  });
 }

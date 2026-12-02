@@ -166,7 +166,7 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
                     a.href = url;
                     a.download = `tantra-nous-db-${new Date().toISOString().slice(0, 10)}.json`;
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                   },
                   canExport: true,
                 },
@@ -179,7 +179,7 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
                   onExport: () => {
                     if (!plan) return;
                     const portablePlanExport = {
-                      schemaVersion: 2,
+                      schemaVersion: 3,
                       exportedAt: new Date().toISOString(),
                       plan,
                       ...(db.userProfile ? { userProfile: db.userProfile } : {}),
@@ -212,7 +212,7 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
                     a.href = url;
                     a.download = `tantra-nous-plan-${new Date().toISOString().slice(0, 10)}.json`;
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                   },
                   canExport: Boolean(plan),
                 },
@@ -232,7 +232,7 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
                     a.href = url;
                     a.download = `tantra-nous-syllabus-${new Date().toISOString().slice(0, 10)}.json`;
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                   },
                   canExport: Boolean(syllabusRaw || (plan?.units.length || 0) > 0),
                 },

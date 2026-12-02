@@ -46,12 +46,9 @@ export default defineConfig(() => {
       },
     },
     server: {
-      host: process.env.TANTRA_ALLOW_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
+      host: '0.0.0.0',
       port: 3000,
-      allowedHosts:
-        process.env.TANTRA_ALLOW_LAN === '1'
-          ? (true as const)
-          : ['localhost', '127.0.0.1'],
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -5,14 +5,22 @@ import {
   Copy,
   Cpu,
   Download,
+  MoonStar,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Target,
 } from 'lucide-react';
 import { useI18n } from '../hooks/useI18n.ts';
 import { focus } from '../commands/index.ts';
-import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
+import {
+  computeBehavioralAnalytics,
+  computeRunwayPlanForDb,
+  computeSleepConsistency,
+  computeSubjectMarkProjections,
+  evaluateCoachFeasibility,
+} from '../lib/studyEngine.ts';
 import {
   buildIcsCalendar,
   buildSignedAuditProof,
@@ -26,6 +34,22 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   const isSi = lang === 'si';
   const analytics = useMemo(
     () => computeBehavioralAnalytics(ctx.db, ctx.plan),
+    [ctx.db, ctx.plan]
+  );
+  const subjectForecasts = useMemo(
+    () => computeSubjectMarkProjections(ctx.db, ctx.plan),
+    [ctx.db, ctx.plan]
+  );
+  const feasibility = useMemo(
+    () => evaluateCoachFeasibility(ctx.db, ctx.plan),
+    [ctx.db, ctx.plan]
+  );
+  const sleepStats = useMemo(
+    () => computeSleepConsistency(ctx.db, ctx.selectedDate),
+    [ctx.db, ctx.selectedDate]
+  );
+  const runway = useMemo(
+    () => computeRunwayPlanForDb(ctx.db, ctx.plan),
     [ctx.db, ctx.plan]
   );
   const auditVerdict = useMemo(() => verifyAuditChain(ctx.db.auditChain), [ctx.db.auditChain]);
@@ -77,6 +101,127 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
   return (
     <div className="space-y-5">
+      {/* Transparent Mark Projection & Coach Readiness */}
+      <section className="glass-panel panel-card space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="section-heading">
+              <Target className="accent-text h-4 w-4 shrink-0" />
+              <span>
+                {isSi
+                  ? 'විභාග දින ලකුණු පුරෝකථනය සහ සූදානම'
+                  : 'Deadline Mark Forecast & Coach Readiness'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {isSi
+                ? 'වත්මන් ලකුණු, ඒකක කාර්ය සාධනය, නින්ද සීමාවට පෙර ඇති පැය ගණන සහ අඛණ්ඩතාව මත ගණනය කෙරේ.'
+                : 'Transparent math from current marks, topic performance, available hours before sleep limits, and adherence/sleep consistency.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={`rounded-lg px-2.5 py-1 font-semibold ${
+                feasibility.status === 'on_track'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : feasibility.status === 'at_risk'
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {isSi
+                ? feasibility.status === 'on_track'
+                  ? `නිවැරදි මඟේ · දින ${runway.daysLeft}`
+                  : feasibility.status === 'at_risk'
+                    ? `අවදානම් · දින ${runway.daysLeft}`
+                    : `නින්ද සීමාවට නොගැළපේ · දින ${runway.daysLeft}`
+                : `${
+                    feasibility.status === 'on_track'
+                      ? 'On Track'
+                      : feasibility.status === 'at_risk'
+                        ? 'At Risk'
+                        : 'Unrealistic'
+                  } · ${runway.daysLeft}d left`}
+            </span>
+            <span className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-slate-700 dark:text-slate-200">
+              <MoonStar className="h-3.5 w-3.5 text-sky-500" />
+              {isSi
+                ? `නින්ද ${sleepStats.consistencyPct}% (${sleepStats.minSleepHours}h+)`
+                : `Sleep ${sleepStats.consistencyPct}% (${sleepStats.minSleepHours}h floor)`}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {subjectForecasts.map((f) => {
+            const gapLabel =
+              f.gapToTarget > 0
+                ? isSi
+                  ? `ඉලක්කයට -${f.gapToTarget}% අඩුයි`
+                  : `-${f.gapToTarget}% gap to ${f.targetPct}%`
+                : isSi
+                  ? `ඉලක්කයට +${Math.abs(f.gapToTarget)}%`
+                  : `+${Math.abs(f.gapToTarget)}% above ${f.targetPct}%`;
+            return (
+              <div key={f.subject} className="glass-subtle rounded-xl p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {isSi ? f.labelSi : f.labelEn}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    {isSi ? `ඉලක්කය ${f.targetPct}%` : `Target ${f.targetPct}%`}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isSi ? 'පුරෝකථන පරාසය' : 'Projected Range'}
+                    </div>
+                    <div className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                      {f.projectedLow}% – {f.projectedHigh}%
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isSi ? 'වත්මන්' : 'Current'}
+                    </div>
+                    <div className="font-mono text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                      {f.currentPct !== null ? `${f.currentPct}%` : isSi ? 'දත්ත නැත' : 'No marks'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                  <span
+                    className={`font-semibold ${
+                      f.gapToTarget > 0
+                        ? 'text-amber-600 dark:text-amber-300'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {gapLabel}
+                  </span>
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                    {f.hoursAvailableToDeadline}h · {f.adherencePct}% adh
+                  </span>
+                </div>
+
+                <div
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
+                    f.confidence === 'sparse'
+                      ? 'bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                      : 'bg-slate-900/[0.04] text-slate-600 dark:bg-white/[0.04] dark:text-slate-300'
+                  }`}
+                >
+                  {isSi ? f.noteSi : f.noteEn}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Live Cognitive State Estimator & Closed-Loop Auto-Pilot */}
       <section className="glass-panel panel-card">
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -348,7 +348,15 @@ async function startServer() {
     if (req.method !== 'GET' && req.headers.origin) {
       try {
         const originHost = new URL(String(req.headers.origin)).host.toLowerCase();
-        if (!hostHeader || originHost !== hostHeader) {
+        const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+          .split(',')[0]
+          .trim()
+          .toLowerCase();
+        const allowedHosts = new Set([hostHeader, forwardedHost].filter(Boolean));
+        const isProxyOrigin =
+          !isLoopbackBind &&
+          (originHost.endsWith('.run.app') || originHost.endsWith('.aistudio.google.com'));
+        if (!isProxyOrigin && (!hostHeader || !allowedHosts.has(originHost))) {
           res.status(403).json({ error: 'Forbidden: Origin host does not match Host header' });
           return;
         }
@@ -376,7 +384,7 @@ async function startServer() {
     const scriptInline = isProd ? '' : "'unsafe-inline' ";
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptInline}https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' wss: ws: https://storage.googleapis.com https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://*.huggingface.co; frame-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'self' blob:; base-uri 'self';`
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptInline}https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' wss: ws: https://storage.googleapis.com https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://*.huggingface.co; frame-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'self' blob:; base-uri 'self';`
     );
     next();
   });
@@ -891,7 +899,7 @@ async function startServer() {
     createdAt: number;
     lastActiveAt: number;
     host: WebSocket | null;
-    viewers: Set<WebSocket>;
+    viewers: Map<string, WebSocket>;
     agent: WebSocket | null;
     agentArmed: boolean;
     agentDryRun: boolean;
@@ -902,6 +910,15 @@ async function startServer() {
   const MAX_PORTAL_ROOMS = 64;
   const portalRooms = new Map<string, PortalRoom>();
   const portalCreateRateLimit = createSlidingWindowRateLimiter(20, 60_000);
+
+  const safeWsSend = (ws: WebSocket | null | undefined, payload: string) => {
+    if (!ws || ws.readyState !== 1) return;
+    try {
+      ws.send(payload);
+    } catch {
+      // Ignore send errors on closing sockets
+    }
+  };
 
   const timingSafeTokenMatch = (candidate: string, expected: string): boolean => {
     const a = Buffer.from(candidate, 'utf8');
@@ -917,7 +934,7 @@ async function startServer() {
         try {
           room.host?.close(4000, 'Session expired');
           room.agent?.close(4000, 'Session expired');
-          for (const v of room.viewers) v.close(4000, 'Session expired');
+          for (const v of room.viewers.values()) v.close(4000, 'Session expired');
         } catch {
           // Ignore close cleanup errors
         }
@@ -927,19 +944,24 @@ async function startServer() {
   };
 
   const broadcastPortalPeerState = (room: PortalRoom) => {
+    const activeViewerIds: string[] = [];
+    for (const [viewerId, v] of room.viewers.entries()) {
+      if (v.readyState === 1) activeViewerIds.push(viewerId);
+    }
     const state: PortalPeerState = {
       roomId: room.id,
       hostConnected: Boolean(room.host && room.host.readyState === 1),
-      viewerCount: Array.from(room.viewers).filter((v) => v.readyState === 1).length,
+      viewerCount: activeViewerIds.length,
+      viewerIds: activeViewerIds,
       agentConnected: Boolean(room.agent && room.agent.readyState === 1),
       agentArmed: Boolean(room.agent && room.agent.readyState === 1 && room.agentArmed),
       agentPlatform: room.agentPlatform,
       agentDryRun: room.agentDryRun,
     };
     const msg = JSON.stringify({ type: 'peer_state', state });
-    if (room.host?.readyState === 1) room.host.send(msg);
-    for (const v of room.viewers) {
-      if (v.readyState === 1) v.send(msg);
+    safeWsSend(room.host, msg);
+    for (const v of room.viewers.values()) {
+      safeWsSend(v, msg);
     }
   };
 
@@ -965,7 +987,7 @@ async function startServer() {
       createdAt: now,
       lastActiveAt: now,
       host: null,
-      viewers: new Set(),
+      viewers: new Map(),
       agent: null,
       agentArmed: false,
       agentDryRun: true,
@@ -1213,7 +1235,18 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const portalWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 
+  httpServer.on('error', (err) => {
+    console.error('[http] server error:', err);
+  });
+
+  portalWss.on('error', (err) => {
+    console.error('[ws/portal] server error:', err);
+  });
+
   httpServer.on('upgrade', (req, socket, head) => {
+    socket.on('error', (err) => {
+      console.warn('[ws/portal] upgrade socket error:', err?.message || err);
+    });
     try {
       const reqUrl = new URL(req.url || '/', 'http://localhost');
       if (reqUrl.pathname !== '/ws/portal') {
@@ -1230,14 +1263,24 @@ async function startServer() {
   portalWss.on('connection', (ws) => {
     let authedRoom: PortalRoom | null = null;
     let authedRole: PortalRole | null = null;
+    let authedViewerId: string | null = null;
     let eventsInWindow = 0;
     let windowStart = Date.now();
 
     const authTimeout = setTimeout(() => {
       if (!authedRoom) {
-        ws.close(4001, 'Auth timeout');
+        try {
+          ws.close(4001, 'Auth timeout');
+        } catch {
+          // Ignore close failure
+        }
       }
     }, 5000);
+
+    ws.on('error', (err) => {
+      clearTimeout(authTimeout);
+      console.warn('[ws/portal] client socket error:', err?.message || err);
+    });
 
     ws.on('message', (rawBuf) => {
       const now = Date.now();
@@ -1305,10 +1348,19 @@ async function startServer() {
             ws.close(4008, 'Viewer limit reached');
             return;
           }
-          room.viewers.add(ws);
+          authedViewerId = `v_${crypto.randomBytes(4).toString('hex')}`;
+          room.viewers.set(authedViewerId, ws);
         }
 
-        ws.send(JSON.stringify({ type: 'auth_ok', roomId: room.id, role }));
+        safeWsSend(
+          ws,
+          JSON.stringify({
+            type: 'auth_ok',
+            roomId: room.id,
+            role,
+            ...(authedViewerId ? { viewerId: authedViewerId } : {}),
+          })
+        );
         broadcastPortalPeerState(room);
         return;
       }
@@ -1317,7 +1369,7 @@ async function startServer() {
       const msgType = String(msg.type || '');
 
       if (msgType === 'ping') {
-        ws.send(JSON.stringify({ type: 'pong', ts: now }));
+        safeWsSend(ws, JSON.stringify({ type: 'pong', ts: now }));
         return;
       }
 
@@ -1325,25 +1377,39 @@ async function startServer() {
         (msgType === 'rtc_offer' || msgType === 'rtc_answer' || msgType === 'rtc_ice') &&
         (authedRole === 'host' || authedRole === 'viewer')
       ) {
-        const relay = JSON.stringify({
-          type: msgType,
-          from: authedRole,
-          payload: msg.payload ?? null,
-        });
         if (authedRole === 'host') {
-          for (const v of authedRoom.viewers) {
-            if (v.readyState === 1) v.send(relay);
+          const targetViewerId =
+            typeof msg.targetViewerId === 'string' ? msg.targetViewerId.trim() : '';
+          const relay = JSON.stringify({
+            type: msgType,
+            from: authedRole,
+            ...(targetViewerId ? { targetViewerId } : {}),
+            payload: msg.payload ?? null,
+          });
+          if (targetViewerId) {
+            safeWsSend(authedRoom.viewers.get(targetViewerId), relay);
+          } else {
+            for (const v of authedRoom.viewers.values()) {
+              safeWsSend(v, relay);
+            }
           }
-        } else if (authedRoom.host?.readyState === 1) {
-          authedRoom.host.send(relay);
+        } else {
+          const relay = JSON.stringify({
+            type: msgType,
+            from: authedRole,
+            ...(authedViewerId ? { viewerId: authedViewerId } : {}),
+            payload: msg.payload ?? null,
+          });
+          safeWsSend(authedRoom.host, relay);
         }
         return;
       }
 
       if (msgType === 'agent_arm' && authedRole === 'host') {
-        if (authedRoom.agent?.readyState === 1) {
-          authedRoom.agent.send(JSON.stringify({ type: 'agent_arm', armed: Boolean(msg.armed) }));
-        }
+        safeWsSend(
+          authedRoom.agent,
+          JSON.stringify({ type: 'agent_arm', armed: Boolean(msg.armed) })
+        );
         return;
       }
 
@@ -1365,12 +1431,10 @@ async function startServer() {
           from: authedRole,
           event: safeEvt,
         });
-        if (authedRoom.agent?.readyState === 1) {
-          authedRoom.agent.send(payload);
-        }
+        safeWsSend(authedRoom.agent, payload);
         // Echo sanitized event to host telemetry so host sees incoming viewer interactions
-        if (authedRole === 'viewer' && authedRoom.host?.readyState === 1) {
-          authedRoom.host.send(payload);
+        if (authedRole === 'viewer') {
+          safeWsSend(authedRoom.host, payload);
         }
       }
     });
@@ -1383,8 +1447,8 @@ async function startServer() {
       } else if (authedRole === 'agent' && authedRoom.agent === ws) {
         authedRoom.agent = null;
         authedRoom.agentArmed = false;
-      } else if (authedRole === 'viewer') {
-        authedRoom.viewers.delete(ws);
+      } else if (authedRole === 'viewer' && authedViewerId) {
+        authedRoom.viewers.delete(authedViewerId);
       }
       broadcastPortalPeerState(authedRoom);
     });

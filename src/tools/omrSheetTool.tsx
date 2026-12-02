@@ -333,8 +333,8 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
       }
     }
 
-    ctx.mutateDb((draft) =>
-      practice.recordOmrSubmission(draft, { record, newMistakes, newSamples })
+    ctx.mutateDb((draft, p) =>
+      practice.recordOmrSubmission(draft, { record, newMistakes, newSamples }, p)
     );
 
     setTimerRunning(false);

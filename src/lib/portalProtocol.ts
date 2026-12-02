@@ -38,6 +38,7 @@ export interface PortalPeerState {
   roomId: string;
   hostConnected: boolean;
   viewerCount: number;
+  viewerIds?: string[];
   agentConnected: boolean;
   agentArmed: boolean;
   agentPlatform?: string;

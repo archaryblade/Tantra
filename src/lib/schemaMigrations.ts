@@ -1,6 +1,6 @@
 import type { WorklogDB } from '../types.ts';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export interface Migration {
   from: number;
@@ -8,7 +8,37 @@ export interface Migration {
   run: (raw: Record<string, unknown>) => Record<string, unknown>;
 }
 
-export const MIGRATIONS: Migration[] = [];
+export const MIGRATIONS: Migration[] = [
+  {
+    from: 1,
+    to: 2,
+    run: (raw) => ({
+      ...raw,
+      sleepCutoffMin:
+        typeof raw.sleepCutoffMin === 'number' && Number.isFinite(raw.sleepCutoffMin)
+          ? raw.sleepCutoffMin
+          : 1380,
+    }),
+  },
+  {
+    from: 2,
+    to: 3,
+    run: (raw) => {
+      const bp =
+        raw.routineBlueprint && typeof raw.routineBlueprint === 'object'
+          ? { ...(raw.routineBlueprint as Record<string, unknown>) }
+          : undefined;
+      if (bp && bp.minSleepHours === undefined) {
+        bp.minSleepHours = typeof raw.minSleepHours === 'number' ? raw.minSleepHours : 7;
+      }
+      return {
+        ...raw,
+        minSleepHours: typeof raw.minSleepHours === 'number' ? raw.minSleepHours : 7,
+        ...(bp ? { routineBlueprint: bp } : {}),
+      };
+    },
+  },
+];
 
 export class FutureSchemaVersionError extends Error {
   readonly foundVersion: number;

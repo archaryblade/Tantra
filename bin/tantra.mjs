@@ -169,7 +169,6 @@ function parseArgs(argv) {
 async function handleStart(flags) {
   const projectDir = resolveProjectDir(flags.dir);
   const port = Number(flags.port || process.env.PORT || 3000);
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const scriptName = flags.prod ? 'start' : 'dev';
 
   if (await checkHealth(port)) {
@@ -186,16 +185,23 @@ async function handleStart(flags) {
     ...(flags.lan ? { TANTRA_ALLOW_LAN: '1' } : {}),
   };
   const npmArgs = ['run', scriptName, ...(flags.lan ? ['--', '--lan'] : [])];
+  const spawnCmd = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm';
+  const spawnArgs = process.platform === 'win32' ? ['/d', '/c', 'npm.cmd', ...npmArgs] : npmArgs;
 
   if (flags.bg) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const outFd = fs.openSync(LOG_FILE, 'w');
-    const child = spawn(npmCmd, npmArgs, {
-      cwd: projectDir,
-      env,
-      detached: true,
-      stdio: ['ignore', outFd, outFd],
-    });
+    let child;
+    try {
+      child = spawn(spawnCmd, spawnArgs, {
+        cwd: projectDir,
+        env,
+        detached: true,
+        stdio: ['ignore', outFd, outFd],
+      });
+    } finally {
+      fs.closeSync(outFd);
+    }
     fs.writeFileSync(PID_FILE, `${child.pid}\n`, 'utf-8');
     child.unref();
 
@@ -214,7 +220,7 @@ async function handleStart(flags) {
   }
 
   console.log(`Starting Tantra Nous in ${projectDir} -> npm run ${scriptName} (port ${port})`);
-  const child = spawn(npmCmd, npmArgs, {
+  const child = spawn(spawnCmd, spawnArgs, {
     cwd: projectDir,
     env,
     stdio: 'inherit',

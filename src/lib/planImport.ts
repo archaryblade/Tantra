@@ -337,7 +337,7 @@ export function createBlankPlanConfig(): PlanConfig {
 
 export function createEmptyWorklogDb(): WorklogDB {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     days: {},
     theoryUnits: {},
     lessonChecks: {},

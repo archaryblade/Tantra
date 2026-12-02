@@ -161,8 +161,8 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       }
 
       // Persist result + mistakes synchronously before signing audit entry
-      ctx.mutateDb((draft) =>
-        practice.recordMockExamResult(draft, { result, newConfSamples, missedEntries })
+      ctx.mutateDb((draft, p) =>
+        practice.recordMockExamResult(draft, { result, newConfSamples, missedEntries }, p)
       );
 
       void appendSignedAuditEntry(

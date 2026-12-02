@@ -9,8 +9,10 @@ import type {
   MockExamSet,
   OmrAttemptRecord,
   PaperAttemptRecord,
+  PlanConfig,
   WorklogDB,
 } from '../types.ts';
+import { replanFromToday } from '../lib/scheduler.ts';
 import { nowMs } from '../lib/time.ts';
 
 export function recordPracticeAttempt(
@@ -88,8 +90,13 @@ export function clearMistakeNotebook(draft: WorklogDB): void {
   draft.mistakeNotebook = [];
 }
 
-export function logPaperHubAttempt(draft: WorklogDB, args: { attempt: PaperAttemptRecord }): void {
+export function logPaperHubAttempt(
+  draft: WorklogDB,
+  args: { attempt: PaperAttemptRecord },
+  plan?: PlanConfig
+): void {
   draft.paperAttempts = [args.attempt, ...(draft.paperAttempts || [])].slice(0, 120);
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function logPaperHubMistake(draft: WorklogDB, args: { entry: MistakeEntry }): void {
@@ -102,7 +109,8 @@ export function recordOmrSubmission(
     record: OmrAttemptRecord;
     newMistakes: MistakeEntry[];
     newSamples: ConfidenceSample[];
-  }
+  },
+  plan?: PlanConfig
 ): void {
   draft.omrAttempts = [args.record, ...(draft.omrAttempts || [])].slice(0, 120);
   if (args.newMistakes.length > 0) {
@@ -111,6 +119,7 @@ export function recordOmrSubmission(
   if (args.newSamples.length > 0) {
     draft.confidenceSamples = [...(draft.confidenceSamples || []), ...args.newSamples].slice(-300);
   }
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function toggleFormulaPin(draft: WorklogDB, args: { card: FormulaCard }): void {
@@ -139,7 +148,8 @@ export function recordMockExamResult(
     result: MockExamResult;
     newConfSamples: ConfidenceSample[];
     missedEntries: MistakeEntry[];
-  }
+  },
+  plan?: PlanConfig
 ): void {
   draft.mockExamResults = [args.result, ...(draft.mockExamResults || [])].slice(0, 100);
   if (args.newConfSamples.length > 0) {
@@ -151,6 +161,7 @@ export function recordMockExamResult(
   if (args.missedEntries.length > 0) {
     draft.mistakeNotebook = [...args.missedEntries, ...(draft.mistakeNotebook || [])].slice(0, 150);
   }
+  if (plan) replanFromToday(draft, plan, 'mark_logged');
 }
 
 export function addMockExamSet(

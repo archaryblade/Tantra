@@ -6,23 +6,30 @@ import {
   BookCheck,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Coffee,
   Download,
+  Dumbbell,
   FileSpreadsheet,
   GraduationCap,
   GripVertical,
   ListChecks,
   Lock,
+  MoonStar,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   SkipForward,
+  Target,
   Trash2,
+  TrendingUp,
+  Undo2,
   Unlock,
   Volume2,
   VolumeX,
@@ -42,10 +49,12 @@ import type { WizardFlow } from './GuidedTaskWizard.tsx';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import type {
   DailyPaperSections,
+  FeasibilityOption,
   FocusMode,
   IntensityMode,
   PaperSectionLog,
   PlanConfig,
+  RunwayWeights,
   ScheduleBlock,
   TrackType,
   UiAppearanceSettings,
@@ -74,11 +83,15 @@ import {
 } from '../lib/time.ts';
 import {
   computeAdaptiveInsights,
+  computeRunwayPlanForDb,
+  computeSleepConsistency,
+  evaluateCoachFeasibility,
   getCategoryLabel,
   getConfiguredPaperYears,
   getSubjectDisplayName,
   getTrainingShortLabel,
   isTrainingEnabled,
+  normalizeRunwayWeights,
 } from '../lib/studyEngine.ts';
 import {
   canonicalizeSubjectName,
@@ -152,6 +165,30 @@ interface PlannerViewProps {
   onReorderToSlot: (blockId: string, targetFullIndex: number) => void;
   onSetSleepCutoff: (min: number) => void;
   onExportIcs: () => void;
+  onUpdateCoachGoals?: (args: {
+    targetExamDate?: string;
+    subjectTargetMarks?: Record<string, number>;
+    runwayWeights?: Partial<RunwayWeights>;
+    minSleepHours?: number;
+    highYieldOnly?: boolean;
+  }) => void;
+  onAddStrengthTarget?: (args: {
+    name: string;
+    unit: string;
+    currentValue: number;
+    targetValue: number;
+    targetDate: string;
+  }) => void;
+  onLogStrengthProgress?: (targetId: string, value: number) => void;
+  onDeleteStrengthTarget?: (targetId: string) => void;
+  onLogSleepNight?: (bedtimeMin: number, dayKey?: string) => void;
+  onRunWeeklyReview?: () => void;
+  onApplyFeasibilityFix?: (opt: {
+    action: FeasibilityOption['action'];
+    suggestedDate?: string;
+    extraDailyMin?: number;
+  }) => void;
+  onUndoCoachReplan?: () => void;
 }
 
 const DEFAULT_PAPER_SECTIONS: DailyPaperSections = {
@@ -428,6 +465,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onReorderToSlot,
   onSetSleepCutoff,
   onExportIcs,
+  onUpdateCoachGoals,
+  onAddStrengthTarget,
+  onLogStrengthProgress,
+  onDeleteStrengthTarget,
+  onLogSleepNight,
+  onRunWeeklyReview,
+  onApplyFeasibilityFix,
+  onUndoCoachReplan,
 }) => {
   const { lang } = useI18n();
   const isSi = lang === 'si';
@@ -441,6 +486,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [previewIds, setPreviewIds] = useState<string[] | null>(null);
   const [showBreakPicker, setShowBreakPicker] = useState(false);
   const [customBreakMin, setCustomBreakMin] = useState(15);
+  const [showCoachPanel, setShowCoachPanel] = useState(true);
+  const [showAddStrength, setShowAddStrength] = useState(false);
+  const [strengthTitle, setStrengthTitle] = useState('');
+  const [strengthUnit, setStrengthUnit] = useState('kg');
+  const [strengthCurrent, setStrengthCurrent] = useState('0');
+  const [strengthGoal, setStrengthGoal] = useState('10');
+  const [strengthTargetDate, setStrengthTargetDate] = useState(() => addDays(getTodayKey(), 60));
+  const [strengthInputMap, setStrengthInputMap] = useState<Record<string, string>>({});
+  const [weightDraft, setWeightDraft] = useState<RunwayWeights>(() =>
+    normalizeRunwayWeights(db.routineBlueprint?.runwayWeights)
+  );
   const [breakPopoverPos, setBreakPopoverPos] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
@@ -448,6 +504,15 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const breakPickerRef = useRef<HTMLDivElement | null>(null);
   const breakBtnRef = useRef<HTMLButtonElement | null>(null);
   const breakPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setWeightDraft(normalizeRunwayWeights(db.routineBlueprint?.runwayWeights));
+  }, [
+    db.routineBlueprint?.runwayWeights?.learn,
+    db.routineBlueprint?.runwayWeights?.practice,
+    db.routineBlueprint?.runwayWeights?.simulation,
+    db.routineBlueprint?.runwayWeights?.taper,
+  ]);
 
   useEffect(() => {
     if (!showBreakPicker) return;
@@ -534,6 +599,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const isTraditionalPaperTrack = eduLevel === 'al' || eduLevel === 'ol';
   const adaptiveInsights = useMemo(() => computeAdaptiveInsights(db, plan, lang), [db, plan, lang]);
   const behavioralInsights = useMemo(() => computeBehavioralAnalytics(db, plan), [db, plan]);
+  const runway = useMemo(() => computeRunwayPlanForDb(db, plan), [db, plan]);
+  const feasibility = useMemo(() => evaluateCoachFeasibility(db, plan), [db, plan]);
+  const sleepStats = useMemo(() => computeSleepConsistency(db, today), [db, today]);
+  const topicWhyByUnit = useMemo(
+    () => new Map((adaptiveInsights.topicRanks || []).map((t) => [t.unitId, t])),
+    [adaptiveInsights.topicRanks]
+  );
   const levelShortLabel = !hasSetup
     ? isSi ? 'සැකසුම අවශ්‍යයි' : 'Setup Required'
     : eduLevel === 'ol'
@@ -1130,6 +1202,40 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         )}
       </section>
 
+      {/* 1-Line Coach Replan Banner with Undo */}
+      {db.lastCoachReplan && !db.lastCoachReplan.undone && (
+        <section className="glass-panel flex flex-col gap-2.5 rounded-2xl border border-indigo-500/35 bg-indigo-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-2.5 text-xs font-medium text-slate-900 dark:text-slate-100">
+            <RefreshCw className="accent-text h-4 w-4 shrink-0" />
+            <span className="truncate" title={isSi ? db.lastCoachReplan.reasonSi : db.lastCoachReplan.reasonEn}>
+              {isSi ? db.lastCoachReplan.reasonSi : db.lastCoachReplan.reasonEn}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onUndoCoachReplan && (
+              <button
+                type="button"
+                onClick={onUndoCoachReplan}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white dark:border-white/15 dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/20 whitespace-nowrap"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                {isSi ? 'ආපසු ගන්න' : 'Undo'}
+              </button>
+            )}
+            {onRunWeeklyReview && (
+              <button
+                type="button"
+                onClick={onRunWeeklyReview}
+                className="accent-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+              >
+                <TrendingUp className="h-3.5 w-3.5" />
+                {isSi ? 'සතිපතා සමාලෝචනය' : 'Weekly Review'}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Active Exam Campaigns */}
       {activeCampaigns.length > 0 && (
         <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -1172,6 +1278,489 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           })}
         </section>
       )}
+
+      {/* Timeline Coach: Runway, Feasibility, Subject Targets, Sleep Floor & Strength Targets */}
+      <section className="glass-panel rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Target className="accent-text h-4 w-4 shrink-0" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isSi ? 'කාලරාමු සහ කාර්යසාධන පුහුණුකරු' : 'Timeline & Performance Coach'}
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                    feasibility.status === 'on_track'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : feasibility.status === 'at_risk'
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {feasibility.status === 'on_track'
+                    ? isSi ? 'නිවැරදි මඟේ' : 'On Track'
+                    : feasibility.status === 'at_risk'
+                      ? isSi ? 'අවදානම්' : 'At Risk'
+                      : isSi ? 'අසාධ්‍යයි / ඉඩ මදි' : 'Unrealistic'}
+                </span>
+                {runway.triageHighYield && (
+                  <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    {isSi ? 'ඉහළ ලකුණු ප්‍රමුඛතාව' : 'High-Yield Triage'}
+                  </span>
+                )}
+              </div>
+              <p className="muted-xs mt-0.5 truncate">
+                {isSi ? runway.summarySi : runway.summaryEn}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onRunWeeklyReview && (
+              <button
+                type="button"
+                onClick={onRunWeeklyReview}
+                className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200 whitespace-nowrap"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {isSi ? 'සතිපතා සමාලෝචනය' : 'Weekly Review'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCoachPanel((v) => !v)}
+              className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200 whitespace-nowrap"
+            >
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showCoachPanel ? 'rotate-180' : ''}`} />
+              {showCoachPanel ? (isSi ? 'හකුළන්න' : 'Hide Coach') : (isSi ? 'පෙන්වන්න' : 'Show Coach')}
+            </button>
+          </div>
+        </div>
+
+        {showCoachPanel && (
+          <div className="mt-4 space-y-4 border-t border-slate-200/60 pt-4 dark:border-white/10">
+            {/* Row 1: Target Exam Date + Runway Phases Bar + Editable Weights */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="space-y-2 lg:col-span-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {isSi ? 'ප්‍රධාන විභාග / අවසන් දිනය' : 'Target Exam / Goal Date'}
+                  </label>
+                  <input
+                    type="date"
+                    value={runway.targetDate || targetDateForCountdown || ''}
+                    min={today}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && onUpdateCoachGoals) {
+                        onUpdateCoachGoals({ targetExamDate: val });
+                      }
+                    }}
+                    aria-label={isSi ? 'ප්‍රධාන ඉලක්ක දිනය' : 'Target Goal Date'}
+                    className="rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                  />
+                </div>
+
+                {/* Proportional Runway Bar */}
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-white/10">
+                  {runway.phases.map((ph) => {
+                    if (ph.days <= 0) return null;
+                    const colorClass =
+                      ph.id === 'learn'
+                        ? 'bg-sky-500'
+                        : ph.id === 'practice'
+                          ? 'bg-amber-500'
+                          : ph.id === 'simulation'
+                            ? 'bg-violet-500'
+                            : 'bg-emerald-500';
+                    const widthPct = Math.max(4, Math.round((ph.days / Math.max(1, runway.daysLeft)) * 100));
+                    return (
+                      <div
+                        key={ph.id}
+                        style={{ width: `${widthPct}%` }}
+                        className={`${colorClass} h-full transition-all`}
+                        title={`${ph.id}: ${ph.days}d (${ph.pct}%)`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+                  {runway.phases.map((ph) => {
+                    const label =
+                      ph.id === 'learn'
+                        ? isSi ? 'ඉගෙනුම' : 'Learn'
+                        : ph.id === 'practice'
+                          ? isSi ? 'දුර්වල පුහුණු' : 'Weak Practice'
+                          : ph.id === 'simulation'
+                            ? isSi ? 'විභාග අනුකරණ' : 'Exam Sim'
+                            : isSi ? 'ලිහිල්' : 'Taper';
+                    const dotColor =
+                      ph.id === 'learn'
+                        ? 'bg-sky-500'
+                        : ph.id === 'practice'
+                          ? 'bg-amber-500'
+                          : ph.id === 'simulation'
+                            ? 'bg-violet-500'
+                            : 'bg-emerald-500';
+                    return (
+                      <span key={ph.id} className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <span className={`h-2 w-2 rounded-full ${dotColor}`} />
+                        {label}: {ph.days}{isSi ? 'දි' : 'd'}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Adjustable Runway % Weights + High-Yield Scope Toggle */}
+              <div className="space-y-2 lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {isSi ? 'අදියර අනුපාත % (ඉගෙනුම / පුහුණුව / අනුකරණ / ලිහිල්)' : 'Phase Split % (Learn / Practice / Sim / Taper)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCoachGoals?.({
+                        highYieldOnly: !db.routineBlueprint?.highYieldOnly,
+                      })
+                    }
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      db.routineBlueprint?.highYieldOnly
+                        ? 'bg-amber-600 text-white'
+                        : 'glass-subtle text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {db.routineBlueprint?.highYieldOnly
+                      ? isSi ? 'ඉහළ ලකුණු ඒකක පමණි: සක්‍රීයයි' : 'High-Yield Filter: ON'
+                      : isSi ? 'සියලු ඒකක ඇතුළත්' : 'Scope: All Syllabus'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      ['learn', isSi ? 'ඉගෙනුම' : 'Learn'],
+                      ['practice', isSi ? 'පුහුණුව' : 'Practice'],
+                      ['simulation', isSi ? 'අනුකරණ' : 'Sim'],
+                      ['taper', isSi ? 'ලිහිල්' : 'Taper'],
+                    ] as Array<[keyof RunwayWeights, string]>
+                  ).map(([k, lbl]) => (
+                    <label key={k} className="glass-subtle inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs">
+                      <span className="text-slate-600 dark:text-slate-300">{lbl}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={weightDraft[k]}
+                        onChange={(e) =>
+                          setWeightDraft((prev) => ({
+                            ...prev,
+                            [k]: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-12 bg-transparent text-right font-mono text-xs font-semibold text-slate-900 focus:outline-none dark:text-slate-100"
+                      />
+                      <span className="muted-xs">%</span>
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const norm = normalizeRunwayWeights(weightDraft);
+                      setWeightDraft(norm);
+                      onUpdateCoachGoals?.({ runwayWeights: norm });
+                    }}
+                    className="accent-btn rounded-lg px-2.5 py-1 text-xs font-semibold text-white whitespace-nowrap"
+                  >
+                    {isSi ? 'යොදන්න' : 'Apply Split'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Feasibility Check & Plain Recovery Options */}
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 ${
+                feasibility.status === 'on_track'
+                  ? 'border-emerald-500/30 bg-emerald-500/10'
+                  : feasibility.status === 'at_risk'
+                    ? 'border-amber-500/35 bg-amber-500/10'
+                    : 'border-rose-500/40 bg-rose-500/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
+                  {feasibility.status === 'on_track' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-rose-400" />
+                  )}
+                  <span>{isSi ? feasibility.summarySi : feasibility.summaryEn}</span>
+                </div>
+                <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                  {isSi
+                    ? `දිනක සාමාන්‍යය: පැ ${feasibility.dailyAvailableAvgHours} / අවශ්‍ය පැ ${feasibility.hoursNeeded}`
+                    : `Avg ${feasibility.dailyAvailableAvgHours}h/day · ${Math.round(feasibility.loadRatio * 100)}% load`}
+                </span>
+              </div>
+              {feasibility.options.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {feasibility.options.map((opt) => (
+                    <button
+                      key={opt.action}
+                      type="button"
+                      onClick={() => onApplyFeasibilityFix?.(opt)}
+                      title={isSi ? opt.detailSi : opt.detailEn}
+                      className="rounded-lg border border-slate-300/70 bg-white/85 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-white dark:border-white/15 dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/20"
+                    >
+                      {isSi ? opt.labelSi : opt.labelEn}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Row 3: Subject Target Marks + Sleep Floor Consistency + Strength Targets */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {/* Subject Target Marks */}
+              <div className="glass-subtle rounded-xl p-3 space-y-2">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {isSi ? 'විෂය ඉලක්ක ලකුණු %' : 'Target Marks % per Subject'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {allActiveSubjs.map((subj) => {
+                    const currTarget =
+                      db.routineBlueprint?.subjectTargetMarks?.[subj] ?? 80;
+                    const subjLabel = getSubjectLabelI18n(subj, lang, getSubjectDisplayName(subj, db));
+                    return (
+                      <label
+                        key={subj}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/70 bg-white/60 px-2.5 py-1 text-xs dark:border-white/10 dark:bg-slate-950/40"
+                      >
+                        <span className="font-medium text-slate-700 dark:text-slate-200">{subjLabel}</span>
+                        <input
+                          type="number"
+                          min={35}
+                          max={100}
+                          value={currTarget}
+                          onChange={(e) => {
+                            const val = clamp(Math.round(Number(e.target.value) || 0), 35, 100);
+                            onUpdateCoachGoals?.({
+                              subjectTargetMarks: {
+                                ...(db.routineBlueprint?.subjectTargetMarks || {}),
+                                [subj]: val,
+                              },
+                            });
+                          }}
+                          className="w-12 bg-transparent text-right font-mono text-xs font-bold text-slate-900 focus:outline-none dark:text-slate-100"
+                        />
+                        <span className="muted-xs">%</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Hard Sleep Floor & Sleep Consistency */}
+              <div className="glass-subtle rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <MoonStar className="accent-text h-3.5 w-3.5" />
+                    {isSi ? 'අනිවාර්ය නින්ද සහ ස්ථාවරත්වය' : 'Hard Sleep Floor & Consistency'}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    {sleepStats.nightsTracked > 0
+                      ? `${sleepStats.consistencyPct}% (${sleepStats.avgSleepHours ?? '-'}h)`
+                      : isSi ? 'නව' : 'No logs yet'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <AppSelect
+                    value={String(db.routineBlueprint?.minSleepHours ?? db.minSleepHours ?? 7)}
+                    onValueChange={(v) => onUpdateCoachGoals?.({ minSleepHours: Number(v) })}
+                    ariaLabel={isSi ? 'අවම නින්ද පැය' : 'Minimum sleep floor'}
+                    prefix={isSi ? 'අවම නින්ද' : 'Min Sleep'}
+                    variant="inline"
+                    size="sm"
+                    options={[6, 6.5, 7, 7.5, 8, 8.5, 9].map((h) => ({
+                      value: String(h),
+                      label: `${h}${hrUnit}`,
+                    }))}
+                  />
+                  {onLogSleepNight && (
+                    <AppSelect
+                      value=""
+                      onValueChange={(v) => {
+                        if (v) onLogSleepNight(Number(v), today);
+                      }}
+                      ariaLabel={isSi ? 'නින්දට ගිය වේලාව සටහන් කරන්න' : 'Log actual bedtime'}
+                      prefix={isSi ? 'නින්ද සටහන' : 'Log Bed'}
+                      variant="inline"
+                      size="sm"
+                      options={[
+                        { value: '', label: isSi ? 'වේලාව තෝරන්න' : 'Select time' },
+                        ...[1290, 1320, 1350, 1380, 1410, 1440, 1470, 1500, 1560].map((m) => ({
+                          value: String(m),
+                          label: formatClockTime(m, clockFmt, lang),
+                        })),
+                      ]}
+                    />
+                  )}
+                </div>
+                {sleepStats.needsRecoveryLoadCut && (
+                  <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    {isSi
+                      ? `කෙටි නින්දක් නිසා අද සැලසුමේ බර ${sleepStats.recoveryCutPct}% කින් අඩු කර ඇත.`
+                      : `Recovery guard active: load reduced by ${sleepStats.recoveryCutPct}% after short/late sleep.`}
+                  </div>
+                )}
+              </div>
+
+              {/* Strength Targets */}
+              <div className="glass-subtle rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <Dumbbell className="accent-text h-3.5 w-3.5" />
+                    {isSi ? 'ශක්ති ඉලක්ක' : 'Strength Targets'}
+                  </span>
+                  {onAddStrengthTarget && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddStrength((v) => !v)}
+                      className="accent-text text-[11px] font-semibold hover:underline"
+                    >
+                      {showAddStrength ? (isSi ? 'වසන්න' : 'Cancel') : (isSi ? '+ එක් කරන්න' : '+ Add Goal')}
+                    </button>
+                  )}
+                </div>
+
+                {(db.strengthTargets || []).length === 0 && !showAddStrength && (
+                  <p className="muted-xs">
+                    {isSi
+                      ? 'ශාරීරික ශක්ති ඉලක්ක (උදා: පුෂ්-අප්, ස්කොට්, 5km) දින වකවානු සමඟ එක් කරන්න.'
+                      : 'Add measurable strength targets (e.g., push-ups, squat kg, run time) with target dates.'}
+                  </p>
+                )}
+
+                <div className="space-y-1.5">
+                  {(db.strengthTargets || []).map((st) => {
+                    const draftVal = strengthInputMap[st.id] ?? String(st.currentValue);
+                    return (
+                      <div
+                        key={st.id}
+                        className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200/60 bg-white/60 px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-slate-950/40"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                            {st.title}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {st.currentValue}/{st.targetValue} {st.unit} · {st.targetDate}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="number"
+                            value={draftVal}
+                            onChange={(e) =>
+                              setStrengthInputMap((prev) => ({ ...prev, [st.id]: e.target.value }))
+                            }
+                            aria-label={st.title}
+                            className="w-14 rounded border border-slate-300/70 bg-white/80 px-1.5 py-0.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onLogStrengthProgress?.(st.id, Number(draftVal) || 0)}
+                            className="accent-btn rounded px-2 py-0.5 text-[11px] font-semibold text-white"
+                          >
+                            {isSi ? 'සුරකින්න' : 'Log'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteStrengthTarget?.(st.id)}
+                            aria-label={isSi ? 'මකන්න' : 'Delete strength target'}
+                            className="rounded p-1 text-slate-400 hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {showAddStrength && onAddStrengthTarget && (
+                  <form
+                    className="space-y-1.5 border-t border-slate-200/60 pt-2 dark:border-white/10"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!strengthTitle.trim()) return;
+                      onAddStrengthTarget({
+                        name: strengthTitle.trim(),
+                        unit: strengthUnit.trim() || 'reps',
+                        currentValue: Number(strengthCurrent) || 0,
+                        targetValue: Number(strengthGoal) || 10,
+                        targetDate: strengthTargetDate || addDays(today, 60),
+                      });
+                      setStrengthTitle('');
+                      setShowAddStrength(false);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      required
+                      placeholder={isSi ? 'ව්‍යායාමය (උදා: Bench / Push-ups)' : 'Lift / Skill (e.g. Pull-ups)'}
+                      value={strengthTitle}
+                      onChange={(e) => setStrengthTitle(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        type="number"
+                        placeholder={isSi ? 'දැන්' : 'Now'}
+                        value={strengthCurrent}
+                        onChange={(e) => setStrengthCurrent(e.target.value)}
+                        className="rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                      <input
+                        type="number"
+                        placeholder={isSi ? 'ඉලක්කය' : 'Target'}
+                        value={strengthGoal}
+                        onChange={(e) => setStrengthGoal(e.target.value)}
+                        className="rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        placeholder="kg / reps"
+                        value={strengthUnit}
+                        onChange={(e) => setStrengthUnit(e.target.value)}
+                        className="rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="date"
+                        min={today}
+                        value={strengthTargetDate}
+                        onChange={(e) => setStrengthTargetDate(e.target.value)}
+                        className="rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                      <button
+                        type="submit"
+                        className="accent-btn rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
+                      >
+                        {isSi ? 'සුරකින්න' : 'Save Goal'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Day Navigation Toolbar (responsive wrap prevents clipping longer Sinhala labels) */}
       <section className="row-between">
@@ -1321,7 +1910,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <div
                 ref={breakPopoverRef}
                 style={{ top: breakPopoverPos.top, left: breakPopoverPos.left }}
-                className="glass-panel fixed z-50 w-72 rounded-2xl border border-emerald-500/35 p-3.5 shadow-2xl"
+                className="glass-popover fixed z-50 w-72 rounded-2xl border border-emerald-500/35 p-3.5 shadow-2xl"
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
                   <span>{isSi ? 'විවේක කාල පරාසය තෝරන්න' : 'Select Break Time Frame'}</span>
@@ -1720,6 +2309,22 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             db
                           )}
                         </div>
+
+                        {(() => {
+                          const topicHint = b.unit ? topicWhyByUnit.get(b.unit) : undefined;
+                          const whyText = isSi
+                            ? b.whyThisTopicSi || topicHint?.whySi
+                            : b.whyThisTopic || topicHint?.whyEn;
+                          if (!whyText) return null;
+                          return (
+                            <div className="mt-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                              <span className="accent-text font-semibold">
+                                {isSi ? 'අද මේ මාතෘකාව: ' : 'Why this topic today: '}
+                              </span>
+                              {whyText}
+                            </div>
+                          );
+                        })()}
 
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                           {isDone && (

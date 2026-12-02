@@ -144,8 +144,13 @@ export function appendAuditChainEntry(
   ts = nowMs()
 ): AuditChainEntry[] {
   const list = Array.isArray(chain) ? [...chain] : [];
-  const prevHash = list.length > 0 ? list[list.length - 1].hash : '0000000000000000';
-  const idx = list.length;
+  const prev = list.length > 0 ? list[list.length - 1] : null;
+  const prevHash = prev ? prev.hash : '0000000000000000';
+  const prevIdx = prev ? Number(prev.idx) : -1;
+  const idx =
+    prev && Number.isInteger(prevIdx) && prevIdx >= 0
+      ? Math.max(list.length, prevIdx + 1)
+      : list.length;
   const cleanSummary = summary.slice(0, 140);
   const hash = computeChainHash(`${idx}|${ts}|${kind}|${cleanSummary}|${prevHash}`);
   return [...list.slice(-499), { idx, ts, kind, summary: cleanSummary, prevHash, hash }];
@@ -175,9 +180,22 @@ export function verifyAuditChain(chain: AuditChainEntry[] | undefined): {
   }
   for (let i = 0; i < list.length; i++) {
     const entry = list[i];
-    const expectedPrev = i === 0 ? '0000000000000000' : list[i - 1].hash;
-    if (entry.prevHash !== expectedPrev) {
+    if (!Number.isInteger(entry.idx) || entry.idx < 0) {
       return { valid: false, empty: false, length: list.length, brokenAtIdx: i };
+    }
+    if (i === 0) {
+      if (entry.idx === 0) {
+        if (entry.prevHash !== '0000000000000000') {
+          return { valid: false, empty: false, length: list.length, brokenAtIdx: i };
+        }
+      } else if (typeof entry.prevHash !== 'string' || !/^[0-9a-f]{16}$/.test(entry.prevHash)) {
+        return { valid: false, empty: false, length: list.length, brokenAtIdx: i };
+      }
+    } else {
+      const prev = list[i - 1];
+      if (entry.idx !== prev.idx + 1 || entry.prevHash !== prev.hash) {
+        return { valid: false, empty: false, length: list.length, brokenAtIdx: i };
+      }
     }
     const expectedHash = computeChainHash(
       `${entry.idx}|${entry.ts}|${entry.kind}|${entry.summary}|${entry.prevHash}`

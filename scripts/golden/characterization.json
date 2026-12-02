@@ -2030,6 +2030,7 @@
     "intensity": "hard",
     "focus": "balanced",
     "sleepCutoffMin": 1380,
+    "minSleepHours": 7,
     "rev": 287,
     "updated": 1795654634098,
     "xpSpent": 0,
@@ -2045,7 +2046,7 @@
     },
     "examCampaigns": [],
     "cognitiveAutoPilot": false,
-    "schemaVersion": 2,
+    "schemaVersion": 3,
     "tourCompleted": false
   },
   "stats": {
@@ -2106,6 +2107,9 @@
         "status": "pending",
         "elapsedSec": 0,
         "title": "Wake Up & Morning Exercise (30 min)",
+        "whyThisTopic": "Strength & consistency block",
+        "whyThisTopicSi": "ශක්ති හා අඛණ්ඩ පුහුණු සැසිය",
+        "runwayPhase": "learn",
         "was": [
           255,
           285
@@ -2153,11 +2157,14 @@
         ],
         "ideal": 60,
         "cat": "chem_theory",
-        "unit": "ch09",
+        "unit": "ch07",
         "stage": null,
         "status": "pending",
         "elapsedSec": 0,
-        "title": "Rapid Theory Sweep: Oxygen-Containing Organic",
+        "title": "Rapid Theory Sweep: Basic Concepts of Organic Chemistry",
+        "whyThisTopic": "Learn: untested · theory pending (~26 pts/hr)",
+        "whyThisTopicSi": "ඉගෙනුම් අදියර: පරීක්ෂා නොකළ · සිද්ධාන්ත ඉතිරි (පැයට ~26 ලකුණු)",
+        "runwayPhase": "learn",
         "was": [
           1200,
           1260
@@ -2178,6 +2185,9 @@
         "status": "pending",
         "elapsedSec": 0,
         "title": "Calisthenics Stage 1: Upper-body push, pull & core foundation",
+        "whyThisTopic": "Strength & consistency block",
+        "whyThisTopicSi": "ශක්ති හා අඛණ්ඩ පුහුණු සැසිය",
+        "runwayPhase": "learn",
         "was": [
           1140,
           1190
@@ -2186,8 +2196,14 @@
     ]
   },
   "hardcoreResult": {
-    "addedUnits": 1,
-    "warnings": []
+    "addedUnits": 0,
+    "warnings": [
+      {
+        "code": "unscheduled_items",
+        "severity": "warn",
+        "message": "1 block couldn't fit today's budget before sleep limits."
+      }
+    ]
   },
   "hardcoreDay": {
     "track": "class",
@@ -2209,6 +2225,9 @@
         "status": "pending",
         "elapsedSec": 0,
         "title": "Wake Up & Morning Exercise (30 min)",
+        "whyThisTopic": "Strength & consistency block",
+        "whyThisTopicSi": "ශක්ති හා අඛණ්ඩ පුහුණු සැසිය",
+        "runwayPhase": "learn",
         "baseIdeal": 30,
         "was": [
           255,
@@ -2248,49 +2267,9 @@
         "title": "[FIXED CLASS] Wednesday Maths Paper Class"
       },
       {
-        "id": "2026-12-02chc_mx5mndc0_1",
-        "start": 1140,
-        "end": 1195,
-        "orig": [
-          360,
-          415
-        ],
-        "ideal": 55,
-        "baseIdeal": 55,
-        "cat": "maths_theory",
-        "unit": "cm03",
-        "stage": null,
-        "status": "pending",
-        "elapsedSec": 0,
-        "custom": true,
-        "isPaper": false,
-        "title": "Rapid Theory Sweep: Quadratic Functions",
-        "was": [
-          360,
-          415
-        ]
-      },
-      {
-        "id": "2026-12-02c4",
-        "start": 1200,
-        "end": 1305,
-        "orig": [
-          1200,
-          1260
-        ],
-        "ideal": 105,
-        "cat": "chem_theory",
-        "unit": "ch09",
-        "stage": null,
-        "status": "pending",
-        "elapsedSec": 0,
-        "title": "Rapid Theory Sweep: Oxygen-Containing Organic",
-        "baseIdeal": 60
-      },
-      {
         "id": "2026-12-02c3",
-        "start": 1310,
-        "end": 1360,
+        "start": 1140,
+        "end": 1190,
         "orig": [
           1140,
           1190
@@ -2299,16 +2278,40 @@
         "cat": "vtaper",
         "unit": null,
         "stage": 1,
-        "status": "pending",
+        "status": "unscheduled",
         "elapsedSec": 0,
         "title": "Calisthenics Stage 1: Upper-body push, pull & core foundation",
+        "whyThisTopic": "Strength & consistency block",
+        "whyThisTopicSi": "ශක්ති හා අඛණ්ඩ පුහුණු සැසිය",
+        "runwayPhase": "learn",
         "baseIdeal": 50,
+        "reason": "no_room"
+      },
+      {
+        "id": "2026-12-02c4",
+        "start": 1140,
+        "end": 1240,
+        "orig": [
+          1200,
+          1260
+        ],
+        "ideal": 100,
+        "cat": "chem_theory",
+        "unit": "ch07",
+        "stage": null,
+        "status": "pending",
+        "elapsedSec": 0,
+        "title": "Rapid Theory Sweep: Basic Concepts of Organic Chemistry",
+        "whyThisTopic": "Learn: untested · theory pending (~26 pts/hr)",
+        "whyThisTopicSi": "ඉගෙනුම් අදියර: පරීක්ෂා නොකළ · සිද්ධාන්ත ඉතිරි (පැයට ~26 ලකුණු)",
+        "runwayPhase": "learn",
+        "baseIdeal": 60,
         "was": [
-          1140,
-          1190
+          1200,
+          1300
         ]
       }
     ],
-    "hardcoreHours": 4
+    "hardcoreHours": 3
   }
 }

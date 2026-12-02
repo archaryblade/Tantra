@@ -1,9 +1,15 @@
 import type {
+  AcademicProfile,
+  CustomSubjectItem,
   ExamCampaign,
+  PaperClassGroup,
   PlanConfig,
   RoutineBlueprint,
   ScheduleBlock,
+  TermTestRecord,
+  TermTestSubjectMark,
   UnifiedUnit,
+  UnitMarkYear,
   WorklogDB,
 } from '../types.ts';
 import { nowMs } from './time.ts';
@@ -216,8 +222,7 @@ export function flushWorkspaceBeacon(db: WorklogDB, mode: StorageBackendMode): v
   }
   // Never force-overwrite on unload; if another tab incremented rev, server returns 409 and localStorage preserves our edits.
   const canSendBeacon = typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function';
-  const targetUrl =
-    lastKnownServerRev > 0 && db.rev === lastKnownServerRev ? '/api/worklog' : '/api/worklog';
+  const targetUrl = '/api/worklog';
   const payload = JSON.stringify(db);
   if (canSendBeacon) {
     try {
@@ -270,7 +275,79 @@ function mergeBlockLists(serverList: ScheduleBlock[] | undefined, localList: Sch
   return Array.from(byId.values()).sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function mergeDeepRecord(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(a || {}) };
+  for (const [k, bVal] of Object.entries(b || {})) {
+    const aVal = out[k];
+    if (typeof aVal === 'boolean' && typeof bVal === 'boolean') {
+      out[k] = aVal || bVal;
+    } else if (isPlainRecord(aVal) && isPlainRecord(bVal)) {
+      out[k] = mergeDeepRecord(aVal, bVal);
+    } else if (bVal !== undefined) {
+      out[k] = bVal;
+    }
+  }
+  return out;
+}
+
+function unitMarkRank(m: UnitMarkYear): number {
+  return (m.mt || 0) + (m.st || 0) + (m.et || 0) + ((m.mg || 0) + (m.sg || 0) + (m.eg || 0)) * 0.001;
+}
+
+function mergeUnitMarks(
+  serverMarks: WorklogDB['unitMarks'] | undefined,
+  localMarks: WorklogDB['unitMarks'] | undefined,
+  preferLocal: boolean
+): WorklogDB['unitMarks'] {
+  const out: WorklogDB['unitMarks'] = {};
+  const allUnits = new Set([...Object.keys(serverMarks || {}), ...Object.keys(localMarks || {})]);
+  for (const unitId of allUnits) {
+    const sYears = serverMarks?.[unitId] || {};
+    const lYears = localMarks?.[unitId] || {};
+    const mergedYears: Record<string, UnitMarkYear> = { ...sYears };
+    for (const [yr, lVal] of Object.entries(lYears)) {
+      const sVal = mergedYears[yr];
+      if (!sVal) {
+        mergedYears[yr] = lVal;
+      } else {
+        const sRank = unitMarkRank(sVal);
+        const lRank = unitMarkRank(lVal);
+        if (lRank > sRank || (lRank === sRank && preferLocal)) {
+          mergedYears[yr] = lVal;
+        }
+      }
+    }
+    out[unitId] = mergedYears;
+  }
+  return out;
+}
+
+function mergeTermMark(
+  sMark: TermTestSubjectMark | undefined,
+  lMark: TermTestSubjectMark | undefined,
+  preferLocal: boolean
+): TermTestSubjectMark | undefined {
+  if (!sMark) return lMark;
+  if (!lMark) return sMark;
+  if ((lMark.total || 0) > (sMark.total || 0)) return lMark;
+  if ((sMark.total || 0) > (lMark.total || 0)) return sMark;
+  if ((lMark.got || 0) > (sMark.got || 0)) return lMark;
+  if ((sMark.got || 0) > (lMark.got || 0)) return sMark;
+  return preferLocal ? lMark : sMark;
+}
+
 export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): WorklogDB {
+  const serverUpdated = Number(serverDb.updated) || 0;
+  const localUpdated = Number(localDb.updated) || 0;
+  const preferLocal = localUpdated >= serverUpdated;
+
   const mergedDays: WorklogDB['days'] = { ...serverDb.days };
   for (const [dayKey, localDay] of Object.entries(localDb.days || {})) {
     const serverDay = serverDb.days?.[dayKey];
@@ -297,27 +374,150 @@ export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): W
     return out;
   };
 
-  const mergeById = <T extends { id: string }>(a?: T[], b?: T[]): T[] | undefined => {
+  const mergeById = <T extends { id: string }>(
+    a?: T[],
+    b?: T[],
+    choose?: (existing: T, incoming: T) => T
+  ): T[] | undefined => {
     if (!a && !b) return undefined;
     const map = new Map<string, T>();
     for (const item of a || []) map.set(item.id, item);
-    for (const item of b || []) map.set(item.id, item);
+    for (const item of b || []) {
+      const prev = map.get(item.id);
+      map.set(item.id, prev && choose ? choose(prev, item) : item);
+    }
     return Array.from(map.values());
   };
 
+  const mergedPaperClasses: PaperClassGroup[] | undefined = (() => {
+    if (!serverDb.paperClasses && !localDb.paperClasses) return undefined;
+    return mergeById(serverDb.paperClasses, localDb.paperClasses, (sGroup, lGroup) => {
+      const base = preferLocal ? lGroup : sGroup;
+      const entries = mergeById(sGroup.entries, lGroup.entries, (sEntry, lEntry) => {
+        if (preferLocal) return lEntry;
+        return sEntry;
+      }) || [];
+      return { ...base, entries };
+    });
+  })();
+
+  const mergedTermTests: TermTestRecord[] | undefined = (() => {
+    if (!serverDb.termTests && !localDb.termTests) return undefined;
+    const byTerm = new Map<number, TermTestRecord>();
+    for (const t of serverDb.termTests || []) byTerm.set(t.term, t);
+    for (const lTest of localDb.termTests || []) {
+      const sTest = byTerm.get(lTest.term);
+      if (!sTest) {
+        byTerm.set(lTest.term, lTest);
+        continue;
+      }
+      const base = preferLocal ? lTest : sTest;
+      byTerm.set(lTest.term, {
+        ...base,
+        maths: mergeTermMark(sTest.maths, lTest.maths, preferLocal),
+        physics: mergeTermMark(sTest.physics, lTest.physics, preferLocal),
+        chemistry: mergeTermMark(sTest.chemistry, lTest.chemistry, preferLocal),
+        customSubjects: mergeById(sTest.customSubjects, lTest.customSubjects),
+        notes:
+          (lTest.notes || '').length >= (sTest.notes || '').length ? lTest.notes : sTest.notes,
+      });
+    }
+    return Array.from(byTerm.values()).sort((a, b) => a.term - b.term);
+  })();
+
+  const mergedExamCampaigns: ExamCampaign[] | undefined = mergeById(
+    serverDb.examCampaigns,
+    localDb.examCampaigns,
+    (sCamp, lCamp) => {
+      const sCreated = Date.parse(sCamp.createdAt || '') || 0;
+      const lCreated = Date.parse(lCamp.createdAt || '') || 0;
+      if (lCreated !== sCreated) return lCreated > sCreated ? lCamp : sCamp;
+      return preferLocal ? lCamp : sCamp;
+    }
+  );
+
+  const mergedAcademicProfile: AcademicProfile | undefined = (() => {
+    const sProf = serverDb.academicProfile;
+    const lProf = localDb.academicProfile;
+    if (!sProf) return lProf;
+    if (!lProf) return sProf;
+    const sTs = Number(sProf.updatedAt) || 0;
+    const lTs = Number(lProf.updatedAt) || 0;
+    const base = lTs !== sTs ? (lTs > sTs ? lProf : sProf) : preferLocal ? lProf : sProf;
+    const mergedCustom = mergeById<CustomSubjectItem>(sProf.customSubjects, lProf.customSubjects);
+    return {
+      ...base,
+      setupCompleted: Boolean(sProf.setupCompleted || lProf.setupCompleted),
+      subjects: Array.from(new Set([...(sProf.subjects || []), ...(lProf.subjects || [])])),
+      ...(mergedCustom ? { customSubjects: mergedCustom } : {}),
+    };
+  })();
+
+  const mergedRoutineBlueprint: RoutineBlueprint | undefined = (() => {
+    const sBp = serverDb.routineBlueprint;
+    const lBp = localDb.routineBlueprint;
+    if (!sBp) return lBp;
+    if (!lBp) return sBp;
+    const base = preferLocal ? lBp : sBp;
+    return {
+      ...base,
+      recurringClasses: mergeById(sBp.recurringClasses, lBp.recurringClasses) || [],
+      freeTimes: mergeById(sBp.freeTimes, lBp.freeTimes) || [],
+      hobbies: mergeById(sBp.hobbies, lBp.hobbies) || [],
+      ...(sBp.subjectTargetMarks || lBp.subjectTargetMarks
+        ? {
+            subjectTargetMarks: preferLocal
+              ? { ...(sBp.subjectTargetMarks || {}), ...(lBp.subjectTargetMarks || {}) }
+              : { ...(lBp.subjectTargetMarks || {}), ...(sBp.subjectTargetMarks || {}) },
+          }
+        : {}),
+    };
+  })();
+
+  const baseDb = preferLocal ? { ...serverDb, ...localDb } : { ...localDb, ...serverDb };
+
   return {
-    ...serverDb,
-    ...localDb,
+    ...baseDb,
     days: mergedDays,
     theoryUnits: mergeBoolMap(serverDb.theoryUnits, localDb.theoryUnits),
     lessonChecks: mergeBoolMap(serverDb.lessonChecks, localDb.lessonChecks),
     units: mergeBoolMap(serverDb.units, localDb.units),
+    unitMarks: mergeUnitMarks(serverDb.unitMarks, localDb.unitMarks, preferLocal),
+    paperLog: mergeDeepRecord(serverDb.paperLog, localDb.paperLog),
+    pastPapers: mergeDeepRecord(serverDb.pastPapers, localDb.pastPapers),
+    ...(mergedPaperClasses ? { paperClasses: mergedPaperClasses } : {}),
+    ...(mergedTermTests ? { termTests: mergedTermTests } : {}),
+    ...(mergedExamCampaigns ? { examCampaigns: mergedExamCampaigns } : {}),
+    ...(mergedAcademicProfile ? { academicProfile: mergedAcademicProfile } : {}),
+    ...(mergedRoutineBlueprint ? { routineBlueprint: mergedRoutineBlueprint } : {}),
+    ...(serverDb.sleepLogs || localDb.sleepLogs
+      ? { sleepLogs: { ...(serverDb.sleepLogs || {}), ...(localDb.sleepLogs || {}) } }
+      : {}),
+    ...(serverDb.portalBookmarks || localDb.portalBookmarks
+      ? { portalBookmarks: mergeById(serverDb.portalBookmarks, localDb.portalBookmarks) }
+      : {}),
+    ...(serverDb.dictionarySavedWords || localDb.dictionarySavedWords
+      ? {
+          dictionarySavedWords: Array.from(
+            new Set([
+              ...(serverDb.dictionarySavedWords || []),
+              ...(localDb.dictionarySavedWords || []),
+            ])
+          ),
+        }
+      : {}),
+    strengthTargets: mergeById(serverDb.strengthTargets, localDb.strengthTargets),
+    strengthLogs: mergeById(serverDb.strengthLogs, localDb.strengthLogs),
     paperAttempts: mergeById(serverDb.paperAttempts, localDb.paperAttempts),
     omrAttempts: mergeById(serverDb.omrAttempts, localDb.omrAttempts),
+    mockExamSets: mergeById(serverDb.mockExamSets, localDb.mockExamSets),
     mockExamResults: mergeById(serverDb.mockExamResults, localDb.mockExamResults),
     mistakeNotebook: mergeById(serverDb.mistakeNotebook, localDb.mistakeNotebook),
     distractions: mergeById(serverDb.distractions, localDb.distractions),
     formulaCards: mergeById(serverDb.formulaCards, localDb.formulaCards),
+    confidenceSamples: mergeById(serverDb.confidenceSamples, localDb.confidenceSamples),
+    autoPilotLog: mergeById(serverDb.autoPilotLog, localDb.autoPilotLog),
+    nOf1Trials: mergeById(serverDb.nOf1Trials, localDb.nOf1Trials),
     fsrsCards: (() => {
       const merged = new Map(
         (serverDb.fsrsCards || []).map((c) => [c.id, c])

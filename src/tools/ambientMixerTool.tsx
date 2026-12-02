@@ -1477,7 +1477,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     a.href = url;
                     a.download = 'focus-study-notes.txt';
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                   }}
                   className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200"
                 >

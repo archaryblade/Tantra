@@ -9,7 +9,7 @@ import {
   formatSigFigs,
   packCheatSheet2D,
 } from '../src/lib/mathEngine.ts';
-import { ensureDayRecord, hasAnyScheduleSource, resetTimelineFromDate, sanitizeWorklogDB } from '../src/lib/migrate.ts';
+import { buildDayTemplate, ensureDayRecord, hasAnyScheduleSource, resetTimelineFromDate, sanitizeWorklogDB } from '../src/lib/migrate.ts';
 import {
   CURRENT_SCHEMA_VERSION,
   FutureSchemaVersionError,
@@ -66,9 +66,17 @@ import {
 import {
   computeBjorkInterleavingBonus,
   computeCircadianUltradianFactor,
+  computeRunwayPlan,
+  computeSleepConsistency,
+  computeSubjectMarkProjections,
   computeZpdPriorityBoost,
   estimateCognitiveState,
+  evaluateCoachFeasibility,
   getConfiguredPaperYears,
+  getHardSleepCutoffMin,
+  getRunwayPhaseForDayOffset,
+  rankTopicsByMarksPerHour,
+  recordSleepNightEntry,
 } from '../src/lib/studyEngine.ts';
 import {
   computeWeakTopicRanks,
@@ -97,15 +105,25 @@ import {
   scheduleFsrsCard,
   updateMentalElo,
 } from '../src/lib/practiceEngine.ts';
-import { adjustScheduleForHardcoreHours, getDayCapacityInfo, packDaySchedule } from '../src/lib/scheduler.ts';
-import { formatDurationSec, formatHms, getTodayKey, setNowProvider } from '../src/lib/time.ts';
+import {
+  adjustScheduleForHardcoreHours,
+  captureCoachReplanSnapshot,
+  getDayCapacityInfo,
+  packDaySchedule,
+  replanFromToday,
+  rolloverBlocksToTomorrow,
+  undoLastCoachReplan,
+} from '../src/lib/scheduler.ts';
+import { addDays, formatDurationSec, formatHms, getTodayKey, setNowProvider } from '../src/lib/time.ts';
 import { fmtDuration, fmtMinSec } from '../src/lib/format.ts';
 import { clamp } from '../src/lib/math.ts';
 import { readJSON, writeJSON } from '../src/lib/safeStorage.ts';
 import {
+  appendAuditChainEntry,
   appendSignedAuditEntry,
   buildIcsCalendar,
   buildSignedAuditProof,
+  verifyAuditChain,
   verifyAuditChainFull,
   verifySignedAuditProof,
 } from '../src/lib/trustAndGraph.ts';
@@ -811,6 +829,10 @@ async function main() {
 
     const defApp = resolveAppearance({});
     assert.equal(defApp.interfaceStyle, 'default');
+    assert.equal(defApp.overlayOpacity, 96);
+    assert.equal(resolveAppearance({ overlayOpacity: 10 }).overlayOpacity, 50);
+    assert.equal(resolveAppearance({ overlayOpacity: 150 }).overlayOpacity, 100);
+    assert.equal(resolveAppearance({ overlayOpacity: 72 }).overlayOpacity, 72);
     assert.equal(defApp.dock?.scope, 'enabled');
     assert.equal(defApp.menuBar?.showClock, true);
     assert.equal(defApp.menuBar?.showNavTabs, true);
@@ -1227,41 +1249,55 @@ async function main() {
     }
   });
 
-  await test('19. Schema versioning: seed unchanged, v1->v2 sanitize match, migration step, and v99 rejection', () => {
+  await test('19. Schema versioning: v3 current no-op, v1->v3 migration, sanitize match, and v99 rejection', () => {
     const seed = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'seed-db.json'), 'utf8'));
     const planRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'plan.json'), 'utf8'));
     const sylRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'syllabus.json'), 'utf8'));
     const plan = buildEffectivePlan(planRaw, sylRaw);
 
-    const migSeed = migrateToCurrent(seed);
-    assert.equal(migSeed.migratedFrom, null);
-    assert.deepEqual(migSeed.raw, seed);
+    assert.equal(CURRENT_SCHEMA_VERSION, 3);
 
-    const v1Copy = structuredClone(seed);
-    delete v1Copy.schemaVersion;
-    const migV1 = migrateToCurrent(v1Copy);
-    assert.equal(migV1.migratedFrom, null);
+    // Unversioned seed migrates 1 -> 3 (adds sleepCutoffMin & minSleepHours: 7)
+    const migSeed = migrateToCurrent(seed);
+    assert.equal(migSeed.migratedFrom, 1);
+    assert.equal(migSeed.raw.schemaVersion, 3);
+    assert.equal(migSeed.raw.minSleepHours, 7);
+    assert.equal(migSeed.raw.sleepCutoffMin, 1380);
+
+    // Already-v3 data is a clean no-op
+    const v3Seed = { ...structuredClone(seed), schemaVersion: 3, minSleepHours: 7.5 };
+    const migV3 = migrateToCurrent(v3Seed);
+    assert.equal(migV3.migratedFrom, null);
+    assert.deepEqual(migV3.raw, v3Seed);
+
     const sanDirect = sanitizeWorklogDB(seed, plan, { preserveRunningTimers: false });
-    const sanFromV1 = sanitizeWorklogDB(migV1.raw, plan, { preserveRunningTimers: false });
-    assert.equal(sanFromV1.schemaVersion, CURRENT_SCHEMA_VERSION);
+    const sanFromMigrated = sanitizeWorklogDB(migSeed.raw, plan, { preserveRunningTimers: false });
+    assert.equal(sanFromMigrated.schemaVersion, CURRENT_SCHEMA_VERSION);
+    assert.equal(sanFromMigrated.minSleepHours, 7);
     assert.deepEqual(
-      JSON.parse(JSON.stringify({ ...sanFromV1, updated: 0 })),
+      JSON.parse(JSON.stringify({ ...sanFromMigrated, updated: 0 })),
       JSON.parse(JSON.stringify({ ...sanDirect, updated: 0 }))
     );
 
     const customMig = migrateToCurrent(
-      { ...v1Copy, schemaVersion: 1 },
+      { ...seed, schemaVersion: 1 },
       [
         {
           from: 1,
           to: 2,
           run: (raw) => ({ ...raw, migratedTag: 'ok' }),
         },
+        {
+          from: 2,
+          to: 3,
+          run: (raw) => ({ ...raw, minSleepHours: 8 }),
+        },
       ]
     );
     assert.equal(customMig.migratedFrom, 1);
-    assert.equal(customMig.raw.schemaVersion, 2);
+    assert.equal(customMig.raw.schemaVersion, 3);
     assert.equal((customMig.raw as Record<string, unknown>).migratedTag, 'ok');
+    assert.equal((customMig.raw as Record<string, unknown>).minSleepHours, 8);
 
     const v99 = { ...seed, schemaVersion: 99, futureField: { nested: 1 } };
     const snapshot = JSON.stringify(v99);
@@ -1270,6 +1306,560 @@ async function main() {
       (err: unknown) => err instanceof FutureSchemaVersionError && err.foundVersion === 99
     );
     assert.equal(JSON.stringify(v99), snapshot);
+  });
+
+  await test('20. Coach runway phases at 10, 60, and 200 days (proportional split & <=14d triage)', () => {
+    const r10 = computeRunwayPlan(10);
+    assert.equal(r10.triageHighYield, true);
+    assert.equal(r10.phases.find((p) => p.id === 'learn')?.days, 0);
+    assert.ok((r10.phases.find((p) => p.id === 'practice')?.days || 0) >= 3);
+    assert.ok((r10.phases.find((p) => p.id === 'taper')?.days || 0) >= 1);
+    assert.equal(
+      r10.phases.reduce((acc, p) => acc + p.days, 0),
+      10
+    );
+    assert.equal(getRunwayPhaseForDayOffset(r10, 0), 'practice');
+    assert.equal(getRunwayPhaseForDayOffset(r10, 9), 'taper');
+
+    const r60 = computeRunwayPlan(60);
+    assert.equal(r60.triageHighYield, false);
+    assert.equal(r60.phases.find((p) => p.id === 'learn')?.days, 24);
+    assert.equal(r60.phases.find((p) => p.id === 'practice')?.days, 18);
+    assert.equal(r60.phases.find((p) => p.id === 'simulation')?.days, 12);
+    assert.equal(r60.phases.find((p) => p.id === 'taper')?.days, 6);
+    assert.equal(getRunwayPhaseForDayOffset(r60, 0), 'learn');
+    assert.equal(getRunwayPhaseForDayOffset(r60, 30), 'practice');
+    assert.equal(getRunwayPhaseForDayOffset(r60, 50), 'simulation');
+    assert.equal(getRunwayPhaseForDayOffset(r60, 58), 'taper');
+
+    const r200 = computeRunwayPlan(200);
+    assert.equal(r200.triageHighYield, false);
+    assert.equal(r200.phases.find((p) => p.id === 'learn')?.days, 80);
+    assert.equal(r200.phases.find((p) => p.id === 'practice')?.days, 60);
+    assert.equal(r200.phases.find((p) => p.id === 'simulation')?.days, 40);
+    assert.equal(r200.phases.find((p) => p.id === 'taper')?.days, 20);
+
+    const rCustom = computeRunwayPlan(100, { learn: 20, practice: 50, simulation: 20, taper: 10 });
+    assert.equal(rCustom.phases.find((p) => p.id === 'practice')?.days, 50);
+  });
+
+  await test('21. Topic ranking by marks gained per hour & whyThisTopic template attribution', () => {
+    const fixedMs = 1796185800000; // 2026-12-02
+    setNowProvider(() => fixedMs);
+    try {
+      const plan = loadReadOnlyPlan();
+      const db = createEmptyWorklogDb();
+      db.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        streamId: 'physical_science',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      db.routineBlueprint = {
+        wakeUpClassMin: 330,
+        wakeUpHomeMin: 390,
+        goalTitle: 'A/L Exam',
+        targetExamDate: addDays(getTodayKey(), 60),
+        examYear: 2027,
+        paperYearStart: 2015,
+        paperYearEnd: 2024,
+        paperGoal: 120,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 840,
+        recurringClasses: [],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: { enabled: false, style: 'none', title: '', preferredStartMin: 1020, durationMin: 45, days: [], exercises: [] },
+        autoAdaptEnabled: true,
+      };
+
+      // Mark cm01 as strong (92%) and theory done, ph02 as weak (35%) with mistakes & due FSRS card
+      db.theoryUnits = { cm01: true, ph02: false };
+      db.unitMarks = {
+        cm01: { '2024': { mg: 92, mt: 100, sg: 0, st: 0, eg: 0, et: 0 } },
+        ph02: { '2024': { mg: 35, mt: 100, sg: 0, st: 0, eg: 0, et: 0 } },
+      };
+      db.mockExamResults = [
+        {
+          id: 'mr1',
+          setId: 's1',
+          title: 'Mechanics Mock',
+          subject: 'physics',
+          score: 3,
+          total: 10,
+          pct: 30,
+          durationSec: 600,
+          takenAt: fixedMs,
+          byTopic: [{ topic: 'ph02 Mechanics', correct: 1, total: 8 }],
+        },
+      ];
+      db.mistakeNotebook = [
+        {
+          id: 'm1',
+          createdAt: fixedMs,
+          subject: 'physics',
+          topic: 'ph02',
+          prompt: 'F=ma',
+          userAns: '0',
+          expectedAns: '10',
+          errorType: 'concept_gap',
+          reason: 'Missed net force term',
+        },
+      ];
+      db.fsrsCards = [
+        {
+          id: 'f1',
+          front: 'Torque',
+          back: 'r x F',
+          subject: 'physics',
+          tags: ['ph02'],
+          dueAt: fixedMs - 3600_000,
+          stability: 1,
+          difficulty: 5,
+          elapsedDays: 2,
+          scheduledDays: 1,
+          reps: 1,
+          lapses: 1,
+          state: 'relearning',
+        },
+      ];
+
+      const ranks = rankTopicsByMarksPerHour(db, plan, { todayKey: getTodayKey() });
+      const ph02Rank = ranks.find((r) => r.unitId === 'ph02');
+      const cm01Rank = ranks.find((r) => r.unitId === 'cm01');
+      assert.ok(ph02Rank && cm01Rank);
+      assert.ok(
+        ph02Rank.score > cm01Rank.score,
+        `Weak topic ph02 (${ph02Rank.score}) must outrank near-mastered cm01 (${cm01Rank.score})`
+      );
+      assert.ok(ph02Rank.dueFsrsCount >= 1);
+      assert.ok(ph02Rank.mistakeCount >= 1);
+      assert.ok(ph02Rank.whyEn.length > 5 && ph02Rank.whySi.length > 5);
+
+      const dayBlocks = buildDayTemplate(getTodayKey(), 'home', plan, db);
+      const studyBlock = dayBlocks.find((b) => b.unit);
+      assert.ok(studyBlock, 'Generated day template must include ranked study blocks');
+      assert.ok(studyBlock.whyThisTopic && studyBlock.whyThisTopicSi);
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('22. Feasibility labels (on_track / at_risk / unrealistic) & safe rollover within sleep cap', () => {
+    const fixedMs = 1796185800000;
+    setNowProvider(() => fixedMs);
+    try {
+      const plan = loadReadOnlyPlan();
+      const db = sanitizeWorklogDB(createEmptyWorklogDb(), plan);
+      db.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        streamId: 'physical_science',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      db.routineBlueprint = {
+        wakeUpClassMin: 330,
+        wakeUpHomeMin: 360,
+        goalTitle: 'A/L Exam',
+        targetExamDate: addDays(getTodayKey(), 220),
+        examYear: 2027,
+        paperYearStart: 2015,
+        paperYearEnd: 2024,
+        paperGoal: 120,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 840,
+        recurringClasses: [],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: { enabled: false, style: 'none', title: '', preferredStartMin: 1020, durationMin: 45, days: [], exercises: [] },
+        autoAdaptEnabled: true,
+        minSleepHours: 7,
+      };
+
+      const onTrack = evaluateCoachFeasibility(db, plan);
+      assert.equal(onTrack.status, 'on_track');
+
+      // Move exam date to 5 days away -> unrealistic before sleep limits, must provide options
+      db.routineBlueprint!.targetExamDate = addDays(getTodayKey(), 5);
+      const unrealistic = evaluateCoachFeasibility(db, plan);
+      assert.equal(unrealistic.status, 'unrealistic');
+      assert.ok(unrealistic.options.some((o) => o.action === 'cut_scope_high_yield'));
+      assert.ok(unrealistic.options.some((o) => o.action === 'move_deadline'));
+
+      // Target between at_risk threshold (0.85 < loadRatio <= 1.05)
+      const midDays = Math.max(10, Math.ceil(unrealistic.hoursNeeded / (0.95 * Math.max(1, onTrack.dailyAvailableAvgHours))));
+      const atRisk = evaluateCoachFeasibility(db, plan, addDays(getTodayKey(), midDays));
+      assert.ok(
+        atRisk.status === 'at_risk' || atRisk.status === 'unrealistic',
+        `Expected tight timeline (${midDays}d) to flag risk, got ${atRisk.status} (ratio ${atRisk.loadRatio})`
+      );
+
+      // Safe rolloverBlocksToTomorrow: overflow blocks do NOT silently pile past tomorrow's sleep floor
+      const todayKey = getTodayKey();
+      const tomorrowKey = addDays(todayKey, 1);
+      const day = ensureDayRecord(db, todayKey, plan);
+      const tmDay = ensureDayRecord(db, tomorrowKey, plan);
+      const extraBlocks: ScheduleBlock[] = Array.from({ length: 8 }, (_, idx) => ({
+        id: `ov_${idx}`,
+        start: 1100,
+        end: 1220,
+        orig: [1100, 1220],
+        ideal: 120,
+        cat: 'maths_practice',
+        unit: 'cm01',
+        stage: null,
+        status: 'unscheduled',
+        elapsedSec: 0,
+        title: `Overflow Drill ${idx + 1}`,
+        reason: 'sleep_guard',
+      }));
+      day[day.track] = extraBlocks;
+      rolloverBlocksToTomorrow(db, todayKey, plan);
+      const tomorrowCeiling = getHardSleepCutoffMin(tomorrowKey, tmDay.cutoff, db, plan.scheduler.cutoff);
+      const tomorrowList = db.days[tomorrowKey][db.days[tomorrowKey].track] || [];
+      const scheduledTomorrow = tomorrowList.filter(
+        (b) => b.status === 'pending' || b.status === 'running' || b.status === 'paused'
+      );
+      for (const b of scheduledTomorrow) {
+        assert.ok(
+          b.end <= tomorrowCeiling,
+          `Rolled-over block ${b.title} (${b.end}) must never exceed tomorrow's hard sleep ceiling (${tomorrowCeiling})`
+        );
+      }
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('23. Hard sleep guard across all modes, adjustable floor, lowest-priority drop & short-night recovery', () => {
+    const fixedMs = 1796185800000;
+    setNowProvider(() => fixedMs);
+    try {
+      const plan = loadReadOnlyPlan();
+      const db = sanitizeWorklogDB(createEmptyWorklogDb(), plan);
+      db.routineBlueprint = {
+        wakeUpClassMin: 360,
+        wakeUpHomeMin: 360, // 6:00 AM tomorrow
+        goalTitle: 'A/L Exam',
+        targetExamDate: addDays(getTodayKey(), 60),
+        examYear: 2027,
+        paperYearStart: 2015,
+        paperYearEnd: 2024,
+        paperGoal: 120,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 840,
+        recurringClasses: [],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: { enabled: false, style: 'none', title: '', preferredStartMin: 1020, durationMin: 45, days: [], exercises: [] },
+        autoAdaptEnabled: true,
+        minSleepHours: 8, // 8h sleep floor -> 360 + 1440 - 480 = 1320 (10:00 PM hard limit)
+      };
+      db.minSleepHours = 8;
+      db.sleepCutoffMin = 1500; // Even if user sets 1:00 AM cutoff, 8h sleep before 6:00 AM caps at 10:00 PM (1320)
+
+      const todayKey = getTodayKey();
+      const hardLimit = getHardSleepCutoffMin(todayKey, 1500, db, plan.scheduler.cutoff);
+      assert.equal(hardLimit, 1320);
+
+      for (const mode of ['light', 'normal', 'hard'] as const) {
+        const modeDb = structuredClone(db);
+        const d = ensureDayRecord(modeDb, todayKey, plan);
+        d.intensity = mode;
+        d.cutoff = 1500;
+        d[d.track] = [
+          {
+            id: 'day_anchor',
+            start: 360,
+            end: 1100,
+            orig: [360, 1100],
+            ideal: 740,
+            cat: 'class_session',
+            fixed: true,
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: '[FIXED CLASS] Full-Day Seminar',
+          },
+          {
+            id: 'low_free',
+            start: 1105,
+            end: 1225,
+            orig: [1105, 1225],
+            ideal: 120,
+            cat: 'hobby',
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'Optional Hobby Session',
+          },
+          {
+            id: 'high_study',
+            start: 1230,
+            end: 1390,
+            orig: [1230, 1390],
+            ideal: 160,
+            cat: 'maths_practice',
+            unit: 'cm01',
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'High Priority Maths Paper',
+          },
+        ];
+        packDaySchedule(todayKey, modeDb, plan, { pullFromNow: false });
+        const packed = modeDb.days[todayKey][d.track] || [];
+        for (const blk of packed.filter((b) => b.status === 'pending')) {
+          assert.ok(blk.end <= hardLimit, `${mode} mode must never pack past sleep floor ${hardLimit} (got ${blk.end})`);
+        }
+        const droppedFree = packed.find((b) => b.id === 'low_free');
+        const keptHigh = packed.find((b) => b.id === 'high_study');
+        assert.equal(keptHigh?.status, 'pending', `${mode} mode keeps high-priority study`);
+        assert.equal(droppedFree?.status, 'unscheduled', `${mode} mode drops lower-priority block first`);
+      }
+
+      // Log short/overrun night yesterday -> triggers recovery load reduction today
+      const yesterday = addDays(todayKey, -1);
+      const nightRec = recordSleepNightEntry(db, {
+        dayKey: yesterday,
+        bedtimeMin: 1500, // 1:00 AM -> only 5h before 6:00 AM (< 8h floor!)
+        plannedCutoffMin: 1320,
+      });
+      assert.equal(nightRec.shortNight, true);
+      assert.ok(nightRec.overrunMin > 0);
+      const consistency = computeSleepConsistency(db, todayKey);
+      assert.equal(consistency.needsRecoveryLoadCut, true);
+      assert.ok(consistency.recoveryCutPct >= 15);
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('24. Insights Lab mark projection, gap/confidence note, replan triggers & undo', () => {
+    const fixedMs = 1796185800000;
+    setNowProvider(() => fixedMs);
+    try {
+      const plan = loadReadOnlyPlan();
+      const db = sanitizeWorklogDB(createEmptyWorklogDb(), plan);
+      db.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        streamId: 'physical_science',
+        subjects: ['maths', 'physics'],
+      };
+      db.routineBlueprint = {
+        wakeUpClassMin: 330,
+        wakeUpHomeMin: 390,
+        goalTitle: 'A/L Exam',
+        targetExamDate: addDays(getTodayKey(), 60),
+        examYear: 2027,
+        paperYearStart: 2015,
+        paperYearEnd: 2024,
+        paperGoal: 120,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 840,
+        recurringClasses: [],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: { enabled: false, style: 'none', title: '', preferredStartMin: 1020, durationMin: 45, days: [], exercises: [] },
+        autoAdaptEnabled: true,
+        subjectTargetMarks: { maths: 85, physics: 80 },
+      };
+
+      // Sparse data (1 paper) -> sparse confidence note & wide band
+      db.paperAttempts = [
+        {
+          id: 'pa1',
+          paperId: 'p_maths_2024',
+          paperTitle: '2024 Maths',
+          subject: 'maths',
+          year: 2024,
+          kind: 'mcq',
+          takenAt: fixedMs,
+          durationSec: 1800,
+          totalGot: 30,
+          totalMax: 50,
+          questions: [{ qNum: 1, topic: 'cm01', got: 30, max: 50 }],
+        },
+      ];
+      const sparseForecasts = computeSubjectMarkProjections(db, plan);
+      const mathsSparse = sparseForecasts.find((f) => f.subject === 'maths');
+      const physicsSparse = sparseForecasts.find((f) => f.subject === 'physics');
+      assert.ok(mathsSparse && physicsSparse);
+      assert.equal(mathsSparse.currentPct, 60);
+      assert.equal(mathsSparse.confidence, 'sparse');
+      assert.equal(mathsSparse.targetPct, 85);
+      assert.ok(mathsSparse.projectedHigh >= mathsSparse.projectedLow);
+      assert.ok(physicsSparse.currentPct === null && physicsSparse.confidence === 'sparse');
+      assert.ok(physicsSparse.noteEn.toLowerCase().includes('no ') || physicsSparse.noteEn.toLowerCase().includes('log'));
+
+      // Log deadline change replan & verify 1-line summary + undo restores exact prior state
+      const beforeTarget = db.routineBlueprint!.targetExamDate;
+      const prevSnapshot = captureCoachReplanSnapshot(db);
+      db.routineBlueprint!.targetExamDate = addDays(getTodayKey(), 35);
+      const rec = replanFromToday(db, plan, 'deadline_changed', { prevSnapshot });
+      assert.ok(rec);
+      assert.ok(rec.reasonEn.length > 10 && rec.reasonSi.length > 5);
+      assert.equal(rec.trigger, 'deadline_changed');
+
+      const undone = undoLastCoachReplan(db);
+      assert.equal(undone.ok, true);
+      assert.equal(db.lastCoachReplan?.undone, true);
+      assert.equal(db.routineBlueprint?.targetExamDate, beforeTarget);
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('25. Audit chain >500 rollover continuity & deep conflict merge preservation', async () => {
+    // Rollover >500 entries keeps monotonic idx and passes verifyAuditChain
+    let chain = appendAuditChainEntry(undefined, 'block_done', 'Entry 0', 1_700_000_000_000);
+    for (let i = 1; i < 525; i++) {
+      chain = appendAuditChainEntry(chain, 'practice', `Entry ${i}`, 1_700_000_000_000 + i * 1000);
+    }
+    assert.equal(chain.length, 500);
+    assert.equal(chain[0].idx, 25);
+    assert.equal(chain[chain.length - 1].idx, 524);
+    assert.deepEqual(verifyAuditChain(chain), {
+      valid: true,
+      empty: false,
+      length: 500,
+      brokenAtIdx: null,
+    });
+
+    // Tampering / dropping an interior entry must still fail verification
+    const droppedMid = [...chain.slice(0, 10), ...chain.slice(11)];
+    assert.equal(verifyAuditChain(droppedMid).valid, false);
+
+    // Proof export (>100 entries) remains verifiable
+    let signedChain = chain.slice(0, 104);
+    signedChain.push(
+      await appendSignedAuditEntry(signedChain, 'mock_exam', 'Signed milestone', 1_700_000_999_000).then(
+        (arr) => arr[arr.length - 1]
+      )
+    );
+    const proofJson = buildSignedAuditProof(signedChain, 'Alex');
+    const proofCheck = await verifySignedAuditProof(proofJson);
+    assert.equal(proofCheck.ok, true);
+    assert.equal(proofCheck.length, 100);
+
+    // Conflict merge preserves concurrent edits across nested WorklogDB fields
+    const serverDb = sanitizeWorklogDB(
+      {
+        rev: 10,
+        updated: 2000,
+        academicProfile: {
+          setupCompleted: true,
+          educationLevel: 'al',
+          subjects: ['maths', 'physics'],
+          customSubjects: [{ id: 'cs_s', name: 'ServerSubject' }],
+          updatedAt: 1900,
+        },
+        unitMarks: {
+          u_maths_1: { '2022': { mg: 40, mt: 50, sg: 30, st: 40, eg: 20, et: 30 } },
+        },
+        pastPapers: {
+          u_maths_1: { '2022': { p1: true } },
+        },
+        paperClasses: [
+          {
+            id: 'pc_1',
+            name: 'Maths Class',
+            subject: 'maths',
+            entries: [{ id: 'e_srv', paperName: 'Paper S', date: '2026-11-01', got: 72, total: 100 }],
+          },
+        ],
+        termTests: [{ term: 1, label: 'Term 1', maths: { got: 75, total: 100 } }],
+        examCampaigns: [
+          {
+            id: 'camp_srv',
+            subject: 'maths',
+            targetDate: '2027-08-01',
+            startDate: '2026-11-01',
+            complexityPct: 80,
+            includeTheory: true,
+            targetPapers: 20,
+            createdAt: '2026-11-01T00:00:00Z',
+            unitIds: ['u_maths_1'],
+          },
+        ],
+      },
+      plan
+    );
+
+    const localDb = sanitizeWorklogDB(
+      {
+        rev: 9,
+        updated: 2500,
+        academicProfile: {
+          setupCompleted: false,
+          educationLevel: 'al',
+          subjects: ['chemistry'],
+          customSubjects: [{ id: 'cs_l', name: 'LocalSubject' }],
+          updatedAt: 1800,
+        },
+        unitMarks: {
+          u_physics_1: { '2023': { mg: 35, mt: 50, sg: 25, st: 40, eg: 15, et: 30 } },
+        },
+        pastPapers: {
+          u_maths_1: { '2023': { p2: true } },
+        },
+        paperClasses: [
+          {
+            id: 'pc_1',
+            name: 'Maths Class',
+            subject: 'maths',
+            entries: [{ id: 'e_loc', paperName: 'Paper L', date: '2026-11-02', got: 81, total: 100 }],
+          },
+        ],
+        termTests: [{ term: 1, label: 'Term 1', physics: { got: 82, total: 100 } }],
+        examCampaigns: [
+          {
+            id: 'camp_loc',
+            subject: 'physics',
+            targetDate: '2027-08-01',
+            startDate: '2026-11-02',
+            complexityPct: 85,
+            includeTheory: true,
+            targetPapers: 15,
+            createdAt: '2026-11-02T00:00:00Z',
+            unitIds: ['u_physics_1'],
+          },
+        ],
+      },
+      plan
+    );
+
+    const merged = mergeWorklogConflict(serverDb, localDb);
+    assert.equal(merged.rev, 10);
+    assert.ok(merged.unitMarks.u_maths_1?.['2022'] && merged.unitMarks.u_physics_1?.['2023']);
+    assert.equal((merged.pastPapers as Record<string, Record<string, { p1?: boolean; p2?: boolean }>>).u_maths_1?.['2022']?.p1, true);
+    assert.equal((merged.pastPapers as Record<string, Record<string, { p1?: boolean; p2?: boolean }>>).u_maths_1?.['2023']?.p2, true);
+    assert.equal(merged.paperClasses?.[0].entries.length, 2);
+    assert.equal(merged.termTests?.[0].maths?.got, 75);
+    assert.equal(merged.termTests?.[0].physics?.got, 82);
+    assert.equal(merged.examCampaigns?.length, 2);
+    assert.equal(merged.academicProfile?.setupCompleted, true);
+    assert.ok(merged.academicProfile?.subjects.includes('maths') && merged.academicProfile?.subjects.includes('chemistry'));
+    assert.equal(merged.academicProfile?.customSubjects?.length, 2);
   });
 
   console.log(`\nALL ${passed} TEST SUITES PASSED`);

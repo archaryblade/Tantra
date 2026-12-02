@@ -221,7 +221,7 @@ export const VoiceInputMenuBarApplet: React.FC<{
                       ? 'ඉංග්‍රීසි පෙළ මෙහි දිස්වේ...'
                       : 'English transcript appears here...'
                   }
-                  className="w-full rounded-xl border border-slate-200/70 bg-white/75 px-2.5 py-2 text-xs leading-relaxed text-slate-900 outline-none focus:border-[var(--accent-primary)] dark:border-white/12 dark:bg-white/[0.04] dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200/70 px-2.5 py-2 text-xs leading-relaxed text-slate-900 outline-none focus:border-[var(--accent-primary)] dark:border-white/12 dark:text-slate-100"
                 />
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -402,7 +402,7 @@ export const DictionaryMenuBarApplet: React.FC<{
                   value={query}
                   onChange={(ev) => setQuery(ev.target.value)}
                   placeholder={isSi ? 'වචනයක් සොයන්න...' : 'Define an English word...'}
-                  className="w-full rounded-xl border border-slate-200/70 bg-white/80 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 outline-none focus:border-[var(--accent-primary)] dark:border-white/12 dark:bg-white/[0.04] dark:text-slate-100"
+                  className="w-full rounded-xl border border-slate-200/70 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 outline-none focus:border-[var(--accent-primary)] dark:border-white/12 dark:text-slate-100"
                 />
               </div>
               <button

@@ -1,26 +1,39 @@
 import type {
   BodyTrainingStyle,
   CategoryId,
+  CoachReplanRecord,
   DayRecord,
   HobbyWindow,
   PaperClassGroup,
   PlanConfig,
   RoutineBlueprint,
+  RunwayPhaseId,
+  RunwayWeights,
   ScheduleBlock,
+  SleepNightRecord,
+  StrengthLogEntry,
+  StrengthTarget,
   TemplateSlot,
   TermTestRecord,
+  TopicRankEntry,
   TrackType,
   WorklogDB,
 } from '../types.ts';
 import {
   TRAINING_PRESETS,
   computeAdaptiveInsights,
+  computeRunwayPlanForDb,
   getConfiguredPaperYears,
+  getHardSleepCutoffMin,
+  getRunwayPhaseForDayOffset,
   getSubjectDisplayName,
   getTrainingCategoryForStyle,
   getUpcomingDefaultSitting,
   getWakeMinForTrack,
+  normalizeRunwayWeights,
+  rankTopicsByMarksPerHour,
 } from './studyEngine.ts';
+import { CURRENT_SCHEMA_VERSION } from './schemaMigrations.ts';
 import { clamp } from './math.ts';
 import { resolveUnitByText } from './planImport.ts';
 import { isSafeAvatarDataUrl } from './avatar.ts';
@@ -53,35 +66,94 @@ export function createDefaultTermTests(): TermTestRecord[] {
   }));
 }
 
-function pickDayUnits(
-  dayOffset: number,
-  tplList: TemplateSlot[],
+interface RankedUnitChoice {
+  unit: PlanConfig['units'][number];
+  rank: TopicRankEntry | null;
+}
+
+const PHASE_LABEL_EN: Record<RunwayPhaseId, string> = {
+  learn: 'Learn',
+  practice: 'Weakness Practice',
+  simulation: 'Exam Sim',
+  taper: 'Taper',
+};
+
+const PHASE_LABEL_SI: Record<RunwayPhaseId, string> = {
+  learn: 'ඉගෙනුම් අදියර',
+  practice: 'දුර්වල ඒකක පුහුණුව',
+  simulation: 'විභාග අනුකරණ',
+  taper: 'ලිහිල් සමාලෝචන',
+};
+
+function getRankedPoolsBySubject(
+  dayKey: string,
+  phase: RunwayPhaseId,
+  triageHighYield: boolean,
   plan: PlanConfig,
   db: WorklogDB
-) {
-  const cursors: Record<'m' | 'p' | 'c', number> = { m: 0, p: 0, c: 0 };
-  const pools: Record<'m' | 'p' | 'c', PlanConfig['units']> = {
-    m: [],
-    p: [],
-    c: [],
-  };
+): Record<'m' | 'p' | 'c', RankedUnitChoice[]> {
+  const allRanked = rankTopicsByMarksPerHour(db, plan, { todayKey: dayKey });
+  const rankMap = new Map<string, TopicRankEntry>();
+  for (const r of allRanked) rankMap.set(r.unitId, r);
 
   const pairs: Array<['m' | 'p' | 'c', 'maths' | 'physics' | 'chemistry']> = [
     ['m', 'maths'],
     ['p', 'physics'],
     ['c', 'chemistry'],
   ];
+  const pools: Record<'m' | 'p' | 'c', RankedUnitChoice[]> = { m: [], p: [], c: [] };
 
   for (const [k, subj] of pairs) {
-    const all = plan.units.filter((u) => u.subject === subj);
-    const pendingTheory = all.filter((u) => !db.theoryUnits?.[u.id]);
-    pools[k] = pendingTheory.length ? pendingTheory : all;
+    const subjRanked = allRanked.filter((r) => r.subject === subj);
+    const orderedIds =
+      phase === 'learn' && !triageHighYield
+        ? [
+            ...subjRanked.filter((r) => !r.theoryDone),
+            ...subjRanked.filter((r) => r.theoryDone),
+          ]
+        : subjRanked;
+
+    const unitById = new Map(plan.units.filter((u) => u.subject === subj).map((u) => [u.id, u]));
+    const choices: RankedUnitChoice[] = [];
+    for (const r of orderedIds) {
+      const u = unitById.get(r.unitId);
+      if (u) choices.push({ unit: u, rank: r });
+    }
+    if (choices.length === 0) {
+      for (const u of plan.units) {
+        if (u.subject !== subj) continue;
+        if (subj === 'maths' && db.academicProfile?.mathsPart && db.academicProfile.mathsPart !== 'all') {
+          if (u.part && u.part !== db.academicProfile.mathsPart) continue;
+        }
+        choices.push({ unit: u, rank: rankMap.get(u.id) || null });
+      }
+    }
+    pools[k] = choices;
   }
+
+  return pools;
+}
+
+function pickDayUnits(
+  dayKey: string,
+  dayOffset: number,
+  phase: RunwayPhaseId,
+  triageHighYield: boolean,
+  tplList: TemplateSlot[],
+  plan: PlanConfig,
+  db: WorklogDB
+): Array<RankedUnitChoice | null> {
+  const cursors: Record<'m' | 'p' | 'c', number> = { m: 0, p: 0, c: 0 };
+  const pools = getRankedPoolsBySubject(dayKey, phase, triageHighYield, plan, db);
 
   return tplList.map((blk) => {
     if (!blk.unit || !pools[blk.unit].length) return null;
     const pool = pools[blk.unit];
-    const idx = (dayOffset + cursors[blk.unit]) % pool.length;
+    const focusSpan = dayOffset === 0 ? pool.length : Math.min(pool.length, Math.max(2, Math.ceil(pool.length * 0.6)));
+    const idx =
+      dayOffset === 0
+        ? cursors[blk.unit] % pool.length
+        : (dayOffset + cursors[blk.unit]) % focusSpan;
     cursors[blk.unit]++;
     return pool[idx];
   });
@@ -96,9 +168,17 @@ function buildDayFromBlueprint(
   const bp = db.routineBlueprint!;
   const dow = parseDateKey(dayKey).getDay();
   const wakeMin = getWakeMinForTrack(track, db);
-  const cutoffMin = Math.max(wakeMin + 180, db.sleepCutoffMin || 1380);
+  const cutoffMin = Math.max(
+    wakeMin + 120,
+    getHardSleepCutoffMin(dayKey, db.sleepCutoffMin, db, plan.scheduler.cutoff)
+  );
   const brkGap = clamp(db.breakMin ?? 15, 5, 30);
-  const dayOff = Math.max(0, diffDays(plan.meta.start || getTodayKey(), dayKey));
+  const todayKey = getTodayKey();
+  const dayOff = Math.max(0, diffDays(plan.meta.start || todayKey, dayKey));
+  const daysFromToday = Math.max(0, diffDays(todayKey, dayKey));
+  const runway = computeRunwayPlanForDb(db, plan);
+  const phase = getRunwayPhaseForDayOffset(runway, daysFromToday);
+  const triageMode = runway.triageHighYield || Boolean(bp.highYieldOnly);
   const insights = bp.autoAdaptEnabled ? computeAdaptiveInsights(db, plan) : null;
 
   const blocks: ScheduleBlock[] = [];
@@ -108,23 +188,25 @@ function buildDayFromBlueprint(
   // 1. Fixed School / College hours (when active on this weekday and class track)
   if (track === 'class' && bp.hasSchool && bp.schoolDays?.includes(dow)) {
     const s = Math.max(wakeMin, bp.schoolStartMin || 450);
-    const e = Math.max(s + 30, bp.schoolEndMin || 810);
-    blocks.push({
-      id: makeId('sch'),
-      start: s,
-      end: e,
-      orig: [s, e],
-      ideal: e - s,
-      cat: 'class_session',
-      unit: null,
-      stage: null,
-      pin: true,
-      fixed: true,
-      status: 'pending',
-      elapsedSec: 0,
-      title: `[SCHOOL] ${bp.schoolLabel || 'School Classes'}`,
-      blueprintId: 'school',
-    });
+    const e = Math.min(cutoffMin, Math.max(s + 30, bp.schoolEndMin || 810));
+    if (e > s + 15) {
+      blocks.push({
+        id: makeId('sch'),
+        start: s,
+        end: e,
+        orig: [s, e],
+        ideal: e - s,
+        cat: 'class_session',
+        unit: null,
+        stage: null,
+        pin: true,
+        fixed: true,
+        status: 'pending',
+        elapsedSec: 0,
+        title: `[SCHOOL] ${bp.schoolLabel || 'School Classes'}`,
+        blueprintId: 'school',
+      });
+    }
   }
 
   // 2. Fixed Recurring Weekly Classes / Tuition / Lectures
@@ -132,13 +214,14 @@ function buildDayFromBlueprint(
     if (!cls.days?.includes(dow)) continue;
     const s = Math.max(wakeMin, cls.startMin);
     const dur = clamp(cls.durationMin, 30, 600);
-    const e = s + dur;
+    const e = Math.min(cutoffMin, s + dur);
+    if (e <= s + 15) continue;
     blocks.push({
       id: makeId('cls'),
       start: s,
       end: e,
       orig: [s, e],
-      ideal: dur,
+      ideal: e - s,
       cat: 'class_session',
       unit: null,
       stage: null,
@@ -152,18 +235,19 @@ function buildDayFromBlueprint(
     });
   }
 
-  // 3. Protected Free-Time Anchors
+  // 3. Protected Free-Time Anchors (clamped within hard sleep cutoff)
   for (const ft of bp.freeTimes || []) {
     if (!ft.days?.includes(dow)) continue;
-    const s = Math.max(wakeMin, ft.startMin);
     const dur = clamp(ft.durationMin, 15, 360);
-    const e = s + dur;
+    const s = clamp(ft.startMin, wakeMin, Math.max(wakeMin, cutoffMin - dur));
+    const e = Math.min(cutoffMin, s + dur);
+    if (e <= s + 10) continue;
     blocks.push({
       id: makeId('ft'),
       start: s,
       end: e,
       orig: [s, e],
-      ideal: dur,
+      ideal: e - s,
       cat: 'free_time',
       unit: null,
       stage: null,
@@ -176,7 +260,7 @@ function buildDayFromBlueprint(
     });
   }
 
-  // 4. Body Training / Fitness
+  // 4. Body Training / Strength (linked to active strength targets)
   const bt = bp.bodyTraining;
   if (bt && bt.enabled && bt.style !== 'none' && bt.days?.includes(dow)) {
     const trainCat = getTrainingCategoryForStyle(bt.style);
@@ -185,13 +269,22 @@ function buildDayFromBlueprint(
     const dur = bp.autoAdaptEnabled
       ? clamp(Math.round((rawDur * mult) / 5) * 5, 20, 120)
       : rawDur;
-    const s = Math.max(wakeMin + 15, bt.preferredStartMin || 1020);
+    const s = clamp(bt.preferredStartMin || 1020, wakeMin + 15, Math.max(wakeMin, cutoffMin - dur));
+    const activeStrength = (db.strengthTargets || []).find((st) => st.currentValue < st.targetValue)
+      || (db.strengthTargets || [])[0];
+    const trainWhyEn = activeStrength
+      ? `Strength goal: ${activeStrength.title} (${activeStrength.currentValue}/${activeStrength.targetValue}${activeStrength.unit} by ${activeStrength.targetDate})`
+      : `Strength consistency (${bt.days.length}d/wk) · ${phase === 'taper' ? 'Recovery load' : 'Physical readiness'}`;
+    const trainWhySi = activeStrength
+      ? `ශක්ති ඉලක්කය: ${activeStrength.title} (${activeStrength.currentValue}/${activeStrength.targetValue}${activeStrength.unit} · ${activeStrength.targetDate})`
+      : `ශක්ති පුහුණුව (සතියට දින ${bt.days.length}) · ශාරීරික සූදානම`;
+
     blocks.push({
       id: makeId('fit'),
       start: s,
-      end: s + dur,
-      orig: [s, s + dur],
-      ideal: dur,
+      end: Math.min(cutoffMin, s + dur),
+      orig: [s, Math.min(cutoffMin, s + dur)],
+      ideal: Math.min(cutoffMin, s + dur) - s,
       baseIdeal: rawDur,
       cat: trainCat,
       unit: null,
@@ -200,6 +293,9 @@ function buildDayFromBlueprint(
       elapsedSec: 0,
       title: bt.title || TRAINING_PRESETS[bt.style]?.defaultTitle || 'Body Training',
       blueprintId: 'body_training',
+      runwayPhase: phase,
+      whyThisTopic: trainWhyEn,
+      whyThisTopicSi: trainWhySi,
     });
   }
 
@@ -220,13 +316,13 @@ function buildDayFromBlueprint(
           : hb.preferredWindow === 'evening'
             ? 1140
             : wakeMin + 180);
-    const s = clamp(prefStart, wakeMin, cutoffMin - dur);
+    const s = clamp(prefStart, wakeMin, Math.max(wakeMin, cutoffMin - dur));
     blocks.push({
       id: makeId('hb'),
       start: s,
-      end: s + dur,
-      orig: [s, s + dur],
-      ideal: dur,
+      end: Math.min(cutoffMin, s + dur),
+      orig: [s, Math.min(cutoffMin, s + dur)],
+      ideal: Math.min(cutoffMin, s + dur) - s,
       baseIdeal: rawDur,
       cat: 'hobby',
       unit: null,
@@ -238,79 +334,135 @@ function buildDayFromBlueprint(
     });
   }
 
-  // 6. Auto-Balanced Subject Study Blocks inside remaining awake hours
-  const activeSubjects =
+  // 6. Runway-Phased, Marks-Per-Hour Ranked Study Blocks inside hard sleep floor
+  const rawSubjects =
     db.academicProfile?.subjects && db.academicProfile.subjects.length > 0
       ? db.academicProfile.subjects
       : ['Deep Work'];
 
+  const rankedPools = getRankedPoolsBySubject(dayKey, phase, triageMode, plan, db);
+  const subjPoolKey = (raw: string): 'm' | 'p' | 'c' | null => {
+    const low = raw.toLowerCase();
+    if (low === 'maths' || low === 'combined_maths' || low === 'combined maths') return 'm';
+    if (low === 'physics') return 'p';
+    if (low === 'chemistry') return 'c';
+    return null;
+  };
+  const activeSubjects = [...rawSubjects].sort((a, b) => {
+    const ak = subjPoolKey(a);
+    const bk = subjPoolKey(b);
+    const aScore = ak && rankedPools[ak][0]?.rank ? rankedPools[ak][0]!.rank!.score : 0;
+    const bScore = bk && rankedPools[bk][0]?.rank ? rankedPools[bk][0]!.rank!.score : 0;
+    return bScore - aScore;
+  });
+
   const fixedBusyMin = blocks.reduce((acc, b) => acc + (b.end - b.start), 0);
   const awakeSpanMin = Math.max(120, cutoffMin - wakeMin);
-  const availStudyMin = Math.max(90, awakeSpanMin - fixedBusyMin - 60);
-  const baseBlockMin = bp.studyBlockMin || 60;
+  const availStudyMin = Math.max(60, awakeSpanMin - fixedBusyMin - 30);
+  const baseBlockMin =
+    phase === 'simulation'
+      ? Math.min(90, (bp.studyBlockMin || 60) + 15)
+      : phase === 'taper'
+        ? Math.max(45, (bp.studyBlockMin || 60) - 15)
+        : bp.studyBlockMin || 60;
   const maxByWindow = Math.max(1, Math.floor(availStudyMin / (baseBlockMin + brkGap)));
-  const targetStudyCount = Math.min(maxByWindow, track === 'class' ? 4 : 6);
-
-  const niePools: Record<'maths' | 'physics' | 'chemistry', PlanConfig['units']> = {
-    maths: [],
-    physics: [],
-    chemistry: [],
-  };
-  for (const subj of ['maths', 'physics', 'chemistry'] as const) {
-    const all = plan.units.filter((u) => {
-      if (u.subject !== subj) return false;
-      if (subj === 'maths' && db.academicProfile?.mathsPart && db.academicProfile.mathsPart !== 'all') {
-        return u.part === db.academicProfile.mathsPart;
-      }
-      return true;
-    });
-    const pending = all.filter((u) => !db.theoryUnits?.[u.id]);
-    niePools[subj] = pending.length ? pending : all;
-  }
+  const phaseCapCount =
+    phase === 'taper'
+      ? track === 'class'
+        ? 2
+        : 3
+      : track === 'class'
+        ? 4
+        : 6;
+  const targetStudyCount = Math.min(maxByWindow, phaseCapCount);
 
   const cursors: Record<string, number> = {};
   let nextStudyStart = wakeMin;
   const cfgYears = getConfiguredPaperYears(db);
   const paperYr = cfgYears[dayOff % cfgYears.length] ?? 2024;
 
+  const isPracticeForSlot = (idx: number): boolean => {
+    if (triageMode) return true;
+    if (phase === 'learn') return idx % 5 === 1 || idx % 5 === 3;
+    if (phase === 'practice') return idx % 4 !== 3;
+    if (phase === 'simulation') return idx % 5 !== 4;
+    return idx % 2 === 0; // taper: light recall + targeted errors
+  };
+
   for (let i = 0; i < targetStudyCount; i++) {
-    const rawSubj = activeSubjects[(dayOff + i) % activeSubjects.length];
+    const startRotate = daysFromToday === 0 ? 0 : daysFromToday;
+    const rawSubj = activeSubjects[(startRotate + i) % activeSubjects.length];
     const subjKey = rawSubj.toLowerCase();
-    const isPractice = i % 2 === 1;
+    const isPractice = isPracticeForSlot(i);
     let cat: CategoryId = 'special_study';
     let title = '';
     let unitId: string | null = null;
     let customSubject: string | undefined;
+    let whyEn = `${PHASE_LABEL_EN[phase]} priority`;
+    let whySi = `${PHASE_LABEL_SI[phase]} ප්‍රමුඛතාව`;
 
+    const poolKey = subjPoolKey(subjKey);
     if (
-      (subjKey === 'maths' || subjKey === 'physics' || subjKey === 'chemistry') &&
+      poolKey &&
       (!db.academicProfile?.educationLevel || db.academicProfile.educationLevel === 'al')
     ) {
-      const pool = niePools[subjKey];
-      const curIdx = cursors[subjKey] || 0;
-      const picked = pool.length ? pool[(dayOff + curIdx) % pool.length] : null;
-      cursors[subjKey] = curIdx + 1;
+      const pool = rankedPools[poolKey];
+      const curIdx = cursors[poolKey] || 0;
+      const focusSpan =
+        daysFromToday === 0 ? pool.length : Math.min(pool.length, Math.max(2, Math.ceil(pool.length * 0.6)));
+      const choice = pool.length
+        ? pool[daysFromToday === 0 ? curIdx % pool.length : (daysFromToday + curIdx) % focusSpan]
+        : null;
+      cursors[poolKey] = curIdx + 1;
 
-      if (subjKey === 'maths') cat = isPractice ? 'maths_practice' : 'maths_theory';
-      else if (subjKey === 'physics') cat = isPractice ? 'physics_practice' : 'physics_theory';
+      const picked = choice?.unit || null;
+      const pickedRank = choice?.rank || null;
+
+      if (poolKey === 'm') cat = isPractice ? 'maths_practice' : 'maths_theory';
+      else if (poolKey === 'p') cat = isPractice ? 'physics_practice' : 'physics_theory';
       else cat = isPractice ? 'chem_practice' : 'chem_theory';
 
       const subjLabel = getSubjectDisplayName(subjKey, db);
-      if (isPractice) {
+      unitId = picked ? picked.id : null;
+      if (phase === 'simulation' && isPractice) {
+        title = picked
+          ? `${subjLabel} Timed Simulation (${paperYr}) — ${picked.title}`
+          : `${subjLabel} Timed Simulation (${paperYr})`;
+      } else if (phase === 'taper') {
+        title = picked
+          ? `${subjLabel} Taper Recall — ${picked.title}`
+          : `${subjLabel} Taper Consolidation`;
+      } else if (isPractice) {
         title = picked
           ? `${subjLabel} Past Paper Drill (${paperYr}) — ${picked.title}`
           : `${subjLabel} Past Paper Drill (${paperYr})`;
       } else {
-        unitId = picked ? picked.id : null;
         title = picked ? `${picked.title} (Theory & Notes)` : `${subjLabel} Core Theory`;
+      }
+
+      if (pickedRank) {
+        whyEn = `${PHASE_LABEL_EN[phase]}: ${pickedRank.whyEn}`;
+        whySi = `${PHASE_LABEL_SI[phase]}: ${pickedRank.whySi}`;
       }
     } else {
       const displaySubj = getSubjectDisplayName(rawSubj, db);
       customSubject = displaySubj;
       cat = 'special_study';
-      title = isPractice
-        ? `${displaySubj} — Practice & Problem Solving`
-        : `${displaySubj} — Deep Study & Concepts`;
+      const targetMark = bp.subjectTargetMarks?.[rawSubj] ?? bp.subjectTargetMarks?.[subjKey];
+      title =
+        phase === 'simulation'
+          ? `${displaySubj} — Timed Exam Simulation`
+          : phase === 'taper'
+            ? `${displaySubj} — Light Taper Review`
+            : isPractice
+              ? `${displaySubj} — Weakness Practice & Drills`
+              : `${displaySubj} — Deep Study & Concepts`;
+      whyEn = targetMark
+        ? `${PHASE_LABEL_EN[phase]} · Target ${targetMark}%`
+        : `${PHASE_LABEL_EN[phase]} · Balanced rotation`;
+      whySi = targetMark
+        ? `${PHASE_LABEL_SI[phase]} · ඉලක්කය ${targetMark}%`
+        : `${PHASE_LABEL_SI[phase]} · සමබර පුනරීක්ෂණය`;
     }
 
     const mult = insights?.categoryMultipliers[cat] ?? 1;
@@ -318,10 +470,10 @@ function buildDayFromBlueprint(
       ? clamp(Math.round((baseBlockMin * mult) / 5) * 5, 30, 120)
       : baseBlockMin;
 
-    // Place initially into first non-overlapping slot from wakeMin
+    // Place strictly within [wakeMin, cutoffMin] (never past sleep floor)
     let st = nextStudyStart;
     let placedSlot = false;
-    while (st + dur <= cutoffMin + 60) {
+    while (st + dur <= cutoffMin) {
       const en = st + dur;
       const hit = blocks.find((existing) => existing.start < en && existing.end > st);
       if (!hit) {
@@ -330,24 +482,49 @@ function buildDayFromBlueprint(
       }
       st = hit.end + brkGap;
     }
-    if (!placedSlot) st = Math.min(cutoffMin - dur, wakeMin + i * (dur + brkGap));
 
-    blocks.push({
-      id: makeId('st'),
-      start: st,
-      end: st + dur,
-      orig: [st, st + dur],
-      ideal: dur,
-      baseIdeal: baseBlockMin,
-      cat,
-      unit: unitId,
-      customSubject,
-      stage: null,
-      status: 'pending',
-      elapsedSec: 0,
-      title,
-    });
-    nextStudyStart = st + dur + brkGap;
+    if (placedSlot) {
+      blocks.push({
+        id: makeId('st'),
+        start: st,
+        end: st + dur,
+        orig: [st, st + dur],
+        ideal: dur,
+        baseIdeal: baseBlockMin,
+        cat,
+        unit: unitId,
+        customSubject,
+        stage: null,
+        status: 'pending',
+        elapsedSec: 0,
+        title,
+        runwayPhase: phase,
+        whyThisTopic: whyEn,
+        whyThisTopicSi: whySi,
+      });
+      nextStudyStart = st + dur + brkGap;
+    } else {
+      const fallbackStart = Math.max(wakeMin, cutoffMin - dur);
+      blocks.push({
+        id: makeId('st'),
+        start: fallbackStart,
+        end: fallbackStart + dur,
+        orig: [fallbackStart, fallbackStart + dur],
+        ideal: dur,
+        baseIdeal: baseBlockMin,
+        cat,
+        unit: unitId,
+        customSubject,
+        stage: null,
+        status: 'unscheduled',
+        reason: 'sleep_guard',
+        elapsedSec: 0,
+        title,
+        runwayPhase: phase,
+        whyThisTopic: whyEn,
+        whyThisTopicSi: whySi,
+      });
+    }
   }
 
   return deOverlapBlocks(blocks);
@@ -371,8 +548,12 @@ export function buildDayTemplate(
       ? plan.week.homeDays?.[dow] || plan.week.home || []
       : plan.week.class?.[dow] || [];
 
-  const dayOff = Math.max(0, diffDays(plan.meta.start || getTodayKey(), dayKey));
-  const unitPick = pickDayUnits(dayOff, tpl, plan, db);
+  const todayKey = getTodayKey();
+  const dayOff = Math.max(0, diffDays(plan.meta.start || todayKey, dayKey));
+  const daysFromToday = Math.max(0, diffDays(todayKey, dayKey));
+  const runway = computeRunwayPlanForDb(db, plan);
+  const phase = getRunwayPhaseForDayOffset(runway, daysFromToday);
+  const unitPick = pickDayUnits(dayKey, daysFromToday, phase, runway.triageHighYield, tpl, plan, db);
 
   const vtDone = getAllBlocks(db).filter(
     (u) => u.cat === 'vtaper' && u.status === 'completed' && getBlockEffectiveSec(u) >= 900
@@ -383,9 +564,12 @@ export function buildDayTemplate(
   const cfgYears = getConfiguredPaperYears(db);
   const paperYr = cfgYears[dayOff % cfgYears.length] ?? 2024;
   const times = parseTemplateRangeList(tpl.map((t) => t.time));
+  const cutoffMin = getHardSleepCutoffMin(dayKey, db.sleepCutoffMin, db, plan.scheduler.cutoff);
 
   return tpl.map((u, i) => {
-    const picked = unitPick[i];
+    const choice = unitPick[i];
+    const picked = choice?.unit || null;
+    const pickedRank = choice?.rank || null;
     const title = u.title
       .replace(/\{([mpc])\.(code|title)\}/g, (_, _k, prop: 'code' | 'title') =>
         picked ? String(picked[prop]) : ''
@@ -394,20 +578,39 @@ export function buildDayTemplate(
       .replace('{vt.stage}', String(vtStage ? vtStage.stage : 1))
       .replace('{vt.short}', vtStage ? vtStage.short : 'Body Training');
 
-    const [st, en] = times[i] || [360 + i * 75, 420 + i * 75];
+    const [rawSt, rawEn] = times[i] || [360 + i * 75, 420 + i * 75];
+    const dur = Math.max(15, rawEn - rawSt);
+    const isFixed = u.pin || u.cat === 'class_session' || u.cat === 'free_time';
+    const exceedsSleep = !isFixed && rawEn > cutoffMin;
+
+    let whyThisTopic: string | undefined;
+    let whyThisTopicSi: string | undefined;
+    if (pickedRank) {
+      whyThisTopic = `${PHASE_LABEL_EN[phase]}: ${pickedRank.whyEn}`;
+      whyThisTopicSi = `${PHASE_LABEL_SI[phase]}: ${pickedRank.whySi}`;
+    } else if (u.cat === 'vtaper' || u.cat === 'walk') {
+      whyThisTopic = 'Strength & consistency block';
+      whyThisTopicSi = 'ශක්ති හා අඛණ්ඩ පුහුණු සැසිය';
+    } else if (!isFixed && u.cat !== 'adaptive_buffer' && u.cat !== 'hobby') {
+      whyThisTopic = `${PHASE_LABEL_EN[phase]} · Exam readiness`;
+      whyThisTopicSi = `${PHASE_LABEL_SI[phase]} · විභාග සූදානම`;
+    }
+
     return {
       id: `${dayKey}${track[0]}${i}`,
-      start: st,
-      end: en,
-      orig: [st, en],
-      ideal: Math.max(15, en - st),
+      start: rawSt,
+      end: rawEn,
+      orig: [rawSt, rawEn],
+      ideal: dur,
       cat: u.cat,
       unit: picked ? picked.id : null,
       stage: u.cat === 'vtaper' ? (vtStage ? vtStage.stage : 1) : null,
       pin: u.pin ? true : undefined,
-      status: 'pending',
+      status: exceedsSleep ? 'unscheduled' : 'pending',
+      ...(exceedsSleep ? { reason: 'sleep_guard' } : {}),
       elapsedSec: 0,
       title,
+      ...(whyThisTopic ? { whyThisTopic, whyThisTopicSi, runwayPhase: phase } : {}),
     };
   });
 }
@@ -833,6 +1036,10 @@ export function sanitizeWorklogDB(
       typeof raw.sleepCutoffMin === 'number'
         ? clamp(Math.round(raw.sleepCutoffMin), 1260, 1680)
         : 1380, // 11:00 PM preferred sleep guardrail (up to 4:00 AM)
+    minSleepHours:
+      typeof raw.minSleepHours === 'number' && Number.isFinite(raw.minSleepHours)
+        ? clamp(Math.round(raw.minSleepHours * 2) / 2, 5, 11)
+        : 7,
     soundMuted: raw.soundMuted,
     appearance: raw.appearance,
     rev: Number(raw.rev) || 1,
@@ -1005,6 +1212,25 @@ export function sanitizeWorklogDB(
                 : TRAINING_PRESETS[btStyle].exercises.map((e) => ({ ...e })),
             },
             autoAdaptEnabled: bp.autoAdaptEnabled !== false,
+            ...(bp.subjectTargetMarks && typeof bp.subjectTargetMarks === 'object'
+              ? {
+                  subjectTargetMarks: Object.fromEntries(
+                    Object.entries(bp.subjectTargetMarks)
+                      .filter(([, v]) => Number.isFinite(Number(v)))
+                      .map(([k, v]) => [String(k), clamp(Math.round(Number(v)), 1, 100)])
+                  ),
+                }
+              : {}),
+            ...(bp.runwayWeights && typeof bp.runwayWeights === 'object'
+              ? { runwayWeights: normalizeRunwayWeights(bp.runwayWeights as Partial<RunwayWeights>) }
+              : {}),
+            minSleepHours:
+              typeof bp.minSleepHours === 'number' && Number.isFinite(bp.minSleepHours)
+                ? clamp(Math.round(bp.minSleepHours * 2) / 2, 5, 11)
+                : typeof raw.minSleepHours === 'number' && Number.isFinite(raw.minSleepHours)
+                  ? clamp(Math.round(raw.minSleepHours * 2) / 2, 5, 11)
+                  : 7,
+            ...(bp.highYieldOnly ? { highYieldOnly: true } : {}),
           };
         })()
       : undefined,
@@ -1162,7 +1388,43 @@ export function sanitizeWorklogDB(
           .filter((t) => t && (t.arm === 'binaural_40hz' || t.arm === 'control') && Number.isFinite(Number(t.scorePct)))
           .slice(-120)
       : undefined,
-    schemaVersion: 2,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    ...(Array.isArray(raw.strengthTargets)
+      ? {
+          strengthTargets: raw.strengthTargets
+            .map((t) => t as StrengthTarget & { name?: string })
+            .filter((t) => Boolean(t && typeof t.id === 'string' && (typeof t.title === 'string' || typeof t.name === 'string')))
+            .slice(0, 24)
+            .map((t) => {
+              const title = String(t.title || t.name || 'Strength Goal').trim().slice(0, 80) || 'Strength Goal';
+              return {
+                id: t.id.slice(0, 48),
+                title,
+                metric: String(t.metric || title).slice(0, 80),
+                unit: String(t.unit || 'reps').slice(0, 16),
+                currentValue: Number(t.currentValue) || 0,
+                targetValue: Math.max(1, Number(t.targetValue) || 1),
+                targetDate: String(t.targetDate || getTodayKey()),
+                updatedAt: Number(t.updatedAt) || nowMs(),
+              };
+            }),
+        }
+      : {}),
+    ...(Array.isArray(raw.strengthLogs)
+      ? {
+          strengthLogs: raw.strengthLogs
+            .filter((l): l is StrengthLogEntry => Boolean(l && typeof l.id === 'string' && typeof l.targetId === 'string'))
+            .slice(-200),
+        }
+      : {}),
+    ...(raw.sleepLogs && typeof raw.sleepLogs === 'object'
+      ? { sleepLogs: raw.sleepLogs as Record<string, SleepNightRecord> }
+      : {}),
+    ...(raw.lastCoachReplan && typeof raw.lastCoachReplan === 'object'
+      ? { lastCoachReplan: raw.lastCoachReplan as CoachReplanRecord }
+      : {}),
+    ...(typeof raw.lastCoachDayKey === 'string' ? { lastCoachDayKey: raw.lastCoachDayKey } : {}),
+    ...(typeof raw.lastWeeklyReviewAt === 'number' ? { lastWeeklyReviewAt: raw.lastWeeklyReviewAt } : {}),
     tourCompleted: Boolean(raw.tourCompleted),
     ...(typeof raw.autosaveEnabled === 'boolean' ? { autosaveEnabled: raw.autosaveEnabled } : {}),
     ...(typeof raw.experimentalFeaturesEnabled === 'boolean'

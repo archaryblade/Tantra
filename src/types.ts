@@ -78,6 +78,174 @@ export interface ScheduleBlock {
   startLatencyMin?: number;
   paperHubId?: string;
   isPaper?: boolean;
+  whyThisTopic?: string;
+  whyThisTopicSi?: string;
+  runwayPhase?: RunwayPhaseId;
+}
+
+export type RunwayPhaseId = 'learn' | 'practice' | 'simulation' | 'taper';
+
+export interface RunwayWeights {
+  learn: number;
+  practice: number;
+  simulation: number;
+  taper: number;
+}
+
+export interface RunwayPhaseSlice {
+  id: RunwayPhaseId;
+  pct: number;
+  days: number;
+  startDayOffset: number;
+  endDayOffset: number;
+}
+
+export interface RunwayPlan {
+  daysLeft: number;
+  targetDate: string | null;
+  triageHighYield: boolean;
+  activePhase: RunwayPhaseId;
+  weights: RunwayWeights;
+  phases: RunwayPhaseSlice[];
+  summaryEn: string;
+  summarySi: string;
+}
+
+export interface TopicRankEntry {
+  unitId: string;
+  code: string;
+  subject: 'maths' | 'physics' | 'chemistry';
+  title: string;
+  score: number;
+  marksPerHour: number;
+  syllabusWeight: number;
+  roomToImprove: number;
+  hoursNeeded: number;
+  currentPct: number | null;
+  dueFsrsCount: number;
+  mistakeCount: number;
+  daysSinceStudied: number | null;
+  isUntestedOrStale: boolean;
+  theoryDone: boolean;
+  whyEn: string;
+  whySi: string;
+}
+
+export interface StrengthTarget {
+  id: string;
+  title: string;
+  metric?: string;
+  currentValue: number;
+  targetValue: number;
+  unit: string;
+  targetDate: string;
+  updatedAt?: number;
+}
+
+export interface StrengthLogEntry {
+  id: string;
+  targetId: string;
+  value: number;
+  date: string;
+  note?: string;
+  ts?: number;
+}
+
+export interface SleepNightRecord {
+  date: string;
+  plannedCutoffMin: number;
+  wakeMin: number;
+  bedtimeMin: number;
+  sleepHours: number;
+  overrunMin: number;
+  shortNight: boolean;
+}
+
+export interface SleepConsistencyStats {
+  nightsTracked: number;
+  minSleepHours: number;
+  avgSleepHours: number | null;
+  onTimeNights: number;
+  shortNights: number;
+  overrunNights: number;
+  consistencyPct: number;
+  latestNight: SleepNightRecord | null;
+  needsRecoveryLoadCut: boolean;
+  recoveryCutPct: number;
+}
+
+export type FeasibilityStatus = 'on_track' | 'at_risk' | 'unrealistic';
+
+export interface FeasibilityOption {
+  action: 'cut_scope_high_yield' | 'move_deadline' | 'add_hours_within_sleep';
+  labelEn: string;
+  labelSi: string;
+  detailEn: string;
+  detailSi: string;
+  suggestedDate?: string;
+  extraDailyMin?: number;
+}
+
+export interface FeasibilityReport {
+  status: FeasibilityStatus;
+  daysLeft: number;
+  hoursNeeded: number;
+  hoursAvailable: number;
+  dailyAvailableAvgHours: number;
+  loadRatio: number;
+  headroomHoursBeforeSleep: number;
+  summaryEn: string;
+  summarySi: string;
+  options: FeasibilityOption[];
+}
+
+export interface SubjectMarkForecast {
+  subject: string;
+  labelEn: string;
+  labelSi: string;
+  currentPct: number | null;
+  targetPct: number;
+  projectedLow: number;
+  projectedHigh: number;
+  projectedExpected: number;
+  gapToTarget: number;
+  hoursAvailableToDeadline: number;
+  adherencePct: number;
+  sleepConsistencyPct: number;
+  sampleCount: number;
+  confidence: 'sparse' | 'moderate' | 'solid';
+  noteEn: string;
+  noteSi: string;
+}
+
+export type CoachReplanTrigger =
+  | 'new_day'
+  | 'day_end'
+  | 'block_missed'
+  | 'deadline_changed'
+  | 'mark_logged'
+  | 'sleep_overrun'
+  | 'weekly_review'
+  | 'goal_updated'
+  | 'manual';
+
+export interface CoachReplanSnapshot {
+  days: Record<string, DayRecord>;
+  routineBlueprint?: RoutineBlueprint;
+  sleepCutoffMin?: number;
+  hardcoreHours?: number;
+  minSleepHours?: number;
+}
+
+export interface CoachReplanRecord {
+  id: string;
+  at: number;
+  dayKey: string;
+  trigger: CoachReplanTrigger;
+  reasonEn: string;
+  reasonSi: string;
+  undone?: boolean;
+  prevSnapshot: CoachReplanSnapshot;
 }
 
 export interface PaperSectionLog {
@@ -311,6 +479,10 @@ export interface RoutineBlueprint {
   hobbies: HobbySlot[];
   bodyTraining: BodyTrainingConfig;
   autoAdaptEnabled: boolean;
+  subjectTargetMarks?: Record<string, number>;
+  runwayWeights?: RunwayWeights;
+  minSleepHours?: number;
+  highYieldOnly?: boolean;
 }
 
 export type AdaptiveWindowKey = 'morning' | 'afternoon' | 'evening';
@@ -323,6 +495,11 @@ export interface AdaptiveInsights {
   categoryMissRates: Record<string, number>;
   focusBoosts: Record<string, number>;
   summaryLines: string[];
+  runway?: RunwayPlan;
+  topicRanks?: TopicRankEntry[];
+  feasibility?: FeasibilityReport;
+  subjectForecasts?: SubjectMarkForecast[];
+  sleepConsistency?: SleepConsistencyStats;
 }
 
 export interface AcademicProfile {
@@ -343,6 +520,7 @@ export interface UiAppearanceSettings {
   wallpaperId: WallpaperId;
   glassBlur: number;
   cardOpacity: number;
+  overlayOpacity?: number;
   wallpaperOpacity: number;
   borderStrength?: number;
   specularRim?: boolean;
@@ -776,6 +954,13 @@ export interface WorklogDB {
   nOf1Trials?: NOf1Trial[];
   paperAttempts?: PaperAttemptRecord[];
   omrAttempts?: OmrAttemptRecord[];
+  minSleepHours?: number;
+  strengthTargets?: StrengthTarget[];
+  strengthLogs?: StrengthLogEntry[];
+  sleepLogs?: Record<string, SleepNightRecord>;
+  lastCoachReplan?: CoachReplanRecord;
+  lastCoachDayKey?: string;
+  lastWeeklyReviewAt?: number;
 }
 
 export interface SyllabusLevel {
@@ -875,7 +1060,7 @@ export interface PlanConfig {
 }
 
 export interface ScheduleWarning {
-  code: 'late_night' | 'overload' | 'short_sleep' | 'unscheduled_items';
+  code: 'late_night' | 'overload' | 'short_sleep' | 'unscheduled_items' | 'sleep_recovery';
   severity: 'warn' | 'danger';
   message: string;
 }

@@ -1,10 +1,14 @@
 import type {
   AdaptiveInsights,
   CategoryId,
+  CoachReplanRecord,
+  CoachReplanSnapshot,
+  CoachReplanTrigger,
   DayRecord,
   FocusMode,
   IntensityMode,
   PlanConfig,
+  RunwayPhaseId,
   ScheduleBlock,
   ScheduleWarning,
   TrackType,
@@ -14,10 +18,18 @@ import {
   computeAdaptiveInsights,
   computeBjorkInterleavingBonus,
   computeCircadianUltradianFactor,
+  computeRunwayPlanForDb,
+  computeSleepConsistency,
   computeZpdPriorityBoost,
+  evaluateCoachFeasibility,
+  getHardSleepCutoffMin,
+  getMinSleepMinutes,
+  getNextDayWakeMin,
   getWakeMinForTrack,
+  rankTopicsByMarksPerHour,
+  recordSleepNightEntry,
 } from './studyEngine.ts';
-import { ensureDayRecord } from './migrate.ts';
+import { buildDayTemplate, ensureDayRecord, hasAnyScheduleSource } from './migrate.ts';
 import { clamp } from './math.ts';
 import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate, nowMs, nowDate } from './time.ts';
 import { getBlockLiveSec, getMinCompleteSec, isPaperBlock } from './xp.ts';
@@ -86,6 +98,7 @@ export interface DayCapacityInfo {
   recommendedCapMin: number;
   hardcoreHours: number | null;
   effectiveCutoff: number;
+  sleepFloorCutoff?: number;
   remainingWallMin: number;
   cutoffPassed: boolean;
 }
@@ -137,7 +150,8 @@ export function getDayCapacityInfo(
     .reduce((acc, b) => acc + Math.max(0, b.end - b.start), 0);
 
   const prefCutoff = getPreferredSleepCutoff(day, db);
-  const hardCeiling = Math.min(Math.max(plan.scheduler.cutoff || 1680, 1680), prefCutoff);
+  const sleepFloorCutoff = getNextDayWakeMin(dayKey, db) + 1440 - getMinSleepMinutes(db);
+  const hardCeiling = getHardSleepCutoffMin(dayKey, prefCutoff, db, plan.scheduler.cutoff);
   const cutoffPassed = isToday && hardCeiling <= effectiveStartMin;
 
   // Compute exact non-overlapping free intervals from effectiveStartMin to hardCeiling.
@@ -209,6 +223,7 @@ export function getDayCapacityInfo(
     recommendedCapMin,
     hardcoreHours,
     effectiveCutoff,
+    sleepFloorCutoff,
     remainingWallMin,
     cutoffPassed,
   };
@@ -255,10 +270,17 @@ function scoreBlockPriority(
   }
   // 2) Bjork desirable-difficulty cross-subject interleaving
   s += computeBjorkInterleavingBonus(b.cat, recentPlacedCats);
-  // 3) Vygotsky ZPD mastery band (45-88%) + overdue FSRS cards + exam proximity
+  // 3) Vygotsky ZPD mastery band (45-88%) + overdue FSRS cards + exam proximity + marks/hour ranking boost
   if (db) {
     const subj = b.customSubject || plan.categories[b.cat]?.subj;
     s += computeZpdPriorityBoost(b.unit, db, subj, dayKey);
+    if (b.unit && insights?.topicRanks && insights.topicRanks.length > 0) {
+      const rankIdx = insights.topicRanks.findIndex((r) => r.unitId === b.unit);
+      if (rankIdx >= 0) {
+        const maxR = Math.max(1, insights.topicRanks[0].score);
+        s += Math.round((insights.topicRanks[rankIdx].score / maxR) * 16);
+      }
+    }
   }
 
   if (intensity === 'hard') {
@@ -307,8 +329,9 @@ export function packDaySchedule(
   const buf = getEffectiveBreakMin(day, db, plan);
   const autoAdapt = db.routineBlueprint ? db.routineBlueprint.autoAdaptEnabled !== false : false;
   const insights = autoAdapt ? computeAdaptiveInsights(db, plan) : null;
-  const packCeiling =
-    intensity === 'hard' ? capInfo.effectiveCutoff : Math.max(capInfo.effectiveCutoff, 1440);
+  const sleepStats = computeSleepConsistency(db, dayKey);
+  // Sleep is a hard rule across ALL modes (never schedule past cutoff or cut into 7h+ sleep floor)
+  const packCeiling = capInfo.effectiveCutoff;
 
   // Locked intervals: completed blocks in active range, running block, fixed anchors (class/free_time/pin)
   const lockedIntervals: Array<[number, number]> = [];
@@ -410,11 +433,27 @@ export function packDaySchedule(
       return b.prio - a.prio || a.origStart - b.origStart;
     });
 
-  // If Hardcore hours target is active, enforce budget cap for flexible blocks
-  const maxFlexMinBudget =
+  // Hardcore hours cap + recovery load reduction after a sleep overrun or short night
+  const baseHardCap =
     intensity === 'hard' && capInfo.hardcoreHours !== null
       ? capInfo.hardcoreHours * 60
       : Infinity;
+
+  const isNextDayAfterBadNight = Boolean(
+    sleepStats.needsRecoveryLoadCut &&
+      sleepStats.latestNight &&
+      sleepStats.latestNight.date < dayKey &&
+      diffDays(sleepStats.latestNight.date, dayKey) === 1
+  );
+  const recoveryBaselineMin =
+    baseHardCap < Infinity ? baseHardCap : capInfo.recommendedCapMin;
+  const recoveryBudgetMin = isNextDayAfterBadNight
+    ? Math.max(
+        90,
+        Math.round((recoveryBaselineMin * (1 - sleepStats.recoveryCutPct / 100)) / 15) * 15
+      )
+    : Infinity;
+  const maxFlexMinBudget = Math.min(baseHardCap, recoveryBudgetMin);
 
   let usedFlexMin = list
     .filter(
@@ -453,7 +492,7 @@ export function packDaySchedule(
 
     if (usedFlexMin + c.minDur > maxFlexMinBudget) {
       b.status = 'unscheduled';
-      b.reason = 'hour_cap';
+      b.reason = isNextDayAfterBadNight && recoveryBudgetMin <= baseHardCap ? 'sleep_guard' : 'hour_cap';
       droppedCount++;
       continue;
     }
@@ -496,7 +535,10 @@ export function packDaySchedule(
       placedCount++;
     } else {
       b.status = 'unscheduled';
-      b.reason = 'no_room';
+      b.reason =
+        capInfo.sleepFloorCutoff !== undefined && capInfo.effectiveCutoff <= capInfo.sleepFloorCutoff && isNextDayAfterBadNight
+          ? 'sleep_guard'
+          : 'no_room';
       droppedCount++;
     }
   }
@@ -542,7 +584,7 @@ export function adjustScheduleForHardcoreHours(
           b.ideal ||
           (b.orig ? Math.max(15, b.orig[1] - b.orig[0]) : Math.max(15, b.end - b.start));
       }
-      if (b.status === 'unscheduled' && (b.reason === 'hour_cap' || b.reason === 'no_room')) {
+      if (b.status === 'unscheduled' && (b.reason === 'hour_cap' || b.reason === 'no_room' || b.reason === 'sleep_guard')) {
         b.status = b.elapsedSec > 0 ? 'paused' : 'pending';
         delete b.reason;
       }
@@ -681,11 +723,16 @@ export function adjustScheduleForHardcoreHours(
           ? 'Pure Maths'
           : 'Combined Maths';
 
+    const rankedFallback = rankTopicsByMarksPerHour(db, plan, { todayKey: dayKey });
+    const rankScoreMap = new Map(rankedFallback.map((r) => [r.unitId, r]));
+    fallbackUnits.sort((a, b) => (rankScoreMap.get(b.id)?.score ?? 0) - (rankScoreMap.get(a.id)?.score ?? 0));
+
     while (remainingNeed >= 40 && seq < 12) {
       const u =
         fallbackUnits.length > 0
           ? fallbackUnits[seq % fallbackUnits.length]
           : undefined;
+      const uRank = u ? rankScoreMap.get(u.id) : undefined;
       const isPaperCycle = !u || seq % 3 === 2;
       const dur = isPaperCycle
         ? clamp(remainingNeed, 45, 120)
@@ -723,6 +770,12 @@ export function adjustScheduleForHardcoreHours(
           title: isPaperCycle
             ? `Hardcore Drill: ${cat.startsWith('physics') ? 'Physics' : cat.startsWith('chem') ? 'Chemistry' : mathsPaperLabel} Past Paper`
             : `Rapid Theory Sweep: ${u.title}`,
+          whyThisTopic: uRank
+            ? `High-priority boost: ${uRank.whyEn}`
+            : 'Added within sleep cap to meet daily hour target',
+          whyThisTopicSi: uRank
+            ? `ඉහළ ප්‍රමුඛතාව: ${uRank.whySi}`
+            : 'නින්ද සීමාව තුළ දෛනික ඉලක්කය සපුරාලීමට එක් කරන ලදී',
         });
         addedUnits++;
       }
@@ -794,31 +847,53 @@ export function computeDayWarnings(
     });
   }
 
-  if (latestEnd > 1440 && prefSleep <= 1560) {
-    const tomorrowTrack = inferTrackForDate(addDays(dayKey, 1), db);
-    const tomorrowWake = getWakeMinForTrack(tomorrowTrack, db);
-    const sleepHrs = (tomorrowWake + 1440 - latestEnd) / 60;
-    if (sleepHrs < 6) {
-      warnings.push({
-        code: 'short_sleep',
-        severity: 'danger',
-        message:
-          lang === 'si'
-            ? `හෙට ${formatMin12(tomorrowWake, 'si')} අවදි වීමට පෙර පැය ${sleepHrs.toFixed(1)}ක නින්දක් පමණි.`
-            : `Only ${sleepHrs.toFixed(1)}h sleep window before tomorrow's ${formatMin12(tomorrowWake)} wake-up.`,
-      });
-    }
+  const minSleepHrs = Number((getMinSleepMinutes(db) / 60).toFixed(1));
+  const tomorrowTrack = inferTrackForDate(addDays(dayKey, 1), db);
+  const tomorrowWake = getWakeMinForTrack(tomorrowTrack, db);
+  const sleepHrs = (tomorrowWake + 1440 - latestEnd) / 60;
+  if (latestEnd > 1200 && sleepHrs < minSleepHrs) {
+    warnings.push({
+      code: 'short_sleep',
+      severity: 'danger',
+      message:
+        lang === 'si'
+          ? `හෙට ${formatMin12(tomorrowWake, 'si')} අවදි වීමට පෙර පැය ${sleepHrs.toFixed(1)}ක නින්දක් පමණි (අවම පැය ${minSleepHrs} අවශ්‍යයි).`
+          : `Only ${sleepHrs.toFixed(1)}h sleep window before tomorrow's ${formatMin12(tomorrowWake)} wake-up (${minSleepHrs}h minimum required).`,
+    });
   }
 
-  const unschedCount = blocks.filter((b) => b.status === 'unscheduled').length;
+  const sleepStats = computeSleepConsistency(db, dayKey);
+  if (
+    sleepStats.needsRecoveryLoadCut &&
+    sleepStats.latestNight &&
+    sleepStats.latestNight.date < dayKey &&
+    diffDays(sleepStats.latestNight.date, dayKey) === 1
+  ) {
+    warnings.push({
+      code: 'sleep_recovery',
+      severity: 'warn',
+      message:
+        lang === 'si'
+          ? `ඊයේ නින්ද අඩුවීම/ප්‍රමාදය නිසා අද අධ්‍යයන බර ${sleepStats.recoveryCutPct}% කින් අඩු කරන ලදී.`
+          : `Recovery guard active: lowered today's load by ${sleepStats.recoveryCutPct}% after last night's sleep overrun/short night.`,
+    });
+  }
+
+  const unschedList = blocks.filter((b) => b.status === 'unscheduled');
+  const unschedCount = unschedList.length;
   if (unschedCount > 0) {
+    const sleepDropped = unschedList.filter((b) => b.reason === 'sleep_guard').length;
     warnings.push({
       code: 'unscheduled_items',
       severity: 'warn',
       message:
         lang === 'si'
-          ? `සැසි ${unschedCount} ක් අද කාල සීමාවට ඇතුළත් කළ නොහැකි විය — හෙටට ගෙන යන්න.`
-          : `${unschedCount} block${unschedCount === 1 ? '' : 's'} couldn't fit today's budget — roll them to tomorrow.`,
+          ? sleepDropped > 0
+            ? `නින්ද සීමාව ආරක්ෂා කිරීමට සැසි ${unschedCount} ක් අද ඉවත් කරන ලදී — ඉඩ ඇති පමණක් හෙටට ගෙන යන්න.`
+            : `සැසි ${unschedCount} ක් අද කාල සීමාවට ඇතුළත් කළ නොහැකි විය.`
+          : sleepDropped > 0
+            ? `${unschedCount} lower-priority block${unschedCount === 1 ? '' : 's'} dropped to protect your sleep floor.`
+            : `${unschedCount} block${unschedCount === 1 ? '' : 's'} couldn't fit today's budget before sleep limits.`,
     });
   }
 
@@ -836,15 +911,47 @@ export function rolloverBlocksToTomorrow(
   const nextKey = addDays(fromDayKey, 1);
   const nextDay = ensureDayRecord(db, nextKey, plan);
   const nextList = nextDay[nextDay.track] || [];
+  const nextCap = getDayCapacityInfo(nextKey, nextDay, db, plan);
+  const nextBuf = getEffectiveBreakMin(nextDay, db, plan);
+  const nextIntensity = getEffectiveIntensity(nextDay, db);
+  const nextFocus = getEffectiveFocus(nextDay, db);
+
+  // Never silently pile missed/overflow work onto tomorrow past tomorrow's sleep limit!
+  const nextRemainingRoomMin = Math.max(
+    0,
+    nextCap.remainingWallMin - nextCap.scheduledFlexMin
+  );
 
   const targetSet = blockIds ? new Set(blockIds) : null;
-  const toMove = list.filter((b) => {
+  const candidates = list.filter((b) => {
     if (isFixedAnchor(b) || b.status === 'completed' || b.status === 'missed') return false;
     if (targetSet) return targetSet.has(b.id);
     if (b.status === 'unscheduled') return true;
-    const pref = getPreferredSleepCutoff(day, db);
-    return b.end > pref;
+    return b.end > nextCap.effectiveCutoff;
   });
+
+  if (candidates.length === 0 || nextRemainingRoomMin < 20) return 0;
+
+  // Sort candidates by priority so only the highest-value blocks that genuinely fit are moved
+  const rankedCandidates = [...candidates].sort(
+    (a, b) =>
+      scoreBlockPriority(b, nextIntensity, nextFocus, nextKey, nextCap.wakeMin, plan, null, false, db) -
+      scoreBlockPriority(a, nextIntensity, nextFocus, nextKey, nextCap.wakeMin, plan, null, false, db)
+  );
+
+  let budgetLeftMin = nextRemainingRoomMin;
+  const toMove: ScheduleBlock[] = [];
+  for (const b of rankedCandidates) {
+    const dur = Math.max(15, b.ideal || b.end - b.start);
+    const cf = plan.scheduler.cats[b.cat] || { rigid: true };
+    const minDur = b.fixed ?? cf.rigid ?? (cf.minFrac === undefined)
+      ? dur
+      : clamp(Math.round((dur * (cf.minFrac ?? 0.6)) / 5) * 5, 15, dur);
+    if (minDur + nextBuf <= budgetLeftMin) {
+      toMove.push(b);
+      budgetLeftMin -= Math.min(dur, budgetLeftMin) + nextBuf;
+    }
+  }
 
   if (toMove.length === 0) return 0;
 
@@ -852,13 +959,14 @@ export function rolloverBlocksToTomorrow(
   day[day.track] = list.filter((b) => !moveIds.has(b.id));
 
   for (const b of toMove) {
-    nextList.push({
+    const movedBlock: ScheduleBlock = {
       ...b,
       id: `${nextKey}${nextDay.track[0]}r_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       status: b.elapsedSec > 0 ? 'paused' : 'pending',
       custom: true,
-    });
-    delete nextList[nextList.length - 1].reason;
+    };
+    delete movedBlock.reason;
+    nextList.push(movedBlock);
   }
 
   packDaySchedule(nextKey, db, plan, { pullFromNow: false });
@@ -1097,11 +1205,273 @@ export function endDayNow(
     }
   }
 
+  if (endMin >= 1140) {
+    recordSleepNightEntry(db, {
+      dayKey,
+      bedtimeMin: endMin,
+      plannedCutoffMin: db.sleepCutoffMin ?? 1380,
+    });
+  }
+
   return { endMin, missedCount, completedCount };
 }
 
 export function daysUntil(fromDay: string, toDay: string): number {
   return diffDays(fromDay, toDay);
+}
+
+const REPLAN_TRIGGER_EN: Record<CoachReplanTrigger, string> = {
+  new_day: 'New day opened',
+  day_end: 'Day ended',
+  block_missed: 'Block missed',
+  deadline_changed: 'Deadline updated',
+  mark_logged: 'New marks logged',
+  sleep_overrun: 'Sleep guard triggered',
+  weekly_review: 'Weekly review ran',
+  goal_updated: 'Targets updated',
+  manual: 'Plan refreshed',
+};
+
+const REPLAN_TRIGGER_SI: Record<CoachReplanTrigger, string> = {
+  new_day: 'නව දිනය ඇරඹුණි',
+  day_end: 'දිනය අවසන් විය',
+  block_missed: 'සැසියක් මඟහැරුණි',
+  deadline_changed: 'විභාග දිනය වෙනස් විය',
+  mark_logged: 'නව ලකුණු සටහන් විය',
+  sleep_overrun: 'නින්ද ආරක්ෂකය ක්‍රියාත්මක විය',
+  weekly_review: 'සතිපතා සමාලෝචනය ක්‍රියාත්මක විය',
+  goal_updated: 'ඉලක්ක යාවත්කාලීන විය',
+  manual: 'සැලසුම යාවත්කාලීන විය',
+};
+
+export function captureCoachReplanSnapshot(
+  db: WorklogDB,
+  todayKey = getTodayKey()
+): CoachReplanSnapshot {
+  const prevDays: Record<string, DayRecord> = {};
+  for (const [dk, val] of Object.entries(db.days || {})) {
+    if (dk >= todayKey) {
+      prevDays[dk] = JSON.parse(JSON.stringify(val)) as DayRecord;
+    }
+  }
+  return {
+    days: prevDays,
+    routineBlueprint: db.routineBlueprint
+      ? (JSON.parse(JSON.stringify(db.routineBlueprint)) as WorklogDB['routineBlueprint'])
+      : undefined,
+    sleepCutoffMin: db.sleepCutoffMin,
+    hardcoreHours: db.hardcoreHours,
+    minSleepHours: db.minSleepHours,
+  };
+}
+
+export function replanFromToday(
+  db: WorklogDB,
+  plan: PlanConfig,
+  trigger: CoachReplanTrigger,
+  opts: {
+    blockTitle?: string;
+    todayKey?: string;
+    recordHistory?: boolean;
+    prevSnapshot?: CoachReplanSnapshot;
+  } = {}
+): CoachReplanRecord | null {
+  const todayKey = opts.todayKey || getTodayKey();
+  if (!hasAnyScheduleSource(db, plan)) {
+    return null;
+  }
+
+  const prevSnapshot = opts.prevSnapshot || captureCoachReplanSnapshot(db, todayKey);
+
+  // Rebuild today & future unstarted blueprint slots with latest marks/hr ranking + runway phase + sleep guard
+  const tomorrowKey = addDays(todayKey, 1);
+  const candidateKeys = new Set<string>([todayKey, tomorrowKey]);
+  for (const dk of Object.keys(db.days || {})) {
+    if (dk >= todayKey) candidateKeys.add(dk);
+  }
+
+  for (const dk of Array.from(candidateKeys).sort()) {
+    const existing = db.days[dk];
+    const track = existing?.track || inferTrackForDate(dk, db);
+    const list = existing?.[track] || [];
+    const lockedBlocks = list.filter(
+      (b) =>
+        b.status === 'completed' ||
+        b.status === 'running' ||
+        b.status === 'paused' ||
+        b.status === 'missed' ||
+        Boolean(b.custom) ||
+        Boolean(b.campaignId) ||
+        Boolean(b.pin) ||
+        isImmutableClass(b)
+    );
+
+    if (lockedBlocks.length === 0) {
+      const nextDay: DayRecord = existing
+        ? { ...existing, track }
+        : {
+            track,
+            intensity: db.intensity || 'normal',
+            focus: db.focus || 'balanced',
+          };
+      nextDay[track] = buildDayTemplate(dk, track, plan, db);
+      db.days[dk] = nextDay;
+    } else if (dk === todayKey && db.routineBlueprint) {
+      // Preserve active/done/missed/custom/fixed blocks on Today and refresh untouched blueprint study slots
+      const freshTemplate = buildDayTemplate(dk, track, plan, db);
+      const lockedUnits = new Set(
+        lockedBlocks
+          .filter((b) => b.unit && (b.status === 'completed' || b.status === 'running' || b.status === 'paused'))
+          .map((b) => b.unit as string)
+      );
+      const lockedBlueprints = new Set(lockedBlocks.map((b) => b.blueprintId).filter(Boolean));
+      const freshSlots = freshTemplate.filter(
+        (b) =>
+          !isImmutableClass(b) &&
+          !b.pin &&
+          (!b.blueprintId || !lockedBlueprints.has(b.blueprintId)) &&
+          (!b.unit || !lockedUnits.has(b.unit))
+      );
+      const targetMaxFlexSlots = Math.max(0, 6 - lockedBlocks.filter((b) => !isImmutableClass(b) && b.cat !== 'free_time').length);
+      db.days[dk] = {
+        ...existing!,
+        track,
+        [track]: [...lockedBlocks, ...freshSlots.slice(0, Math.max(1, targetMaxFlexSlots))],
+      };
+    } else if (dk === todayKey && existing) {
+      const freshById = new Map(buildDayTemplate(dk, track, plan, db).map((t) => [t.id, t]));
+      db.days[dk] = {
+        ...existing,
+        track,
+        [track]: list.map((b) => {
+          if (
+            b.status === 'pending' &&
+            !b.custom &&
+            !b.pin &&
+            !isImmutableClass(b) &&
+            (b.elapsedSec || 0) === 0
+          ) {
+            const fresh = freshById.get(b.id);
+            if (fresh) {
+              return {
+                ...b,
+                unit: fresh.unit,
+                title: fresh.title,
+                whyThisTopic: fresh.whyThisTopic,
+                whyThisTopicSi: fresh.whyThisTopicSi,
+                runwayPhase: fresh.runwayPhase,
+              };
+            }
+          }
+          return b;
+        }),
+      };
+    }
+  }
+
+  const packToday = packDaySchedule(todayKey, db, plan, {
+    pullFromNow: todayKey === getTodayKey(),
+  });
+  packDaySchedule(tomorrowKey, db, plan, { pullFromNow: false });
+
+  const runway = computeRunwayPlanForDb(db, plan);
+  const topTopic = rankTopicsByMarksPerHour(db, plan, { todayKey })[0];
+  const feas = evaluateCoachFeasibility(db, plan);
+  const sleepStats = computeSleepConsistency(db, todayKey);
+  const isRecoveryCut =
+    sleepStats.needsRecoveryLoadCut &&
+    sleepStats.latestNight &&
+    diffDays(sleepStats.latestNight.date, todayKey) <= 1;
+
+  const phaseEn: Record<RunwayPhaseId, string> = {
+    learn: 'Learn',
+    practice: 'Practice',
+    simulation: 'Exam Sim',
+    taper: 'Taper',
+  };
+  const phaseSi: Record<RunwayPhaseId, string> = {
+    learn: 'ඉගෙනුම',
+    practice: 'පුහුණුව',
+    simulation: 'අනුකරණ',
+    taper: 'ලිහිල්',
+  };
+  const feasEn =
+    feas.status === 'on_track' ? 'On track' : feas.status === 'at_risk' ? 'At risk' : 'Unrealistic';
+  const feasSi =
+    feas.status === 'on_track' ? 'නිවැරදි මඟේ' : feas.status === 'at_risk' ? 'අවදානම්' : 'නින්ද සීමාව ඉක්මවයි';
+
+  const prefixEn = opts.blockTitle
+    ? `${REPLAN_TRIGGER_EN[trigger]} ("${opts.blockTitle.slice(0, 28)}")`
+    : REPLAN_TRIGGER_EN[trigger];
+  const prefixSi = opts.blockTitle
+    ? `${REPLAN_TRIGGER_SI[trigger]} ("${opts.blockTitle.slice(0, 24)}")`
+    : REPLAN_TRIGGER_SI[trigger];
+
+  const detailsEn: string[] = [
+    `${phaseEn[runway.activePhase]} phase (${runway.daysLeft}d left)`,
+  ];
+  const detailsSi: string[] = [
+    `${phaseSi[runway.activePhase]} (දින ${runway.daysLeft})`,
+  ];
+  if (topTopic) {
+    detailsEn.push(`top focus: ${topTopic.code}`);
+    detailsSi.push(`ප්‍රමුඛ ඒකකය: ${topTopic.code}`);
+  }
+  if (isRecoveryCut) {
+    detailsEn.push(`-${sleepStats.recoveryCutPct}% sleep recovery load`);
+    detailsSi.push(`නින්ද ආරක්ෂාවට බර -${sleepStats.recoveryCutPct}%`);
+  } else if (packToday.dropped > 0) {
+    detailsEn.push(`${packToday.dropped} deferred before sleep floor`);
+    detailsSi.push(`නින්ද සීමාවට පෙර සැසි ${packToday.dropped} ක් ඉවත් කළා`);
+  }
+  detailsEn.push(feasEn);
+  detailsSi.push(feasSi);
+
+  const record: CoachReplanRecord = {
+    id: `replan_${nowMs().toString(36)}`,
+    trigger,
+    at: nowMs(),
+    dayKey: todayKey,
+    reasonEn: `${prefixEn} -> ${detailsEn.join(' · ')}.`,
+    reasonSi: `${prefixSi} -> ${detailsSi.join(' · ')}.`,
+    undone: false,
+    prevSnapshot,
+  };
+
+  if (opts.recordHistory !== false) {
+    db.lastCoachReplan = record;
+  }
+  if (trigger === 'new_day') {
+    db.lastCoachDayKey = todayKey;
+  }
+  if (trigger === 'weekly_review') {
+    db.lastWeeklyReviewAt = nowMs();
+  }
+  return record;
+}
+
+export function undoLastCoachReplan(db: WorklogDB): { ok: boolean; record?: CoachReplanRecord } {
+  const rec = db.lastCoachReplan;
+  if (!rec || rec.undone || !rec.prevSnapshot) {
+    return { ok: false };
+  }
+  const snap = rec.prevSnapshot;
+  for (const dk of Object.keys(db.days || {})) {
+    if (dk >= rec.dayKey && !(dk in snap.days)) {
+      delete db.days[dk];
+    }
+  }
+  for (const [dk, dayVal] of Object.entries(snap.days)) {
+    db.days[dk] = JSON.parse(JSON.stringify(dayVal)) as DayRecord;
+  }
+  db.routineBlueprint = snap.routineBlueprint
+    ? (JSON.parse(JSON.stringify(snap.routineBlueprint)) as WorklogDB['routineBlueprint'])
+    : undefined;
+  db.sleepCutoffMin = snap.sleepCutoffMin;
+  db.hardcoreHours = snap.hardcoreHours;
+  db.minSleepHours = snap.minSleepHours;
+  rec.undone = true;
+  return { ok: true, record: rec };
 }
 
 export function reorderBlockStep(

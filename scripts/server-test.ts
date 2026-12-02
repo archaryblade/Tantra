@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { WebSocket } from 'ws';
 import {
   formatDailyBackupName,
   formatHourlyBackupName,
@@ -292,6 +293,96 @@ async function runCoreServerTests() {
     assert.ok(corruptBackup, `Expected db.json.corrupt-* in ${dataDir}, got: ${files.join(', ')}`);
     const preservedContent = fs.readFileSync(path.join(dataDir, corruptBackup), 'utf8');
     assert.equal(preservedContent, corruptPayload);
+    // 8. CSP allows https: images & package.json defaults do not hardcode --lan
+    const csp = String(bootRes.headers['content-security-policy'] || '');
+    assert.match(csp, /img-src[^;]*https:/, `Expected CSP img-src to allow https:, got: ${csp}`);
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    assert.equal(String(pkg.scripts?.dev || '').includes('--lan'), false, 'package.json dev script must not hardcode --lan');
+    assert.equal(String(pkg.scripts?.start || '').includes('--lan'), false, 'package.json start script must not hardcode --lan');
+
+    // 9. /ws/portal multi-viewer targeted WebRTC signaling + socket error resilience
+    const portalRes = await httpRequest({ port, method: 'POST', path: '/api/portal/session' });
+    assert.equal(portalRes.status, 200);
+    const { roomId, hostToken, viewerToken } = portalRes.json;
+
+    const connectWs = (role: string, token: string) =>
+      new Promise<{ ws: WebSocket; authOk: any; messages: any[] }>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/portal`);
+        const messages: any[] = [];
+        ws.on('message', (buf) => {
+          const parsed = JSON.parse(buf.toString('utf8'));
+          messages.push(parsed);
+          if (parsed.type === 'auth_ok') {
+            resolve({ ws, authOk: parsed, messages });
+          }
+        });
+        ws.on('open', () => {
+          ws.send(JSON.stringify({ type: 'auth', roomId, role, token }));
+        });
+        ws.on('error', reject);
+      });
+
+    const hostConn = await connectWs('host', hostToken);
+    const viewer1Conn = await connectWs('viewer', viewerToken);
+    const viewer2Conn = await connectWs('viewer', viewerToken);
+    const v1Id = viewer1Conn.authOk.viewerId;
+    const v2Id = viewer2Conn.authOk.viewerId;
+    assert.ok(v1Id && v2Id && v1Id !== v2Id, 'Each viewer must receive a unique viewerId');
+
+    await new Promise((r) => setTimeout(r, 80));
+    const hostPeerStates = hostConn.messages.filter((m) => m.type === 'peer_state');
+    const latestState = hostPeerStates[hostPeerStates.length - 1]?.state;
+    assert.equal(latestState?.viewerCount, 2);
+    assert.deepEqual(new Set(latestState?.viewerIds), new Set([v1Id, v2Id]));
+
+    // Targeted offer from host reaches only viewer1
+    hostConn.ws.send(
+      JSON.stringify({ type: 'rtc_offer', targetViewerId: v1Id, payload: { sdp: 'offer-v1' } })
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(
+      viewer1Conn.messages.some((m) => m.type === 'rtc_offer' && m.payload?.sdp === 'offer-v1'),
+      'viewer1 must receive targeted rtc_offer'
+    );
+    assert.equal(
+      viewer2Conn.messages.some((m) => m.type === 'rtc_offer'),
+      false,
+      'viewer2 must NOT receive offer targeted at viewer1'
+    );
+
+    // Answer from viewer2 reaches host tagged with viewer2's viewerId
+    viewer2Conn.ws.send(JSON.stringify({ type: 'rtc_answer', payload: { sdp: 'ans-v2' } }));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(
+      hostConn.messages.some(
+        (m) => m.type === 'rtc_answer' && m.viewerId === v2Id && m.payload?.sdp === 'ans-v2'
+      ),
+      'host must receive rtc_answer tagged with viewerId'
+    );
+
+    // Abrupt socket reset / invalid WS frame must NOT crash server
+    await new Promise<void>((resolve) => {
+      const rawSock = net.createConnection({ port, host: '127.0.0.1' }, () => {
+        rawSock.write(
+          `GET /ws/portal HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`
+        );
+        setTimeout(() => {
+          rawSock.write(Buffer.from([0xff, 0xff, 0x00, 0x00]));
+          rawSock.resetAndDestroy?.() ?? rawSock.destroy();
+          resolve();
+        }, 50);
+      });
+      rawSock.on('error', () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 80));
+
+    hostConn.ws.close();
+    viewer1Conn.ws.close();
+    viewer2Conn.ws.close();
+
+    const postWsBoot = await httpRequest({ port, path: '/api/bootstrap' });
+    assert.equal(postWsBoot.status, 200, 'Server must remain healthy after malformed WS socket reset');
   } catch (err) {
     if (stderr) console.error('Server stderr:\n', stderr);
     throw err;
@@ -300,7 +391,7 @@ async function runCoreServerTests() {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 
-  // 7. --lan starts and prints multi-line security warning
+  // 10. --lan starts and prints multi-line security warning
   const lanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tantra-lan-test-'));
   const lanPort = await getFreePort();
   let lanChild: ChildProcess | null = null;
@@ -329,7 +420,7 @@ async function runCoreServerTests() {
     fs.rmSync(lanDir, { recursive: true, force: true });
   }
 
-  console.log('PASS: Server integration & security tests (loopback, Host/Origin 403, --lan warning, rev, corrupt preservation)');
+  console.log('PASS: Server integration & security tests (loopback, CSP, WS multi-viewer & error resilience, --lan warning, rev, corrupt preservation)');
 }
 
 async function runBackupRetentionTests() {

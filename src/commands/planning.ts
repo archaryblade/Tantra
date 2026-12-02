@@ -1,10 +1,13 @@
 import type {
   AuditChainEntry,
   CategoryId,
+  FeasibilityOption,
   FocusMode,
   IntensityMode,
   PlanConfig,
   PlannerAction,
+  RunwayWeights,
+  StrengthTarget,
   TrackType,
   WorklogDB,
 } from '../types.ts';
@@ -18,17 +21,25 @@ import { ensureDayRecord, resetTimelineFromDate } from '../lib/migrate.ts';
 import { applyPlannerActions } from '../lib/nlp.ts';
 import {
   adjustScheduleForHardcoreHours,
+  captureCoachReplanSnapshot,
   endDayNow as _endDayNow,
   getDayCapacityInfo,
   getEffectiveBreakMin,
   getEffectiveIntensity,
   isImmutableClass,
   packDaySchedule,
+  replanFromToday,
   reorderBlockToSlot,
   rolloverBlocksToTomorrow,
   scheduleBreakOrFreeTimeActivity as _scheduleBreakOrFreeTimeActivity,
+  undoLastCoachReplan,
 } from '../lib/scheduler.ts';
-import { getNowMinutes, getTodayKey, nowDate, nowMs, parseClockStr } from '../lib/time.ts';
+import {
+  createDefaultBlueprint,
+  normalizeRunwayWeights,
+  recordSleepNightEntry,
+} from '../lib/studyEngine.ts';
+import { addDays, getNowMinutes, getTodayKey, nowDate, nowMs, parseClockStr } from '../lib/time.ts';
 import { appendAuditChainEntry } from '../lib/trustAndGraph.ts';
 import {
   PENALTY_DEFER,
@@ -139,7 +150,9 @@ export function buildExamPrep(
   plan: PlanConfig,
   args: { req: ExamPrepRequest }
 ) {
-  return buildExamPrepCampaign(args.req, draft, plan);
+  const res = buildExamPrepCampaign(args.req, draft, plan);
+  replanFromToday(draft, plan, 'deadline_changed');
+  return res;
 }
 
 export function unlockBlock(
@@ -505,6 +518,7 @@ export function performBlockAction(
   b.needsTrade = true;
   delete b.reason;
   if (targetIsToday) packDaySchedule(targetDayKey, draft, plan, { pullFromNow: true });
+  replanFromToday(draft, plan, 'block_missed', { blockTitle: b.title });
   return {
     ok: true,
     sound: 'error',
@@ -619,9 +633,11 @@ export function endDay(
   plan: PlanConfig,
   args: { date: string }
 ): { completedCount: number; missedCount: number } {
-  // Forward to scheduler engine's endDayNow without changing semantics.
-  // Imported lazily here via scheduler module; already imported above if needed.
-  return _endDayNow(args.date, draft, plan);
+  const res = _endDayNow(args.date, draft, plan);
+  const sleepRec = draft.sleepLogs?.[args.date];
+  const isSleepIssue = Boolean(sleepRec && (sleepRec.overrunMin > 0 || sleepRec.shortNight));
+  replanFromToday(draft, plan, isSleepIssue ? 'sleep_overrun' : 'day_end');
+  return res;
 }
 
 export function setTrack(
@@ -800,6 +816,8 @@ export function setSleepCutoff(
   plan: PlanConfig,
   args: { date: string; min: number }
 ): void {
+  const prevSnapshot = captureCoachReplanSnapshot(draft);
+  const prevCutoff = draft.sleepCutoffMin ?? 1380;
   const d = ensureDayRecord(draft, args.date, plan);
   d.cutoff = args.min;
   if (args.date === getTodayKey()) {
@@ -811,6 +829,9 @@ export function setSleepCutoff(
     adjustScheduleForHardcoreHours(args.date, nextHc, draft, plan);
   } else {
     packDaySchedule(args.date, draft, plan, { pullFromNow: args.date === getTodayKey() });
+  }
+  if (args.min < prevCutoff) {
+    replanFromToday(draft, plan, 'sleep_overrun', { prevSnapshot });
   }
 }
 
@@ -890,4 +911,168 @@ export function scheduleDistractionSlot(
     x.id === args.distractionId ? { ...x, resolved: true } : x
   );
   return assigned;
+}
+
+function ensureBlueprintForCoach(draft: WorklogDB) {
+  if (!draft.routineBlueprint) {
+    draft.routineBlueprint = createDefaultBlueprint({
+      level: draft.academicProfile?.educationLevel || 'al',
+      streamId: draft.academicProfile?.streamId,
+      subjects: draft.academicProfile?.subjects,
+      customSubjects: draft.academicProfile?.customSubjects,
+    });
+  }
+  return draft.routineBlueprint;
+}
+
+export function updateCoachGoals(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: {
+    targetExamDate?: string;
+    subjectTargetMarks?: Record<string, number>;
+    runwayWeights?: Partial<RunwayWeights>;
+    minSleepHours?: number;
+    highYieldOnly?: boolean;
+  }
+) {
+  const prevSnapshot = captureCoachReplanSnapshot(draft);
+  const bp = ensureBlueprintForCoach(draft);
+  const prevDate = bp.targetExamDate;
+  const dateChanged = Boolean(args.targetExamDate && args.targetExamDate !== prevDate);
+
+  if (args.targetExamDate && /^\d{4}-\d{2}-\d{2}$/.test(args.targetExamDate)) {
+    bp.targetExamDate = args.targetExamDate;
+    bp.examYear = Number(args.targetExamDate.slice(0, 4)) || bp.examYear;
+  }
+  if (args.subjectTargetMarks) {
+    const nextMarks: Record<string, number> = { ...(bp.subjectTargetMarks || {}) };
+    for (const [k, v] of Object.entries(args.subjectTargetMarks)) {
+      if (Number.isFinite(Number(v))) {
+        nextMarks[k] = clamp(Math.round(Number(v)), 1, 100);
+      }
+    }
+    bp.subjectTargetMarks = nextMarks;
+  }
+  if (args.runwayWeights) {
+    bp.runwayWeights = normalizeRunwayWeights({ ...(bp.runwayWeights || {}), ...args.runwayWeights });
+  }
+  if (args.minSleepHours !== undefined && Number.isFinite(Number(args.minSleepHours))) {
+    const hrs = clamp(Math.round(Number(args.minSleepHours) * 2) / 2, 5, 11);
+    bp.minSleepHours = hrs;
+    draft.minSleepHours = hrs;
+  }
+  if (args.highYieldOnly !== undefined) {
+    bp.highYieldOnly = args.highYieldOnly || undefined;
+  }
+
+  return replanFromToday(draft, plan, dateChanged ? 'deadline_changed' : 'goal_updated', {
+    prevSnapshot,
+  });
+}
+
+export function addStrengthTarget(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { name: string; unit: string; currentValue: number; targetValue: number; targetDate: string }
+) {
+  const ts = nowMs();
+  const title = args.name.trim().slice(0, 80) || 'Strength Goal';
+  const item: StrengthTarget = {
+    id: `st_${ts.toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    title,
+    metric: title,
+    unit: args.unit.trim().slice(0, 16) || 'reps',
+    currentValue: Number(args.currentValue) || 0,
+    targetValue: Math.max(1, Number(args.targetValue) || 1),
+    targetDate: args.targetDate || getTodayKey(),
+    updatedAt: ts,
+  };
+  draft.strengthTargets = [...(draft.strengthTargets || []), item];
+  draft.strengthLogs = [
+    ...(draft.strengthLogs || []),
+    { id: `sl_${ts.toString(36)}`, targetId: item.id, date: getTodayKey(), value: item.currentValue, ts },
+  ].slice(-200);
+  return replanFromToday(draft, plan, 'goal_updated');
+}
+
+export function logStrengthProgress(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { targetId: string; value: number; date?: string }
+) {
+  const ts = nowMs();
+  const date = args.date || getTodayKey();
+  const val = Number(args.value) || 0;
+  draft.strengthTargets = (draft.strengthTargets || []).map((t) =>
+    t.id === args.targetId ? { ...t, currentValue: val, updatedAt: ts } : t
+  );
+  draft.strengthLogs = [
+    ...(draft.strengthLogs || []),
+    { id: `sl_${ts.toString(36)}`, targetId: args.targetId, date, value: val, ts },
+  ].slice(-200);
+  return replanFromToday(draft, plan, 'mark_logged');
+}
+
+export function deleteStrengthTarget(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { targetId: string }
+) {
+  draft.strengthTargets = (draft.strengthTargets || []).filter((t) => t.id !== args.targetId);
+  return replanFromToday(draft, plan, 'goal_updated');
+}
+
+export function logSleepNight(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { dayKey?: string; bedtimeMin: number }
+) {
+  const dayKey = args.dayKey || addDays(getTodayKey(), -1);
+  const rec = recordSleepNightEntry(draft, {
+    dayKey,
+    bedtimeMin: args.bedtimeMin,
+    plannedCutoffMin: draft.sleepCutoffMin ?? 1380,
+  });
+  const trigger = rec.overrunMin > 0 || rec.shortNight ? 'sleep_overrun' : 'goal_updated';
+  const replan = replanFromToday(draft, plan, trigger);
+  return { sleepRecord: rec, replan };
+}
+
+export function runWeeklyReview(draft: WorklogDB, plan: PlanConfig) {
+  return replanFromToday(draft, plan, 'weekly_review');
+}
+
+export function applyFeasibilityFix(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { action: FeasibilityOption['action']; suggestedDate?: string; extraDailyMin?: number }
+) {
+  const prevSnapshot = captureCoachReplanSnapshot(draft);
+  const bp = ensureBlueprintForCoach(draft);
+  if (args.action === 'cut_scope_high_yield') {
+    bp.highYieldOnly = true;
+    return replanFromToday(draft, plan, 'goal_updated', { prevSnapshot });
+  }
+  if (args.action === 'move_deadline' && args.suggestedDate) {
+    bp.targetExamDate = args.suggestedDate;
+    bp.examYear = Number(args.suggestedDate.slice(0, 4)) || bp.examYear;
+    return replanFromToday(draft, plan, 'deadline_changed', { prevSnapshot });
+  }
+  // add_hours_within_sleep
+  const today = getTodayKey();
+  const d = ensureDayRecord(draft, today, plan);
+  const cap = getDayCapacityInfo(today, d, draft, plan);
+  bp.studyBlockMin = 90;
+  d.intensity = draft.intensity = 'hard';
+  d.hardcoreHours = draft.hardcoreHours = cap.maxFreeHours;
+  return replanFromToday(draft, plan, 'goal_updated', { prevSnapshot });
+}
+
+export function undoCoachReplan(draft: WorklogDB) {
+  return undoLastCoachReplan(draft);
+}
+
+export function triggerManualReplan(draft: WorklogDB, plan: PlanConfig) {
+  return replanFromToday(draft, plan, 'manual');
 }

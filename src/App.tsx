@@ -21,12 +21,14 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import type {
   CategoryId,
+  FeasibilityOption,
   FocusMode,
   IntensityMode,
   PaperClassEntry,
   PaperClassGroup,
   PlanConfig,
   PlannerAction,
+  RunwayWeights,
   ScheduleBlock,
   TermTestRecord,
   ThemeId,
@@ -48,6 +50,7 @@ import {
   closePastDays,
   getDayCapacityInfo,
   packDaySchedule,
+  replanFromToday,
 } from './lib/scheduler.ts';
 import {
   syncActiveCampaignToDayTrack,
@@ -205,6 +208,7 @@ export default function App() {
   }>({ open: false, flow: 'choose' });
 
   const isSavingRef = useRef(false);
+  const activeSavePromiseRef = useRef<Promise<void> | null>(null);
   const pendingSaveRef = useRef<{ db: WorklogDB; mode: StorageBackendMode } | null>(null);
   const dbRef = useRef<WorklogDB | null>(null);
   const planRef = useRef<PlanConfig | null>(null);
@@ -310,56 +314,63 @@ export default function App() {
   }, [appearance.menuBar?.showClock, appearance.showClockSeconds]);
 
   const flushSaveQueue = useCallback(async () => {
-    if (isSavingRef.current) return;
-    isSavingRef.current = true;
-    try {
-      while (pendingSaveRef.current) {
-        const next = pendingSaveRef.current;
-        pendingSaveRef.current = null;
-        next.db.rev = Math.max(
-          Number(next.db.rev) || 1,
-          knownServerRevRef.current,
-          Number(dbRef.current?.rev) || 1
-        );
-        const data = await persistWorkspaceDb(next.db, next.mode);
-        if (data && 'rev' in data) {
-          knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(data.rev) || 1);
-          if (data.mergedDb) {
-            dbRef.current = data.mergedDb;
-            setDb(data.mergedDb);
-            saveLocalBackupSync(data.mergedDb);
-            pushEventLog(
-              lang === 'si'
-                ? 'සමගාමී සංස්කරණ ගැටුම ස්වයංක්‍රීයව ඒකාබද්ධ කෙරිණි.'
-                : 'Concurrent edit conflict merged safely.',
-              'system'
-            );
-          } else if (dbRef.current) {
-            dbRef.current.rev = knownServerRevRef.current;
-            saveLocalBackupSync(dbRef.current);
-          }
-        } else if (data && 'conflictStashed' in data) {
-          knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(data.serverRev) || 1);
-          if (data.serverDb) {
-            dbRef.current = data.serverDb;
-            setDb(data.serverDb);
-          }
-          showToast(
-            lang === 'si'
-              ? 'ගැටුමක් හඳුනාගැනිණි — ඔබේ පිටපත දේශීයව ආරක්ෂිතව සුරකින ලදී.'
-              : 'Sync conflict detected — your copy was stashed locally instead of overwriting.'
-          );
-        } else {
-          showToast(
-            lang === 'si'
-              ? 'වැඩබිම් වෙනස්කම් සේවාදායකයේ සුරැකිය නොහැකි විය (දේශීයව සුරකින ලදී)'
-              : 'Unable to save workspace changes (saved locally)'
-          );
-        }
-      }
-    } finally {
-      isSavingRef.current = false;
+    if (activeSavePromiseRef.current) {
+      return activeSavePromiseRef.current;
     }
+    isSavingRef.current = true;
+    const runPromise = (async () => {
+      try {
+        while (pendingSaveRef.current) {
+          const next = pendingSaveRef.current;
+          pendingSaveRef.current = null;
+          next.db.rev = Math.max(
+            Number(next.db.rev) || 1,
+            knownServerRevRef.current,
+            Number(dbRef.current?.rev) || 1
+          );
+          const data = await persistWorkspaceDb(next.db, next.mode);
+          if (data && 'rev' in data) {
+            knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(data.rev) || 1);
+            if (data.mergedDb) {
+              dbRef.current = data.mergedDb;
+              setDb(data.mergedDb);
+              saveLocalBackupSync(data.mergedDb);
+              pushEventLog(
+                lang === 'si'
+                  ? 'සමගාමී සංස්කරණ ගැටුම ස්වයංක්‍රීයව ඒකාබද්ධ කෙරිණි.'
+                  : 'Concurrent edit conflict merged safely.',
+                'system'
+              );
+            } else if (dbRef.current) {
+              dbRef.current.rev = knownServerRevRef.current;
+              saveLocalBackupSync(dbRef.current);
+            }
+          } else if (data && 'conflictStashed' in data) {
+            knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(data.serverRev) || 1);
+            if (data.serverDb) {
+              dbRef.current = data.serverDb;
+              setDb(data.serverDb);
+            }
+            showToast(
+              lang === 'si'
+                ? 'ගැටුමක් හඳුනාගැනිණි — ඔබේ පිටපත දේශීයව ආරක්ෂිතව සුරකින ලදී.'
+                : 'Sync conflict detected — your copy was stashed locally instead of overwriting.'
+            );
+          } else {
+            showToast(
+              lang === 'si'
+                ? 'වැඩබිම් වෙනස්කම් සේවාදායකයේ සුරැකිය නොහැකි විය (දේශීයව සුරකින ලදී)'
+                : 'Unable to save workspace changes (saved locally)'
+            );
+          }
+        }
+      } finally {
+        isSavingRef.current = false;
+        activeSavePromiseRef.current = null;
+      }
+    })();
+    activeSavePromiseRef.current = runPromise;
+    return runPromise;
   }, [lang, showToast]);
 
   const persistDb = useCallback(
@@ -378,57 +389,79 @@ export default function App() {
   );
 
   const handleSaveWorkspaceNow = useCallback(async (): Promise<boolean> => {
-    const curDb = dbRef.current;
-    if (!curDb) return false;
     setIsManualSaving(true);
     try {
-      const next = cloneDb(curDb);
-      next.rev = Math.max(
-        Number(next.rev) || 1,
-        knownServerRevRef.current
-      );
-      next.updated = Date.now();
-      saveLocalBackupSync(next);
-      const res = await persistWorkspaceDb(next, storageModeRef.current);
-      if (res && 'rev' in res) {
-        knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.rev) || 1);
-        const finalDb = res.mergedDb || { ...next, rev: res.rev, updated: res.updated };
-        dbRef.current = finalDb;
-        setDb(finalDb);
-        if (isAutosaveActive(finalDb)) {
-          saveLocalBackupSync(finalDb);
-        } else {
-          clearLocalAutosaveBackup();
-        }
-        setHasUnsavedChanges(false);
-        showToast(
-          lang === 'si' ? 'වැඩබිම සාර්ථකව සුරකින ලදී.' : 'Workspace saved.'
-        );
-        return true;
+      while (activeSavePromiseRef.current) {
+        await activeSavePromiseRef.current;
       }
-      if (res && 'conflictStashed' in res) {
-        knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.serverRev) || 1);
-        if (res.serverDb) {
-          dbRef.current = res.serverDb;
-          setDb(res.serverDb);
+      const curDb = dbRef.current;
+      if (!curDb) return false;
+      pendingSaveRef.current = null;
+
+      let result = false;
+      isSavingRef.current = true;
+      const manualPromise = (async () => {
+        try {
+          const next = cloneDb(curDb);
+          next.rev = Math.max(
+            Number(next.rev) || 1,
+            knownServerRevRef.current
+          );
+          next.updated = Date.now();
+          saveLocalBackupSync(next);
+          const res = await persistWorkspaceDb(next, storageModeRef.current);
+          if (res && 'rev' in res) {
+            knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.rev) || 1);
+            const finalDb = res.mergedDb || { ...next, rev: res.rev, updated: res.updated };
+            dbRef.current = finalDb;
+            setDb(finalDb);
+            if (isAutosaveActive(finalDb)) {
+              saveLocalBackupSync(finalDb);
+            } else {
+              clearLocalAutosaveBackup();
+            }
+            setHasUnsavedChanges(false);
+            showToast(
+              lang === 'si' ? 'වැඩබිම සාර්ථකව සුරකින ලදී.' : 'Workspace saved.'
+            );
+            result = true;
+            return;
+          }
+          if (res && 'conflictStashed' in res) {
+            knownServerRevRef.current = Math.max(knownServerRevRef.current, Number(res.serverRev) || 1);
+            if (res.serverDb) {
+              dbRef.current = res.serverDb;
+              setDb(res.serverDb);
+            }
+            showToast(
+              lang === 'si'
+                ? 'ගැටුමක් හඳුනාගැනිණි — ඔබේ පිටපත දේශීයව ආරක්ෂිතව සුරකින ලදී.'
+                : 'Sync conflict detected — your copy was stashed locally.'
+            );
+            result = false;
+            return;
+          }
+          showToast(
+            lang === 'si'
+              ? 'වැඩබිම සුරැකීමට නොහැකි විය.'
+              : 'Unable to save workspace changes.'
+          );
+          result = false;
+        } finally {
+          isSavingRef.current = false;
+          activeSavePromiseRef.current = null;
         }
-        showToast(
-          lang === 'si'
-            ? 'ගැටුමක් හඳුනාගැනිණි — ඔබේ පිටපත දේශීයව ආරක්ෂිතව සුරකින ලදී.'
-            : 'Sync conflict detected — your copy was stashed locally.'
-        );
-        return false;
+      })();
+      activeSavePromiseRef.current = manualPromise;
+      await manualPromise;
+      if (pendingSaveRef.current) {
+        void flushSaveQueue();
       }
-      showToast(
-        lang === 'si'
-          ? 'වැඩබිම සුරැකීමට නොහැකි විය.'
-          : 'Unable to save workspace changes.'
-      );
-      return false;
+      return result;
     } finally {
       setIsManualSaving(false);
     }
-  }, [lang, showToast]);
+  }, [flushSaveQueue, lang, showToast]);
 
   const handleToggleAutosave = useCallback(
     (enabled: boolean) => {
@@ -769,6 +802,7 @@ export default function App() {
         const today = getTodayKey();
         const tomorrow = addDays(today, 1);
         const canBuildSchedule = hasAnyScheduleSource(draft, payload.plan);
+        const openedNewDay = Boolean(draft.lastCoachDayKey && draft.lastCoachDayKey !== today) || closedPast;
         if (canBuildSchedule) {
           ensureDayRecord(draft, today, payload.plan);
         }
@@ -778,8 +812,13 @@ export default function App() {
         const syncedTomorrow = canBuildSchedule
           ? syncActiveCampaignToDayTrack(tomorrow, draft, payload.plan)
           : false;
-        if (canBuildSchedule && draft.days[today]) {
+        if (canBuildSchedule && openedNewDay) {
+          replanFromToday(draft, payload.plan, 'new_day');
+        } else if (canBuildSchedule && draft.days[today]) {
           packDaySchedule(today, draft, payload.plan, { pullFromNow: false });
+          draft.lastCoachDayKey = today;
+        } else if (!draft.lastCoachDayKey) {
+          draft.lastCoachDayKey = today;
         }
 
         knownServerRevRef.current = Math.max(1, Number(draft.rev) || 1);
@@ -817,7 +856,7 @@ export default function App() {
             `Recovered from corrupt db.json; backup preserved at ${payload.corruptRecoveryPath}`
           );
         }
-        if ((closedPast || syncedToday || syncedTomorrow) && isAutosaveActive(draft)) {
+        if ((closedPast || openedNewDay || syncedToday || syncedTomorrow) && isAutosaveActive(draft)) {
           draft.updated = Date.now();
           persistDb(draft, payload.mode);
         }
@@ -2190,8 +2229,8 @@ export default function App() {
               mutateDb((draft, p) => progress.updateDayLog(draft, p, { date: selectedDate, patch }))
             }
             onSyncPaperSectionToUnit={(section, unitId, year, got, total) => {
-              mutateDb((draft) =>
-                curriculum.syncPaperSectionToUnit(draft, { section, unitId, year, got, total })
+              mutateDb((draft, p) =>
+                curriculum.syncPaperSectionToUnit(draft, { section, unitId, year, got, total }, p)
               );
               const u = plan.units.find((x) => x.id === unitId);
               playCompleteTone();
@@ -2215,6 +2254,70 @@ export default function App() {
             onSetSleepCutoff={(min) =>
               mutateDb((draft, p) => planning.setSleepCutoff(draft, p, { date: selectedDate, min }))
             }
+            onUpdateCoachGoals={(args: {
+              targetExamDate?: string;
+              subjectTargetMarks?: Record<string, number>;
+              runwayWeights?: Partial<RunwayWeights>;
+              minSleepHours?: number;
+              highYieldOnly?: boolean;
+            }) => mutateDb((draft, p) => planning.updateCoachGoals(draft, p, args))}
+            onAddStrengthTarget={(args: {
+              name: string;
+              unit: string;
+              currentValue: number;
+              targetValue: number;
+              targetDate: string;
+            }) => {
+              mutateDb((draft, p) => planning.addStrengthTarget(draft, p, args));
+              showToast(
+                lang === 'si' ? `ශක්ති ඉලක්කය එක් කළා: ${args.name}` : `Added strength target: ${args.name}`
+              );
+            }}
+            onLogStrengthProgress={(targetId: string, value: number) =>
+              mutateDb((draft, p) => planning.logStrengthProgress(draft, p, { targetId, value }))
+            }
+            onDeleteStrengthTarget={(targetId: string) =>
+              mutateDb((draft, p) => planning.deleteStrengthTarget(draft, p, { targetId }))
+            }
+            onLogSleepNight={(bedtimeMin: number, dayKey?: string) => {
+              let msg = '';
+              mutateDb((draft, p) => {
+                const res = planning.logSleepNight(draft, p, { bedtimeMin, dayKey });
+                msg = lang === 'si' ? res.replan?.reasonSi || '' : res.replan?.reasonEn || '';
+              });
+              if (msg) showToast(msg);
+            }}
+            onRunWeeklyReview={() => {
+              let msg = '';
+              mutateDb((draft, p) => {
+                const rec = planning.runWeeklyReview(draft, p);
+                msg = lang === 'si' ? rec?.reasonSi || '' : rec?.reasonEn || '';
+              });
+              showToast(
+                msg || (lang === 'si' ? 'සතිපතා සමාලෝචනය සම්පූර්ණයි.' : 'Weekly review replan complete.')
+              );
+            }}
+            onApplyFeasibilityFix={(opt: {
+              action: FeasibilityOption['action'];
+              suggestedDate?: string;
+              extraDailyMin?: number;
+            }) => {
+              let msg = '';
+              mutateDb((draft, p) => {
+                const rec = planning.applyFeasibilityFix(draft, p, opt);
+                msg = lang === 'si' ? rec?.reasonSi || '' : rec?.reasonEn || '';
+              });
+              if (msg) showToast(msg);
+            }}
+            onUndoCoachReplan={() => {
+              let reverted = false;
+              mutateDb((draft) => {
+                reverted = planning.undoCoachReplan(draft).ok;
+              });
+              if (reverted) {
+                showToast(lang === 'si' ? 'පෙර සැලසුම ප්‍රතිසාධනය කළා.' : 'Reverted to pre-replan schedule.');
+              }
+            }}
           />
         )}
 
@@ -2261,7 +2364,7 @@ export default function App() {
               showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර පන්තිය ඉවත් කළා.' : 'Removed paper class.');
             }}
             onAddPaperClassEntry={(classId: string, entry: Omit<PaperClassEntry, 'id'>) => {
-              mutateDb((draft) => progress.addPaperClassEntry(draft, { classId, entry }));
+              mutateDb((draft, p) => progress.addPaperClassEntry(draft, { classId, entry }, p));
               playCompleteTone();
               showToast(
                 lang === 'si'
@@ -2274,7 +2377,7 @@ export default function App() {
               showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර සටහන ඉවත් කළා.' : 'Removed paper entry.');
             }}
             onUpdateTermTest={(term: 1 | 2 | 3 | 4 | 5 | 6, patch: Partial<TermTestRecord>) =>
-              mutateDb((draft) => progress.updateTermTest(draft, { term, patch }))
+              mutateDb((draft, p) => progress.updateTermTest(draft, { term, patch }, p))
             }
             onUpdatePaperYears={handleUpdatePaperYears}
           />
@@ -2529,7 +2632,7 @@ export default function App() {
           unit={marksUnit}
           db={db}
           onSaveYear={(unitId, year, entry: UnitMarkYear) => {
-            mutateDb((draft) => curriculum.saveUnitMarksYear(draft, { unitId, year, entry }));
+            mutateDb((draft, p) => curriculum.saveUnitMarksYear(draft, { unitId, year, entry }, p));
             showToast(
               lang === 'si'
                 ? `${marksUnit.code} සඳහා ${year} ලකුණු සුරැකිණි.`

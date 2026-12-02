@@ -413,6 +413,60 @@ async function main() {
     assert.equal(db.auditChain?.[0].sig, 'abc');
   });
 
+  await test('C7. coach commands handle goal/date replans, strength targets, sleep logs, weekly review & undo', () => {
+    const { db, plan } = cloneSeed();
+
+    const prevDate = db.routineBlueprint?.targetExamDate;
+    const dateRec = planning.updateCoachGoals(db, plan, {
+      targetExamDate: '2027-01-20',
+      subjectTargetMarks: { maths: 88, physics: 82 },
+      runwayWeights: { learn: 35, practice: 35, simulation: 20, taper: 10 },
+      minSleepHours: 7.5,
+    });
+    assert.ok(dateRec);
+    assert.equal(dateRec.trigger, 'deadline_changed');
+    assert.equal(db.routineBlueprint?.targetExamDate, '2027-01-20');
+    assert.equal(db.routineBlueprint?.subjectTargetMarks?.maths, 88);
+    assert.equal(db.minSleepHours, 7.5);
+    assert.equal(planning.undoCoachReplan(db).ok, true);
+    assert.equal(db.routineBlueprint?.targetExamDate, prevDate);
+
+    planning.updateCoachGoals(db, plan, {
+      targetExamDate: '2027-01-20',
+      subjectTargetMarks: { maths: 88, physics: 82 },
+      runwayWeights: { learn: 35, practice: 35, simulation: 20, taper: 10 },
+      minSleepHours: 7.5,
+    });
+
+    planning.addStrengthTarget(db, plan, {
+      name: 'Pull-ups',
+      unit: 'reps',
+      currentValue: 6,
+      targetValue: 12,
+      targetDate: '2027-01-15',
+    });
+    const stId = db.strengthTargets![0].id;
+    assert.equal(db.strengthTargets![0].title, 'Pull-ups');
+
+    planning.logStrengthProgress(db, plan, { targetId: stId, value: 8 });
+    assert.equal(db.strengthTargets![0].currentValue, 8);
+    assert.equal(db.lastCoachReplan?.trigger, 'mark_logged');
+
+    const sleepRes = planning.logSleepNight(db, plan, { bedtimeMin: 1500, dayKey: TODAY_KEY });
+    assert.equal(sleepRes.sleepRecord.shortNight, true);
+    assert.equal(sleepRes.replan?.trigger, 'sleep_overrun');
+
+    const undoRes = planning.undoCoachReplan(db);
+    assert.equal(undoRes.ok, true);
+    assert.equal(db.lastCoachReplan?.undone, true);
+
+    const revRec = planning.runWeeklyReview(db, plan);
+    assert.equal(revRec?.trigger, 'weekly_review');
+
+    planning.deleteStrengthTarget(db, plan, { targetId: stId });
+    assert.equal(db.strengthTargets?.length, 0);
+  });
+
   console.log(`\nALL ${passed} COMMAND TESTS PASSED`);
 }
 

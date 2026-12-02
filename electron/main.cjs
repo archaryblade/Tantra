@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, desktopCapturer, dialog, ipcMain, nativeImage, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -482,6 +482,25 @@ if (!gotSingleInstanceLock) {
           return;
         }
         callback(false);
+      });
+
+      session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+        try {
+          const frameUrl = request?.frame?.url || '';
+          const reqOrigin = frameUrl ? new URL(frameUrl).origin : '';
+          if (!appOrigin || reqOrigin !== appOrigin) {
+            callback({});
+            return;
+          }
+          const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+          if (!sources || sources.length === 0) {
+            callback({});
+            return;
+          }
+          callback({ video: sources[0] });
+        } catch {
+          callback({});
+        }
       });
 
       await waitForServerReady(appOrigin);

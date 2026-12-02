@@ -546,8 +546,12 @@ export function useParakeetVoice(options: {
       try {
         const arrBuf = await file.arrayBuffer();
         const decodeCtx = new AudioContext({ sampleRate: 16000 });
-        const decoded = await decodeCtx.decodeAudioData(arrBuf);
-        await decodeCtx.close().catch(() => undefined);
+        let decoded: AudioBuffer;
+        try {
+          decoded = await decodeCtx.decodeAudioData(arrBuf);
+        } finally {
+          await decodeCtx.close().catch(() => undefined);
+        }
         const len = decoded.length;
         const mono = new Float32Array(len);
         const numCh = decoded.numberOfChannels || 1;

@@ -18,6 +18,7 @@
     --overlay-surface: rgba(14, 19, 32, 0.96);
     --overlay-surface-2: rgba(22, 30, 50, 0.96);
     --overlay-border: rgba(255, 255, 255, 0.16);
+    --overlay-blur: 22px;
     --overlay-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.78), 0 4px 16px rgba(0, 0, 0, 0.48);
     --overlay-field-bg: rgba(9, 13, 24, 0.94);
     --overlay-field-bg-hover: rgba(14, 20, 36, 0.97);
@@ -284,21 +285,22 @@
   box-shadow: var(--glass-spec), var(--glass-shadow);
 }
 
-.glass-overlay {
+.glass-overlay,
+.glass-popover {
   background-color: var(--overlay-surface);
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 28%);
-  backdrop-filter: blur(calc(var(--glass-blur) + 10px));
-  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 10px));
+  backdrop-filter: blur(var(--overlay-blur));
+  -webkit-backdrop-filter: blur(var(--overlay-blur));
   border: 1px solid var(--overlay-border);
   border-radius: var(--glass-radius);
   box-shadow: var(--glass-spec), var(--overlay-shadow);
 }
 
-.glass-overlay .glass-subtle {
+:is(.glass-overlay, .glass-popover) .glass-subtle {
   background-color: var(--overlay-surface-2);
 }
 
-.glass-overlay :is(
+:is(.glass-overlay, .glass-popover) :is(
   input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='button']):not([type='submit']):not([type='reset']):not(.bg-transparent):not([data-plain-input]),
   textarea:not(.bg-transparent):not([data-plain-input]),
   .app-field
@@ -306,7 +308,7 @@
   background-color: var(--overlay-field-bg);
 }
 
-.glass-overlay :is(
+:is(.glass-overlay, .glass-popover) :is(
   input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='button']):not([type='submit']):not([type='reset']):not(.bg-transparent):not([data-plain-input]),
   textarea:not(.bg-transparent):not([data-plain-input]),
   .app-field
@@ -314,11 +316,11 @@
   background-color: var(--overlay-field-bg-hover);
 }
 
-.glass-overlay :is(
+:is(.glass-overlay, .glass-popover) :is(
   input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='button']):not([type='submit']):not([type='reset']):not(.bg-transparent):not([data-plain-input]),
   textarea:not(.bg-transparent):not([data-plain-input])
 ):focus,
-.glass-overlay .app-field:focus-within {
+:is(.glass-overlay, .glass-popover) .app-field:focus-within {
   background-color: var(--overlay-field-bg-focus);
 }
 
@@ -494,10 +496,19 @@ input[type='color']::-moz-color-swatch {
 }
 
 .glass-header {
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.glass-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
   background-color: var(--glass-surface);
   backdrop-filter: blur(calc(var(--glass-blur) + 4px));
   -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 4px));
-  border-bottom: 1px solid var(--glass-border);
 }
 
 /* Global Action Buttons & Semantic Gradients driven by Visual Style tokens */
@@ -822,7 +833,8 @@ html[data-interface='liquid_crystal'] {
 }
 
 html[data-interface='liquid_crystal'] .glass-panel,
-html[data-interface='liquid_crystal'] .glass-overlay {
+html[data-interface='liquid_crystal'] .glass-overlay,
+html[data-interface='liquid_crystal'] .glass-popover {
   border-radius: 24px;
   backdrop-filter: blur(26px) saturate(1.8) contrast(1.05);
   -webkit-backdrop-filter: blur(26px) saturate(1.8) contrast(1.05);
@@ -840,7 +852,8 @@ html[data-interface='liquid_crystal'] .glass-overlay {
 }
 
 html:not(.dark)[data-interface='liquid_crystal'] .glass-panel,
-html:not(.dark)[data-interface='liquid_crystal'] .glass-overlay {
+html:not(.dark)[data-interface='liquid_crystal'] .glass-overlay,
+html:not(.dark)[data-interface='liquid_crystal'] .glass-popover {
   border-color: rgba(255, 255, 255, 0.75);
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.92),
@@ -884,7 +897,8 @@ html[data-interface='frosted_mist'] {
 }
 
 html[data-interface='frosted_mist'] .glass-panel,
-html[data-interface='frosted_mist'] .glass-overlay {
+html[data-interface='frosted_mist'] .glass-overlay,
+html[data-interface='frosted_mist'] .glass-popover {
   border-radius: 20px;
   backdrop-filter: blur(32px) saturate(1.18);
   -webkit-backdrop-filter: blur(32px) saturate(1.18);
@@ -898,7 +912,8 @@ html[data-interface='frosted_mist'] .glass-overlay {
     0 12px 36px -18px rgba(15, 23, 42, 0.22);
 }
 
-html[data-interface='frosted_mist'] .glass-overlay {
+html[data-interface='frosted_mist'] .glass-overlay,
+html[data-interface='frosted_mist'] .glass-popover {
   background-color: var(--overlay-surface);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
@@ -933,7 +948,8 @@ html[data-interface='soft_clay'] {
 }
 
 html[data-interface='soft_clay'] .glass-panel,
-html[data-interface='soft_clay'] .glass-overlay {
+html[data-interface='soft_clay'] .glass-overlay,
+html[data-interface='soft_clay'] .glass-popover {
   border-radius: 24px;
   box-shadow:
     0 16px 30px -14px rgba(0, 0, 0, 0.48),
@@ -942,7 +958,8 @@ html[data-interface='soft_clay'] .glass-overlay {
 }
 
 html:not(.dark)[data-interface='soft_clay'] .glass-panel,
-html:not(.dark)[data-interface='soft_clay'] .glass-overlay {
+html:not(.dark)[data-interface='soft_clay'] .glass-overlay,
+html:not(.dark)[data-interface='soft_clay'] .glass-popover {
   border-color: rgba(255, 255, 255, 0.9);
   box-shadow:
     0 14px 28px -12px rgba(100, 116, 139, 0.20),
@@ -993,7 +1010,8 @@ html[data-interface='neumorphic_calm'] {
 }
 
 html[data-interface='neumorphic_calm'] .glass-panel,
-html[data-interface='neumorphic_calm'] .glass-overlay {
+html[data-interface='neumorphic_calm'] .glass-overlay,
+html[data-interface='neumorphic_calm'] .glass-popover {
   border-radius: 18px;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1005,12 +1023,14 @@ html[data-interface='neumorphic_calm'] .glass-overlay {
     -6px -6px 16px rgba(255, 255, 255, 0.055);
 }
 
-html[data-interface='neumorphic_calm'] .glass-overlay {
+html[data-interface='neumorphic_calm'] .glass-overlay,
+html[data-interface='neumorphic_calm'] .glass-popover {
   background-color: var(--overlay-surface);
 }
 
 html:not(.dark)[data-interface='neumorphic_calm'] .glass-panel,
-html:not(.dark)[data-interface='neumorphic_calm'] .glass-overlay {
+html:not(.dark)[data-interface='neumorphic_calm'] .glass-overlay,
+html:not(.dark)[data-interface='neumorphic_calm'] .glass-popover {
   box-shadow:
     8px 8px 18px rgba(148, 163, 184, 0.34),
     -7px -7px 16px rgba(255, 255, 255, 0.90);
@@ -1111,7 +1131,7 @@ html:is(
   [data-interface='paper_white'],
   [data-interface='mono_ink'],
   [data-interface='blueprint']
-) :is(.glass-panel, .glass-overlay, .glass-header, .app-select-content),
+) :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .glass-header::before, .app-select-content),
 html:is(
   [data-interface='glitch_hairline'],
   [data-interface='swiss_grid'],
@@ -1149,13 +1169,13 @@ html[data-interface='glitch_hairline'] {
   --glass-radius: 2px;
 }
 
-html[data-interface='glitch_hairline'] :is(.glass-panel, .glass-overlay, .glass-header, .app-select-trigger, .app-select-content),
+html[data-interface='glitch_hairline'] :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .app-select-trigger, .app-select-content),
 html[data-interface='glitch_hairline'] .glass-subtle:not(button) {
   border-radius: 2px;
   border-color: var(--glass-border);
 }
 
-html[data-interface='glitch_hairline'] :is(.glass-panel, .glass-overlay) {
+html[data-interface='glitch_hairline'] :is(.glass-panel, .glass-overlay, .glass-popover) {
   border-color: var(--glass-border-hi);
 }
 
@@ -1209,7 +1229,7 @@ html[data-interface='swiss_grid'] {
   --glass-radius: 0px;
 }
 
-html[data-interface='swiss_grid'] :is(.glass-panel, .glass-overlay, .glass-header, .app-select-trigger, .app-select-content, .app-select-item),
+html[data-interface='swiss_grid'] :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .app-select-trigger, .app-select-content, .app-select-item),
 html[data-interface='swiss_grid'] .glass-subtle:not(button) {
   border-radius: 0px;
 }
@@ -1275,14 +1295,19 @@ html[data-interface='paper_white'] {
   --glass-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-html[data-interface='paper_white'] :is(.glass-panel, .glass-overlay, .glass-header, .app-select-content),
+html[data-interface='paper_white'] :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .app-select-content),
 html[data-interface='paper_white'] .glass-subtle:not(button) {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   border-color: #e2e8f0;
 }
 
-html[data-interface='paper_white'] :is(.glass-panel, .glass-overlay, .app-select-content) {
+html[data-interface='paper_white'] .glass-panel {
   background-color: #ffffff;
+  border-radius: 10px;
+}
+
+html[data-interface='paper_white'] :is(.glass-overlay, .glass-popover, .app-select-content) {
+  background-color: var(--overlay-surface);
   border-radius: 10px;
 }
 
@@ -1311,7 +1336,7 @@ html[data-interface='mono_ink'] {
   --glass-radius: 6px;
 }
 
-html[data-interface='mono_ink'] :is(.glass-panel, .glass-overlay, .glass-header, .app-select-trigger, .app-select-content),
+html[data-interface='mono_ink'] :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .app-select-trigger, .app-select-content),
 html[data-interface='mono_ink'] .glass-subtle:not(button) {
   border-radius: 6px;
 }
@@ -1342,7 +1367,7 @@ html[data-interface='blueprint'] {
   --glass-radius: 2px;
 }
 
-html[data-interface='blueprint'] :is(.glass-panel, .glass-overlay, .glass-header, .app-select-trigger, .app-select-content, .app-select-item),
+html[data-interface='blueprint'] :is(.glass-panel, .glass-overlay, .glass-popover, .glass-header, .app-select-trigger, .app-select-content, .app-select-item),
 html[data-interface='blueprint'] .glass-subtle:not(button) {
   border-radius: 2px;
   border-color: rgba(255, 255, 255, 0.36);
@@ -1401,12 +1426,14 @@ html[data-interface='blueprint'] input[type='range']::-webkit-slider-thumb {
 
 /* 10. Custom (.tokens.json): driven by uploaded W3C Design Tokens variables */
 html[data-interface='custom'] .glass-panel,
-html[data-interface='custom'] .glass-overlay {
+html[data-interface='custom'] .glass-overlay,
+html[data-interface='custom'] .glass-popover {
   border-radius: var(--glass-radius);
   box-shadow: var(--glass-spec), var(--glass-shadow);
 }
 
-html[data-interface='custom'] .glass-overlay {
+html[data-interface='custom'] .glass-overlay,
+html[data-interface='custom'] .glass-popover {
   box-shadow: var(--glass-spec), var(--overlay-shadow);
 }
 
