@@ -6,6 +6,7 @@ import type {
   BodyTrainingStyle,
   CategoryId,
   CustomSubjectItem,
+  DailyBodyCheckIn,
   EducationLevelId,
   FeasibilityOption,
   FeasibilityReport,
@@ -27,7 +28,7 @@ import type {
 } from '../types.ts';
 import type { Language } from './i18n.ts';
 import { clamp } from './math.ts';
-import { getBlockEffectiveSec, calcUnitStats } from './xp.ts';
+import { getBlockEffectiveSec, calcUnitStats, isPaperBlock } from './xp.ts';
 import {
   addDays,
   diffDays,
@@ -1276,10 +1277,25 @@ export function computeRunwayPlanForDb(
   const targetDate = overrideTargetDate ?? getCoachTargetDate(db, plan);
   const rawDaysLeft = targetDate ? diffDays(today, targetDate) : 60;
   const daysLeft = Math.max(1, rawDaysLeft);
-  return computeRunwayPlan(daysLeft, db.routineBlueprint?.runwayWeights, {
+
+  let theoryBehindPace = false;
+  if (plan?.meta?.theoryDeadline && /^\d{4}-\d{2}-\d{2}$/.test(plan.meta.theoryDeadline)) {
+    const daysToTheory = diffDays(today, plan.meta.theoryDeadline);
+    const remainingTheory = plan.units.filter((u) => !db.theoryUnits?.[u.id]).length;
+    if (
+      remainingTheory > 0 &&
+      ((daysToTheory <= 14 && remainingTheory > Math.max(0, daysToTheory)) ||
+        remainingTheory > Math.max(1, daysToTheory) * 2)
+    ) {
+      theoryBehindPace = true;
+    }
+  }
+
+  const runway = computeRunwayPlan(daysLeft, db.routineBlueprint?.runwayWeights, {
     targetDate,
-    highYieldOnly: db.routineBlueprint?.highYieldOnly,
+    highYieldOnly: Boolean(db.routineBlueprint?.highYieldOnly || theoryBehindPace),
   });
+  return theoryBehindPace ? { ...runway, theoryBehindPace: true } : runway;
 }
 
 export function getMinSleepMinutes(db: WorklogDB): number {
@@ -1356,6 +1372,20 @@ export function computeSleepConsistency(
       : null;
   const consistencyPct = nightsTracked > 0 ? Math.round((onTimeNights / nightsTracked) * 100) : 100;
 
+  // Track consecutive weekday (< 7h) nights walking backwards until a >= 7h night is logged
+  let consecutiveShortWeekdays = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const rec = entries[i];
+    if (rec.sleepHours >= 7) {
+      break;
+    }
+    const dow = parseDateKey(rec.date).getDay();
+    if (dow >= 1 && dow <= 5) {
+      consecutiveShortWeekdays += 1;
+    }
+  }
+  const weekdaySleepGuardActive = consecutiveShortWeekdays >= 2;
+
   const latestNight = entries.length > 0 ? entries[entries.length - 1] : null;
   const yesterdayKey = addDays(referenceDayKey, -1);
   const yesterdayRec = db.sleepLogs?.[yesterdayKey] || (latestNight?.date === referenceDayKey ? latestNight : null);
@@ -1363,16 +1393,20 @@ export function computeSleepConsistency(
     yesterdayRec ||
     (latestNight && Math.abs(diffDays(latestNight.date, referenceDayKey)) <= 1 ? latestNight : null);
   const needsRecoveryLoadCut = Boolean(
-    triggerRec && (triggerRec.overrunMin > 0 || triggerRec.shortNight)
+    (triggerRec && (triggerRec.overrunMin > 0 || triggerRec.shortNight)) ||
+      weekdaySleepGuardActive
   );
-  const recoveryCutPct =
-    needsRecoveryLoadCut && triggerRec
+  const baseRecoveryCut =
+    triggerRec && (triggerRec.overrunMin > 0 || triggerRec.shortNight)
       ? clamp(
           Math.round(triggerRec.overrunMin / 3) + (triggerRec.shortNight ? 18 : 10),
           15,
           35
         )
       : 0;
+  const recoveryCutPct = needsRecoveryLoadCut
+    ? Math.max(baseRecoveryCut, weekdaySleepGuardActive ? 25 : 15)
+    : 0;
 
   return {
     nightsTracked,
@@ -1385,6 +1419,8 @@ export function computeSleepConsistency(
     latestNight,
     needsRecoveryLoadCut,
     recoveryCutPct,
+    consecutiveShortWeekdays,
+    weekdaySleepGuardActive,
   };
 }
 
@@ -1491,17 +1527,23 @@ export function rankTopicsByMarksPerHour(
         ? Math.round(combinedPcts.reduce((a, b) => a + b, 0) / combinedPcts.length)
         : null;
 
-    // Mistake notebook count for this unit
+    // Mistake notebook count (total & unresolved) for this unit
     let mistakeCount = 0;
+    let unresolvedMistakeCount = 0;
     for (const mk of db.mistakeNotebook || []) {
       const mkSubj = mk.subject.toLowerCase();
-      if (
+      const idMatch = Boolean(mk.unitId && mk.unitId === u.id);
+      const textMatch =
         (mkSubj.includes(u.subject) || (u.subject === 'maths' && mkSubj.includes('math'))) &&
-        (unitMatchesTopicString(u, mk.topic) || unitMatchesTopicString(u, mk.prompt))
-      ) {
+        (unitMatchesTopicString(u, mk.topic) || unitMatchesTopicString(u, mk.prompt));
+      if (idMatch || textMatch) {
         mistakeCount += 1;
+        if (!mk.resolved) unresolvedMistakeCount += 1;
       }
     }
+    const errorDensity = Number(
+      (unresolvedMistakeCount / Math.max(1, (u.periods || 25) / 15)).toFixed(2)
+    );
 
     // FSRS due items matching this unit (plus small fractional fallback if subject deck has overdue cards)
     let directDueFsrs = 0;
@@ -1530,7 +1572,7 @@ export function rankTopicsByMarksPerHour(
       clamp((u.periods || 25) / Math.max(1, avgPeriods), 0.5, 2.2).toFixed(2)
     );
     const baselinePct = currentPct ?? (theoryDone ? 58 : 32);
-    const roomToImprove = clamp(100 - baselinePct + Math.min(18, mistakeCount * 4), 5, 100);
+    const roomToImprove = clamp(100 - baselinePct + Math.min(20, unresolvedMistakeCount * 5 + mistakeCount * 2), 5, 100);
     const allocMin = Math.max(60, u.allocMin || (u.periods || 25) * 25);
     const remainingFrac = theoryDone
       ? currentPct !== null
@@ -1542,8 +1584,9 @@ export function rankTopicsByMarksPerHour(
 
     const untestedOrStaleBoost = isUntested ? 8 : isStale ? 5 : 0;
     const fsrsBoost = directDueFsrs > 0 ? Math.min(14, directDueFsrs * 4) : subjectDueFsrs > 0 ? 2 : 0;
+    const errorBoost = Math.min(20, unresolvedMistakeCount * 4 + Math.round(errorDensity * 3));
     const highYieldBoost = highYieldOnly && syllabusWeight >= 1 ? 4 : 0;
-    const score = Number((marksPerHour + untestedOrStaleBoost + fsrsBoost + highYieldBoost).toFixed(2));
+    const score = Number((marksPerHour + untestedOrStaleBoost + fsrsBoost + errorBoost + highYieldBoost).toFixed(2));
 
     const reasonsEn: string[] = [];
     const reasonsSi: string[] = [];
@@ -1558,7 +1601,10 @@ export function rankTopicsByMarksPerHour(
       reasonsEn.push('theory pending');
       reasonsSi.push('සිද්ධාන්ත ඉතිරි');
     }
-    if (mistakeCount > 0) {
+    if (unresolvedMistakeCount > 0) {
+      reasonsEn.push(`${unresolvedMistakeCount} unresolved mistake${unresolvedMistakeCount === 1 ? '' : 's'}`);
+      reasonsSi.push(`නොවිසඳුණු වැරදි ${unresolvedMistakeCount}`);
+    } else if (mistakeCount > 0) {
       reasonsEn.push(`${mistakeCount} mistake${mistakeCount === 1 ? '' : 's'}`);
       reasonsSi.push(`වැරදි ${mistakeCount}`);
     }
@@ -1590,6 +1636,9 @@ export function rankTopicsByMarksPerHour(
       currentPct,
       dueFsrsCount,
       mistakeCount,
+      unresolvedMistakeCount,
+      errorDensity,
+      isWeak20: false,
       daysSinceStudied,
       isUntestedOrStale,
       theoryDone,
@@ -1597,6 +1646,33 @@ export function rankTopicsByMarksPerHour(
       whySi,
     };
   });
+
+  // Weak-20% Unit Hunter: flag lowest-scoring 20% of units (or highest unresolved mistake density)
+  // until their mastery/marks exceed 85% (and no unresolved mistakes remain when marks >= 85).
+  const weakQuota = Math.max(1, Math.ceil(ranked.length * 0.2));
+  const weakCandidates = ranked
+    .filter((r) => {
+      if (r.currentPct !== null && r.currentPct >= 85) {
+        return false;
+      }
+      return (r.currentPct !== null && r.currentPct < 85) || (r.unresolvedMistakeCount || 0) > 0;
+    })
+    .sort((a, b) => {
+      const aWeakScore = (a.currentPct ?? 55) - (a.unresolvedMistakeCount || 0) * 14 - (a.errorDensity || 0) * 6;
+      const bWeakScore = (b.currentPct ?? 55) - (b.unresolvedMistakeCount || 0) * 14 - (b.errorDensity || 0) * 6;
+      return aWeakScore - bWeakScore || b.score - a.score;
+    })
+    .slice(0, weakQuota);
+
+  const weakIds = new Set(weakCandidates.map((c) => c.unitId));
+  for (const item of ranked) {
+    if (weakIds.has(item.unitId)) {
+      item.isWeak20 = true;
+      item.score = Number((item.score + 12).toFixed(2));
+      item.whyEn = `Weak-20% priority · ${item.whyEn}`;
+      item.whySi = `දුර්වල 20% ප්‍රමුඛතාව · ${item.whySi}`;
+    }
+  }
 
   ranked.sort((a, b) => b.score - a.score || b.marksPerHour - a.marksPerHour || a.unitId.localeCompare(b.unitId));
   if (highYieldOnly && ranked.length > 4) {
@@ -1934,4 +2010,57 @@ export function computeSubjectMarkProjections(
       noteSi,
     };
   });
+}
+
+export interface BodyCheckInEvaluation {
+  weightKg: number | null;
+  proteinGrams: number | null;
+  proteinTargetG: number | null;
+  proteinHit: boolean;
+  calorieDeficitHit: boolean;
+  overloadBeatLast: boolean;
+  hitsCount: number;
+}
+
+export function evaluateBodyCheckIn(checkIn?: DailyBodyCheckIn): BodyCheckInEvaluation {
+  const weightKg =
+    typeof checkIn?.weightKg === 'number' && Number.isFinite(checkIn.weightKg) && checkIn.weightKg > 0
+      ? Number(checkIn.weightKg.toFixed(1))
+      : null;
+  const proteinGrams =
+    typeof checkIn?.proteinGrams === 'number' && Number.isFinite(checkIn.proteinGrams) && checkIn.proteinGrams >= 0
+      ? Math.round(checkIn.proteinGrams)
+      : null;
+  const proteinTargetG = weightKg !== null ? Math.round(weightKg * 1.6) : null;
+  const proteinHit = proteinTargetG !== null && proteinGrams !== null && proteinGrams >= proteinTargetG;
+  const calorieDeficitHit = Boolean(checkIn?.calorieDeficitHit);
+  const overloadBeatLast = Boolean(checkIn?.overloadBeatLast);
+  const hitsCount = (calorieDeficitHit ? 1 : 0) + (proteinHit ? 1 : 0) + (overloadBeatLast ? 1 : 0);
+  return {
+    weightKg,
+    proteinGrams,
+    proteinTargetG,
+    proteinHit,
+    calorieDeficitHit,
+    overloadBeatLast,
+    hitsCount,
+  };
+}
+
+export function isTemptationBundleTimerActive(
+  db: WorklogDB | null | undefined,
+  plan: PlanConfig | null | undefined,
+  paperHubGuardActive = false
+): boolean {
+  if (paperHubGuardActive) return true;
+  if (!db) return false;
+  for (const day of Object.values(db.days || {})) {
+    for (const blk of [...(day.class || []), ...(day.home || [])]) {
+      if (blk.status !== 'running') continue;
+      if (blk.cat === 'adaptive_buffer' || blk.cat === 'free_time') continue;
+      if (blk.cat === 'vtaper') return true;
+      if (plan ? isPaperBlock(blk, plan) : Boolean(blk.isPaper)) return true;
+    }
+  }
+  return false;
 }

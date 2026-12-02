@@ -52,8 +52,10 @@ import {
   isExperimentalEnabled,
 } from '../src/tools/index.ts';
 import {
+  WEEKLY_SPRINT_CAP_XP,
   computeDaySubjectBreakdown,
   computeStats,
+  computeWeeklySprintStats,
   getBlockXpDelta,
   isPaperBlock,
 } from '../src/lib/xp.ts';
@@ -67,14 +69,17 @@ import {
   computeBjorkInterleavingBonus,
   computeCircadianUltradianFactor,
   computeRunwayPlan,
+  computeRunwayPlanForDb,
   computeSleepConsistency,
   computeSubjectMarkProjections,
   computeZpdPriorityBoost,
   estimateCognitiveState,
+  evaluateBodyCheckIn,
   evaluateCoachFeasibility,
   getConfiguredPaperYears,
   getHardSleepCutoffMin,
   getRunwayPhaseForDayOffset,
+  isTemptationBundleTimerActive,
   rankTopicsByMarksPerHour,
   recordSleepNightEntry,
 } from '../src/lib/studyEngine.ts';
@@ -108,6 +113,7 @@ import {
 import {
   adjustScheduleForHardcoreHours,
   captureCoachReplanSnapshot,
+  computeDayWarnings,
   getDayCapacityInfo,
   packDaySchedule,
   replanFromToday,
@@ -1860,6 +1866,480 @@ async function main() {
     assert.equal(merged.academicProfile?.setupCompleted, true);
     assert.ok(merged.academicProfile?.subjects.includes('maths') && merged.academicProfile?.subjects.includes('chemistry'));
     assert.equal(merged.academicProfile?.customSubjects?.length, 2);
+  });
+
+  await test('26. Behavioral loops: vtaper light protection, honest readiness, 7d sprint cap, body check-in, weekday sleep guard & temptation bundling', () => {
+    setNowProvider(() => new Date('2026-12-02T08:00:00Z').getTime());
+    try {
+      // 1) vtaper pin in blueprint & protected in light mode packing
+      const emptyDb = createEmptyWorklogDb();
+      emptyDb.intensity = 'light';
+      emptyDb.routineBlueprint = {
+        wakeUpClassMin: 360,
+        wakeUpHomeMin: 390,
+        goalTitle: 'Test Blueprint',
+        targetExamDate: '2027-08-01',
+        examYear: 2027,
+        paperGoal: 40,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [1, 2, 3, 4, 5],
+        schoolStartMin: 450,
+        schoolEndMin: 810,
+        recurringClasses: [],
+        freeTimes: [],
+        bodyTraining: {
+          enabled: true,
+          style: 'vtaper_calisthenics',
+          title: 'V-Taper Calisthenics',
+          days: [0, 1, 2, 3, 4, 5, 6],
+          preferredStartMin: 1020,
+          durationMin: 45,
+          exercises: [],
+        },
+        hobbies: [],
+        autoAdaptEnabled: false,
+      };
+      const builtBlocks = buildDayTemplate('2026-12-02', 'home', plan, emptyDb);
+      const vtBlock = builtBlocks.find((b) => b.cat === 'vtaper');
+      assert.ok(vtBlock, 'expected vtaper block from blueprint');
+      assert.equal(vtBlock.pin, true);
+
+      // Even without pin, light mode must not demote vtaper behind walk/english in tight capacity
+      const lightPackDb = createEmptyWorklogDb();
+      lightPackDb.intensity = 'light';
+      lightPackDb.days['2026-12-03'] = {
+        track: 'home',
+        intensity: 'light',
+        focus: 'balanced',
+        hardcoreHours: 2,
+        cutoff: 480,
+        home: [
+          {
+            id: 'lt_eng',
+            start: 360,
+            end: 420,
+            orig: [360, 420],
+            ideal: 60,
+            cat: 'english',
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'English',
+          },
+          {
+            id: 'lt_walk',
+            start: 360,
+            end: 405,
+            orig: [360, 405],
+            ideal: 45,
+            cat: 'walk',
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'Walk',
+          },
+          {
+            id: 'lt_vt',
+            start: 360,
+            end: 420,
+            orig: [360, 420],
+            ideal: 60,
+            cat: 'vtaper',
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'V-Taper Workout',
+          },
+        ],
+        class: [],
+      };
+      packDaySchedule('2026-12-03', lightPackDb, plan, { pullFromNow: false });
+      const packedVt = lightPackDb.days['2026-12-03'].home?.find((b) => b.id === 'lt_vt');
+      assert.equal(packedVt?.status, 'pending', 'vtaper block should stay scheduled in light mode');
+
+      // 2) Honest readiness score (Level 15+ without unit mastery/papers does not clamp al >= 90)
+      const highXpDb = createEmptyWorklogDb();
+      for (let d = 0; d < 20; d++) {
+        const dk = addDays('2026-11-01', d);
+        highXpDb.days[dk] = {
+          track: 'home',
+          intensity: 'normal',
+          focus: 'balanced',
+          hardcoreHours: 6,
+          questionsDone: 2000,
+          home: [],
+          class: [],
+        };
+      }
+      const highStats = computeStats(highXpDb, plan);
+      assert.ok(highStats.level >= 15, `expected level >= 15, got ${highStats.level}`);
+      assert.ok(highStats.al < 90, `expected honest readiness < 90 without mastery/papers, got ${highStats.al}`);
+
+      // 3) 7-day capped sprint (3500 XP) & recovery quests
+      const sprintDb = createEmptyWorklogDb();
+      sprintDb.sleepLogs = {};
+      for (let i = 0; i < 7; i++) {
+        const dk = addDays('2026-12-02', -i);
+        sprintDb.sleepLogs[dk] = {
+          date: dk,
+          bedtimeMin: 1360,
+          plannedCutoffMin: 1380,
+          wakeMin: 360,
+          sleepHours: 7.3,
+          overrunMin: 0,
+          shortNight: false,
+        };
+        const dayBlocks: ScheduleBlock[] = [
+          {
+            id: `sp_${i}`,
+            start: 480,
+            end: 540,
+            orig: [480, 540],
+            ideal: 60,
+            cat: 'physics_practice',
+            unit: null,
+            stage: null,
+            status: 'completed',
+            elapsedSec: 3600,
+            loggedMin: 60,
+            title: 'Sprint Practice',
+          },
+        ];
+        if (i < 2) {
+          dayBlocks.push(
+            {
+              id: `vt_${i}`,
+              start: 1020,
+              end: 1065,
+              orig: [1020, 1065],
+              ideal: 45,
+              cat: 'vtaper',
+              unit: null,
+              stage: null,
+              status: 'completed',
+              elapsedSec: 2700,
+              loggedMin: 45,
+              title: 'Workout',
+            },
+            {
+              id: `rc_${i}`,
+              start: 1080,
+              end: 1100,
+              orig: [1080, 1100],
+              ideal: 20,
+              cat: 'recall',
+              unit: null,
+              stage: null,
+              status: 'completed',
+              elapsedSec: 1200,
+              loggedMin: 20,
+              title: 'Error-Fix Recall',
+            }
+          );
+        }
+        sprintDb.days[dk] = {
+          track: 'home',
+          intensity: 'normal',
+          focus: 'balanced',
+          hardcoreHours: 6,
+          home: dayBlocks,
+          class: [],
+        };
+      }
+      const sprint = computeWeeklySprintStats(sprintDb, plan, '2026-12-02');
+      assert.equal(sprint.capXp, WEEKLY_SPRINT_CAP_XP);
+      assert.ok(sprint.rawEarnedXp > WEEKLY_SPRINT_CAP_XP);
+      assert.equal(sprint.earnedXp, WEEKLY_SPRINT_CAP_XP);
+      assert.equal(sprint.capped, true);
+      assert.equal(sprint.sprintDay, 7);
+      assert.equal(sprint.quests.length, 4);
+      assert.ok(sprint.quests.every((q) => q.unlocked), 'all 4 recovery quests should unlock');
+
+      // 4) Daily body check-in 1.6g/kg protein evaluation
+      const missProtein = evaluateBodyCheckIn({
+        weightKg: 70,
+        proteinGrams: 105,
+        calorieDeficitHit: true,
+        overloadBeatLast: true,
+      });
+      assert.equal(missProtein.proteinTargetG, 112);
+      assert.equal(missProtein.proteinHit, false);
+      assert.equal(missProtein.hitsCount, 2);
+
+      const hitAll = evaluateBodyCheckIn({
+        weightKg: 70,
+        proteinGrams: 112,
+        calorieDeficitHit: true,
+        overloadBeatLast: true,
+      });
+      assert.equal(hitAll.proteinHit, true);
+      assert.equal(hitAll.hitsCount, 3);
+
+      // 5) Weekday <7h sleep warning (logged + projected)
+      const sleepWarnDb = createEmptyWorklogDb();
+      sleepWarnDb.sleepLogs = {};
+      sleepWarnDb.days['2026-12-02'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [
+          {
+            id: 'late_blk',
+            start: 1200,
+            end: 1410,
+            orig: [1200, 1410],
+            ideal: 210,
+            cat: 'maths_practice',
+            unit: null,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            title: 'Late Night Paper',
+          },
+        ],
+        class: [],
+      };
+      const projectedWarnings = computeDayWarnings('2026-12-02', sleepWarnDb, plan, 'en');
+      assert.ok(projectedWarnings.some((w) => w.code === 'short_sleep'), 'projected weekday <7h sleep should warn');
+
+      sleepWarnDb.sleepLogs['2026-12-02'] = {
+        date: '2026-12-02',
+        bedtimeMin: 1440,
+        plannedCutoffMin: 1380,
+        wakeMin: 360,
+        sleepHours: 6.2,
+        overrunMin: 60,
+        shortNight: true,
+      };
+      const loggedWarnings = computeDayWarnings('2026-12-02', sleepWarnDb, plan, 'en');
+      assert.ok(loggedWarnings.some((w) => w.code === 'short_sleep' && w.message.includes('6.2h')));
+
+      // 6) Temptation Bundling timer active only for vtaper / paper blocks / paperHubGuard
+      const bundleDb = createEmptyWorklogDb();
+      const thRunning: ScheduleBlock = {
+        id: 'th_run',
+        start: 480,
+        end: 540,
+        orig: [480, 540],
+        ideal: 60,
+        cat: 'maths_theory',
+        unit: null,
+        stage: null,
+        status: 'running',
+        elapsedSec: 120,
+        title: 'Theory Reading',
+      };
+      bundleDb.days['2026-12-02'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [thRunning],
+        class: [],
+      };
+      assert.equal(isTemptationBundleTimerActive(bundleDb, plan, false), false);
+      assert.equal(isTemptationBundleTimerActive(bundleDb, plan, true), true);
+      thRunning.cat = 'vtaper';
+      assert.equal(isTemptationBundleTimerActive(bundleDb, plan, false), true);
+      thRunning.cat = 'maths_practice';
+      thRunning.isPaper = true;
+      assert.equal(isTemptationBundleTimerActive(bundleDb, plan, false), true);
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('30. Weak-20% Hunter, >24h mistake recall auto-blocks, weekday sleep guard, theory runway guard & light workout protection', () => {
+    const fixedMs = Date.UTC(2026, 11, 2, 4, 0, 0);
+    setNowProvider(() => fixedMs);
+    try {
+      const planRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'plan.json'), 'utf8'));
+      const sylRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'syllabus.json'), 'utf8'));
+      const plan = buildEffectivePlan(planRaw, sylRaw);
+
+      // 1) Weak-20% flagging until >= 85% + unresolved mistake density boost
+      const weakDb = createEmptyWorklogDb();
+      weakDb.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      const uTarget = plan.units[0];
+      assert.ok(uTarget);
+      weakDb.unitMarks = {
+        [uTarget.id]: {
+          '2024': { mg: 55, mt: 100, sg: 55, st: 100, eg: 55, et: 100 },
+        },
+      };
+      weakDb.mistakeNotebook = [
+        {
+          id: 'mk_stale_1',
+          subject: uTarget.subject,
+          topic: uTarget.title,
+          unitId: uTarget.id,
+          prompt: 'Sign flip in equilibrium',
+          userAns: '-10',
+          expectedAns: '10',
+          errorType: 'sign_error',
+          reason: 'Sign flip in equilibrium',
+          fixRule: 'Draw axis arrows first',
+          createdAt: fixedMs - 36 * 3600 * 1000,
+          resolved: false,
+        },
+      ];
+      const ranksWeak = rankTopicsByMarksPerHour(weakDb, plan, { todayKey: '2026-12-02' });
+      const rankedTarget = ranksWeak.find((r) => r.unitId === uTarget.id);
+      assert.ok(rankedTarget?.isWeak20, 'unit with 55% + unresolved mistakes should be Weak-20%');
+      assert.equal(rankedTarget?.unresolvedMistakeCount, 1);
+
+      // Clearing marks >= 85% removes isWeak20
+      weakDb.unitMarks[uTarget.id] = {
+        '2024': { mg: 90, mt: 100, sg: 90, st: 100, eg: 90, et: 100 },
+      };
+      weakDb.mistakeNotebook![0].resolved = true;
+      const ranksStrong = rankTopicsByMarksPerHour(weakDb, plan, { todayKey: '2026-12-02' });
+      const rankedStrongTarget = ranksStrong.find((r) => r.unitId === uTarget.id);
+      assert.ok(!rankedStrongTarget?.isWeak20, 'unit >=85% with no unresolved mistakes should clear Weak-20%');
+
+      // 2) Unresolved mistake >24h auto-enqueues Error-Fix & FSRS Retrieval block in packDaySchedule
+      const errFixDb = createEmptyWorklogDb();
+      errFixDb.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      errFixDb.routineBlueprint = {
+        wakeUpClassMin: 330,
+        wakeUpHomeMin: 360,
+        goalTitle: 'A/L Target',
+        targetExamDate: '2027-08-01',
+        paperGoal: 40,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 810,
+        recurringClasses: [],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: {
+          enabled: true,
+          style: 'vtaper_calisthenics',
+          title: 'V-Taper Training',
+          days: [1, 3, 5, 6],
+          durationMin: 45,
+          preferredStartMin: 960,
+          exercises: [],
+        },
+        autoAdaptEnabled: true,
+      };
+      errFixDb.mistakeNotebook = [
+        {
+          id: 'mk_old_1',
+          subject: 'physics',
+          topic: uTarget.title,
+          unitId: uTarget.id,
+          prompt: 'Missed normal reaction component',
+          userAns: 'mg',
+          expectedAns: 'mg cos theta',
+          errorType: 'concept_gap',
+          reason: 'Missed normal reaction component',
+          fixRule: 'Resolve perpendicular to incline',
+          createdAt: fixedMs - 30 * 3600 * 1000,
+          resolved: false,
+        },
+      ];
+      errFixDb.days['2026-12-02'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [],
+        class: [],
+      };
+      packDaySchedule('2026-12-02', errFixDb, plan, { pullFromNow: false });
+      const errBlk = (errFixDb.days['2026-12-02'].home || []).find((b) => (b.mistakeIds || []).includes('mk_old_1'));
+      assert.ok(errBlk, 'stale unresolved mistake (>24h) should enqueue an Error-Fix recall block');
+      assert.equal(errBlk?.cat, 'recall');
+
+      // 3) Weekday Sleep-Restriction Guard (2+ consecutive weekdays <7h) & light workout protection
+      const sleepGuardDb = createEmptyWorklogDb();
+      sleepGuardDb.academicProfile = { setupCompleted: true, educationLevel: 'al', subjects: ['maths', 'physics', 'chemistry'] };
+      // 2026-11-30 = Mon, 2026-12-01 = Tue (both weekdays <7h)
+      sleepGuardDb.sleepLogs = {
+        '2026-11-30': { date: '2026-11-30', plannedCutoffMin: 1380, wakeMin: 360, bedtimeMin: 1440, sleepHours: 6.0, overrunMin: 60, shortNight: true },
+        '2026-12-01': { date: '2026-12-01', plannedCutoffMin: 1380, wakeMin: 360, bedtimeMin: 1410, sleepHours: 6.5, overrunMin: 30, shortNight: true },
+      };
+      const guardStats = computeSleepConsistency(sleepGuardDb, '2026-12-02');
+      assert.equal(guardStats.consecutiveShortWeekdays, 2);
+      assert.equal(guardStats.weekdaySleepGuardActive, true);
+      assert.ok(guardStats.recoveryCutPct >= 25);
+
+      // Light mode + weekday guard still protects pinned vtaper workout
+      sleepGuardDb.days['2026-12-02'] = {
+        track: 'home',
+        intensity: 'light',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [
+          { id: 'vt1', start: 960, end: 1005, orig: [960, 1005], ideal: 45, cat: 'vtaper', unit: null, stage: 1, status: 'pending', elapsedSec: 0, title: 'V-Taper Calisthenics', pin: true },
+          { id: 's1', start: 480, end: 600, orig: [480, 600], ideal: 120, cat: 'maths_practice', unit: null, stage: null, status: 'pending', elapsedSec: 0, title: 'Heavy Drill 1' },
+          { id: 's2', start: 600, end: 720, orig: [600, 720], ideal: 120, cat: 'physics_practice', unit: null, stage: null, status: 'pending', elapsedSec: 0, title: 'Heavy Drill 2' },
+          { id: 's3', start: 720, end: 840, orig: [720, 840], ideal: 120, cat: 'chem_practice', unit: null, stage: null, status: 'pending', elapsedSec: 0, title: 'Heavy Drill 3' },
+        ],
+        class: [],
+      };
+      const guardWarnings = computeDayWarnings('2026-12-02', sleepGuardDb, plan, 'en');
+      assert.ok(guardWarnings.some((w) => w.code === 'sleep_recovery'));
+      packDaySchedule('2026-12-02', sleepGuardDb, plan, { pullFromNow: false });
+      const vtAfterPack = (sleepGuardDb.days['2026-12-02'].home || []).find((b) => b.id === 'vt1');
+      assert.equal(vtAfterPack?.status, 'pending', 'pinned vtaper workout should never be dropped in light/recovery mode');
+
+      // Logging an 8h+ recovery night clears the weekday sleep guard
+      const rec = recordSleepNightEntry(sleepGuardDb, { dayKey: '2026-12-02', bedtimeMin: 1260 });
+      assert.ok(rec.sleepHours >= 7);
+      const clearedStats = computeSleepConsistency(sleepGuardDb, '2026-12-02');
+      assert.equal(clearedStats.weekdaySleepGuardActive, false);
+      assert.equal(clearedStats.consecutiveShortWeekdays, 0);
+
+      // 4) Theory Runway Guard (behind pace <= 14d forces theoryBehindPace + Rapid Theory Sweep + drops hobby)
+      const behindDb = createEmptyWorklogDb();
+      behindDb.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      behindDb.routineBlueprint = {
+        ...errFixDb.routineBlueprint,
+        targetExamDate: '2026-12-12', // 10 days away
+      };
+      const runwayBehind = computeRunwayPlanForDb(behindDb, plan);
+      assert.equal(runwayBehind.theoryBehindPace, true);
+      assert.equal(runwayBehind.triageHighYield, true);
+      behindDb.days['2026-12-02'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [
+          { id: 'hb_drop', start: 1080, end: 1140, orig: [1080, 1140], ideal: 60, cat: 'hobby', unit: null, stage: null, status: 'pending', elapsedSec: 0, title: 'Guitar Practice' },
+        ],
+        class: [],
+      };
+      packDaySchedule('2026-12-02', behindDb, plan, { pullFromNow: false });
+      const dayHome = behindDb.days['2026-12-02'].home || [];
+      assert.ok(!dayHome.some((b) => b.id === 'hb_drop' && b.status !== 'unscheduled'), 'hobby should be dropped when theoryBehindPace');
+      assert.ok(dayHome.some((b) => b.title.includes('Rapid Theory Sweep')), 'Rapid Theory Sweep should be injected when behind theory runway');
+    } finally {
+      setNowProvider(null);
+    }
   });
 
   console.log(`\nALL ${passed} TEST SUITES PASSED`);

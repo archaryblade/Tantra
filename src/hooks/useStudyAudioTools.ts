@@ -845,7 +845,9 @@ function writePersistedAudioTimers(state: PersistedAudioTimers): void {
   writeJSON(AUDIO_TIMER_STORAGE_KEY, state);
 }
 
-export function useStudyAudioTools(): StudyAudioToolsController {
+const TEMPTATION_BUNDLE_STORAGE_KEY = 'learnos_temptation_bundle_v1';
+
+export function useStudyAudioTools(options?: { bundleTimerActive?: boolean }): StudyAudioToolsController {
   const initialTimers = useMemo(() => {
     const saved = readPersistedAudioTimers();
     const now = Date.now();
@@ -910,6 +912,18 @@ export function useStudyAudioTools(): StudyAudioToolsController {
   const [chimeActive, setChimeActive] = useState<boolean>(initialTimers.chimeAct);
   const [chimeRemainingSec, setChimeRemainingSec] = useState<number>(initialTimers.chimeRem);
   const [chimesTriggered, setChimesTriggered] = useState<number>(0);
+
+  // Temptation Bundling — lock reward YouTube / audio to active paper or workout timer
+  const [temptationBundlingEnabled, setTemptationBundlingEnabledState] = useState<boolean>(() =>
+    readJSON<boolean>(TEMPTATION_BUNDLE_STORAGE_KEY, false)
+  );
+  const [rewardYtInput, setRewardYtInput] = useState<string>(
+    'https://www.youtube.com/watch?v=jfKfPfyJRdk'
+  );
+  const [rewardYtTitle, setRewardYtTitle] = useState<string>('Lofi Girl — Study Beats');
+  const [rewardYtPlaying, setRewardYtPlayingState] = useState<boolean>(false);
+  const bundleTimerActive = Boolean(options?.bundleTimerActive);
+  const temptationBundleUnlocked = !temptationBundlingEnabled || bundleTimerActive;
 
   const ctxRef = useRef<AudioContext | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
@@ -1272,6 +1286,47 @@ export function useStudyAudioTools(): StudyAudioToolsController {
     [activeSoundIds]
   );
 
+  const setTemptationBundlingEnabled = useCallback((enabled: boolean) => {
+    setTemptationBundlingEnabledState(enabled);
+    writeJSON(TEMPTATION_BUNDLE_STORAGE_KEY, enabled);
+    if (enabled && !bundleTimerActive) {
+      setRewardYtPlayingState(false);
+    }
+  }, [bundleTimerActive]);
+
+  const setRewardYtTrack = useCallback((input: string, title?: string) => {
+    const clean = input.trim();
+    if (!clean) return;
+    setRewardYtInput(clean);
+    setRewardYtTitle((title && title.trim()) || clean);
+  }, []);
+
+  const wasAutoPausedByBundleRef = useRef(false);
+
+  const setRewardYtPlaying = useCallback(
+    (playing: boolean) => {
+      if (!playing) {
+        wasAutoPausedByBundleRef.current = false;
+      }
+      if (playing && (!temptationBundleUnlocked || globalMutedRef.current)) {
+        setRewardYtPlayingState(false);
+        return;
+      }
+      setRewardYtPlayingState(playing);
+    },
+    [temptationBundleUnlocked]
+  );
+
+  useEffect(() => {
+    if ((!temptationBundleUnlocked || globalMuted) && rewardYtPlaying) {
+      wasAutoPausedByBundleRef.current = true;
+      setRewardYtPlayingState(false);
+    } else if (temptationBundleUnlocked && !globalMuted && !rewardYtPlaying && wasAutoPausedByBundleRef.current) {
+      wasAutoPausedByBundleRef.current = false;
+      setRewardYtPlayingState(true);
+    }
+  }, [globalMuted, rewardYtPlaying, temptationBundleUnlocked]);
+
   return {
     soundVolumes,
     setSoundVolume,
@@ -1304,6 +1359,14 @@ export function useStudyAudioTools(): StudyAudioToolsController {
     stopChime,
     toggleChime,
     playChimeBell,
+    temptationBundlingEnabled,
+    setTemptationBundlingEnabled,
+    temptationBundleUnlocked,
+    rewardYtInput,
+    rewardYtTitle,
+    rewardYtPlaying,
+    setRewardYtTrack,
+    setRewardYtPlaying,
   };
 }
 

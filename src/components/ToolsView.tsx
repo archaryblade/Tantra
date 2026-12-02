@@ -17,6 +17,7 @@ import type { BodyDoublingController } from '../hooks/useBodyDoubling.ts';
 import type { ParakeetVoiceController } from '../lib/parakeetVoiceEngine.ts';
 import {
   getSessionPresetsLocalized,
+  isTemptationBundleTimerActive,
   type LiveCognitiveState,
   type SessionPresetId,
 } from '../lib/studyEngine.ts';
@@ -189,6 +190,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       onTakeBreak,
       onUndoAutoPilot,
       paperHubGuardActive,
+      temptationBundleActive: isTemptationBundleTimerActive(db, plan, paperHubGuardActive),
       onSetPaperHubGuardActive,
       activePaperBlock,
       onStartPaperHubSession,

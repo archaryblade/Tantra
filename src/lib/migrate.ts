@@ -289,6 +289,7 @@ function buildDayFromBlueprint(
       cat: trainCat,
       unit: null,
       stage: bt.style === 'vtaper_calisthenics' ? 1 : null,
+      ...(trainCat === 'vtaper' ? { pin: true } : {}),
       status: 'pending',
       elapsedSec: 0,
       title: bt.title || TRAINING_PRESETS[bt.style]?.defaultTitle || 'Body Training',
@@ -389,6 +390,10 @@ function buildDayFromBlueprint(
     return idx % 2 === 0; // taper: light recall + targeted errors
   };
 
+  const allRankedUnits = rankTopicsByMarksPerHour(db, plan, { todayKey });
+  const weak20Pool = allRankedUnits.filter((r) => r.isWeak20);
+  const weak20Ids = new Set(weak20Pool.map((r) => r.unitId));
+
   for (let i = 0; i < targetStudyCount; i++) {
     const startRotate = daysFromToday === 0 ? 0 : daysFromToday;
     const rawSubj = activeSubjects[(startRotate + i) % activeSubjects.length];
@@ -401,30 +406,47 @@ function buildDayFromBlueprint(
     let whyEn = `${PHASE_LABEL_EN[phase]} priority`;
     let whySi = `${PHASE_LABEL_SI[phase]} ප්‍රමුඛතාව`;
 
+    const hasWeakBlockAlready = blocks.some((b) => b.unit && weak20Ids.has(b.unit));
+    const shouldForceWeak20 =
+      weak20Pool.length > 0 && !hasWeakBlockAlready && i === targetStudyCount - 1;
+
     const poolKey = subjPoolKey(subjKey);
     if (
-      poolKey &&
+      (shouldForceWeak20 || poolKey) &&
       (!db.academicProfile?.educationLevel || db.academicProfile.educationLevel === 'al')
     ) {
-      const pool = rankedPools[poolKey];
-      const curIdx = cursors[poolKey] || 0;
-      const focusSpan =
-        daysFromToday === 0 ? pool.length : Math.min(pool.length, Math.max(2, Math.ceil(pool.length * 0.6)));
-      const choice = pool.length
-        ? pool[daysFromToday === 0 ? curIdx % pool.length : (daysFromToday + curIdx) % focusSpan]
-        : null;
-      cursors[poolKey] = curIdx + 1;
+      let picked = null as (typeof plan.units)[number] | null;
+      let pickedRank = null as (typeof allRankedUnits)[number] | null;
+      let activePoolKey: 'm' | 'p' | 'c' = poolKey || 'p';
 
-      const picked = choice?.unit || null;
-      const pickedRank = choice?.rank || null;
+      if (shouldForceWeak20) {
+        const weakPick = weak20Pool[daysFromToday % weak20Pool.length];
+        picked = plan.units.find((u) => u.id === weakPick.unitId) || null;
+        pickedRank = weakPick;
+        if (picked) {
+          activePoolKey = picked.subject === 'maths' ? 'm' : picked.subject === 'physics' ? 'p' : 'c';
+        }
+      } else {
+        const pool = rankedPools[activePoolKey];
+        const curIdx = cursors[activePoolKey] || 0;
+        const focusSpan =
+          daysFromToday === 0 ? pool.length : Math.min(pool.length, Math.max(2, Math.ceil(pool.length * 0.6)));
+        const choice = pool.length
+          ? pool[daysFromToday === 0 ? curIdx % pool.length : (daysFromToday + curIdx) % focusSpan]
+          : null;
+        cursors[activePoolKey] = curIdx + 1;
+        picked = choice?.unit || null;
+        pickedRank = choice?.rank || null;
+      }
 
-      if (poolKey === 'm') cat = isPractice ? 'maths_practice' : 'maths_theory';
-      else if (poolKey === 'p') cat = isPractice ? 'physics_practice' : 'physics_theory';
-      else cat = isPractice ? 'chem_practice' : 'chem_theory';
+      const usePractice = shouldForceWeak20 ? Boolean(pickedRank?.theoryDone) || isPractice : isPractice;
+      if (activePoolKey === 'm') cat = usePractice ? 'maths_practice' : 'maths_theory';
+      else if (activePoolKey === 'p') cat = usePractice ? 'physics_practice' : 'physics_theory';
+      else cat = usePractice ? 'chem_practice' : 'chem_theory';
 
-      const subjLabel = getSubjectDisplayName(subjKey, db);
+      const subjLabel = picked ? getSubjectDisplayName(picked.subject, db) : getSubjectDisplayName(subjKey, db);
       unitId = picked ? picked.id : null;
-      if (phase === 'simulation' && isPractice) {
+      if (phase === 'simulation' && usePractice) {
         title = picked
           ? `${subjLabel} Timed Simulation (${paperYr}) — ${picked.title}`
           : `${subjLabel} Timed Simulation (${paperYr})`;
@@ -432,7 +454,7 @@ function buildDayFromBlueprint(
         title = picked
           ? `${subjLabel} Taper Recall — ${picked.title}`
           : `${subjLabel} Taper Consolidation`;
-      } else if (isPractice) {
+      } else if (usePractice) {
         title = picked
           ? `${subjLabel} Past Paper Drill (${paperYr}) — ${picked.title}`
           : `${subjLabel} Past Paper Drill (${paperYr})`;
@@ -982,6 +1004,68 @@ function sanitizeBlock(
     copy.cat = 'special_study';
   }
 
+  if (typeof copy.ifCue === 'string') {
+    const trimmedCue = copy.ifCue.trim().slice(0, 160);
+    if (trimmedCue) copy.ifCue = trimmedCue;
+    else delete copy.ifCue;
+  }
+  if (copy.ignited2m !== undefined) {
+    copy.ignited2m = Boolean(copy.ignited2m);
+  }
+  if (copy.ignitionMode !== undefined) {
+    if (copy.ignitionMode) copy.ignitionMode = true;
+    else delete copy.ignitionMode;
+  }
+  if (copy.ignitedAtMs !== undefined) {
+    copy.ignitedAtMs =
+      typeof copy.ignitedAtMs === 'number' && Number.isFinite(copy.ignitedAtMs)
+        ? copy.ignitedAtMs
+        : undefined;
+    if (copy.ignitedAtMs === undefined) delete copy.ignitedAtMs;
+  }
+  if (typeof copy.speedDrillSourceId === 'string') {
+    const trimmedDrill = copy.speedDrillSourceId.trim().slice(0, 80);
+    if (trimmedDrill) copy.speedDrillSourceId = trimmedDrill;
+    else delete copy.speedDrillSourceId;
+  }
+  if (Array.isArray(copy.mistakeIds)) {
+    const cleanedIds = copy.mistakeIds
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .slice(0, 20);
+    if (cleanedIds.length > 0) copy.mistakeIds = cleanedIds;
+    else delete copy.mistakeIds;
+  }
+  if (copy.paperGate && typeof copy.paperGate === 'object') {
+    const pg = copy.paperGate;
+    copy.paperGate = {
+      ...(pg.skipped !== undefined ? { skipped: Boolean(pg.skipped) } : {}),
+      ...(typeof pg.got === 'number' && Number.isFinite(pg.got) ? { got: Math.max(0, Number(pg.got)) } : {}),
+      ...(typeof pg.total === 'number' && Number.isFinite(pg.total) ? { total: Math.max(1, Number(pg.total)) } : {}),
+      ...(typeof pg.speedRatio === 'number' && Number.isFinite(pg.speedRatio)
+        ? { speedRatio: clamp(Number(pg.speedRatio.toFixed(3)), 0.05, 10) }
+        : {}),
+      ...(pg.mistakeLogged !== undefined ? { mistakeLogged: Boolean(pg.mistakeLogged) } : {}),
+    };
+  }
+  if (copy.retrievalCheck && typeof copy.retrievalCheck === 'object') {
+    copy.retrievalCheck = {
+      ...(copy.retrievalCheck.required !== undefined ? { required: Boolean(copy.retrievalCheck.required) } : {}),
+      ...(copy.retrievalCheck.verified !== undefined ? { verified: Boolean(copy.retrievalCheck.verified) } : {}),
+      ...(typeof copy.retrievalCheck.prompt === 'string' && copy.retrievalCheck.prompt.trim()
+        ? { prompt: copy.retrievalCheck.prompt.trim().slice(0, 200) }
+        : {}),
+      ...(typeof copy.retrievalCheck.response === 'string' && copy.retrievalCheck.response.trim()
+        ? { response: copy.retrievalCheck.response.trim().slice(0, 500) }
+        : {}),
+      ...(typeof copy.retrievalCheck.verifiedAt === 'number' && Number.isFinite(copy.retrievalCheck.verifiedAt)
+        ? { verifiedAt: copy.retrievalCheck.verifiedAt }
+        : {}),
+      ...(typeof copy.retrievalCheck.withheldXp === 'number' && Number.isFinite(copy.retrievalCheck.withheldXp)
+        ? { withheldXp: Math.max(0, Math.round(copy.retrievalCheck.withheldXp)) }
+        : {}),
+    };
+  }
+
   return copy;
 }
 
@@ -1322,11 +1406,15 @@ export function sanitizeWorklogDB(
             id: String(m.id || `mk_${idx}`),
             subject: String(m.subject || 'General').slice(0, 40),
             topic: String(m.topic || 'General').slice(0, 60),
+            ...(typeof m.unitId === 'string' && m.unitId.trim() ? { unitId: m.unitId.trim().slice(0, 40) } : {}),
             prompt: String(m.prompt).slice(0, 400),
             userAns: String(m.userAns ?? '').slice(0, 80),
             expectedAns: String(m.expectedAns ?? '').slice(0, 80),
             errorType: m.errorType || 'concept_gap',
             reason: String(m.reason || '').slice(0, 240),
+            ...(typeof m.fixRule === 'string' && m.fixRule.trim() ? { fixRule: m.fixRule.trim().slice(0, 240) } : {}),
+            ...(m.resolved !== undefined ? { resolved: Boolean(m.resolved) } : {}),
+            ...(typeof m.resolvedAt === 'number' && Number.isFinite(m.resolvedAt) ? { resolvedAt: m.resolvedAt } : {}),
             seed: typeof m.seed === 'number' ? m.seed : undefined,
             createdAt: Number(m.createdAt) || nowMs(),
           }))
@@ -1425,6 +1513,24 @@ export function sanitizeWorklogDB(
       : {}),
     ...(typeof raw.lastCoachDayKey === 'string' ? { lastCoachDayKey: raw.lastCoachDayKey } : {}),
     ...(typeof raw.lastWeeklyReviewAt === 'number' ? { lastWeeklyReviewAt: raw.lastWeeklyReviewAt } : {}),
+    ...(raw.recoveryQuests && typeof raw.recoveryQuests === 'object'
+      ? {
+          recoveryQuests: {
+            claimedIds:
+              raw.recoveryQuests.claimedIds && typeof raw.recoveryQuests.claimedIds === 'object'
+                ? Object.fromEntries(
+                    Object.entries(raw.recoveryQuests.claimedIds)
+                      .filter(([k, v]) => typeof k === 'string' && typeof v === 'number' && Number.isFinite(v))
+                      .map(([k, v]) => [k.slice(0, 48), v])
+                  )
+                : {},
+            xpOffset: Math.max(0, Math.round(Number(raw.recoveryQuests.xpOffset) || 0)),
+          },
+        }
+      : {}),
+    ...(typeof raw.temptationBundlingEnabled === 'boolean'
+      ? { temptationBundlingEnabled: raw.temptationBundlingEnabled }
+      : {}),
     tourCompleted: Boolean(raw.tourCompleted),
     ...(typeof raw.autosaveEnabled === 'boolean' ? { autosaveEnabled: raw.autosaveEnabled } : {}),
     ...(typeof raw.experimentalFeaturesEnabled === 'boolean'
@@ -1489,7 +1595,13 @@ export function sanitizeWorklogDB(
           const avatarDataUrl = isSafeAvatarDataUrl(raw.userProfile!.avatarDataUrl)
             ? raw.userProfile!.avatarDataUrl.trim()
             : undefined;
-          if (!displayName && !targetTrackNote && !bio && !avatarDataUrl) {
+          const bodyWeightKg =
+            typeof raw.userProfile!.bodyWeightKg === 'number' &&
+            Number.isFinite(raw.userProfile!.bodyWeightKg) &&
+            raw.userProfile!.bodyWeightKg > 0
+              ? clamp(Number(raw.userProfile!.bodyWeightKg.toFixed(1)), 25, 250)
+              : undefined;
+          if (!displayName && !targetTrackNote && !bio && !avatarDataUrl && bodyWeightKg === undefined) {
             return undefined;
           }
           return {
@@ -1497,6 +1609,7 @@ export function sanitizeWorklogDB(
             ...(targetTrackNote ? { targetTrackNote } : {}),
             ...(bio ? { bio } : {}),
             ...(avatarDataUrl ? { avatarDataUrl } : {}),
+            ...(bodyWeightKg !== undefined ? { bodyWeightKg } : {}),
           };
         })()
       : undefined,
@@ -1545,6 +1658,33 @@ export function sanitizeWorklogDB(
             },
           }
         : undefined,
+      ...(dayVal.bodyCheckIn || dayVal.fitnessLog
+        ? (() => {
+            const rawBody = dayVal.bodyCheckIn || dayVal.fitnessLog;
+            if (!rawBody || typeof rawBody !== 'object') return {};
+            const cleanBody = {
+              ...(rawBody.calorieDeficitHit !== undefined
+                ? { calorieDeficitHit: Boolean(rawBody.calorieDeficitHit) }
+                : {}),
+              ...(typeof rawBody.proteinGrams === 'number' && Number.isFinite(rawBody.proteinGrams)
+                ? { proteinGrams: Math.max(0, Math.min(500, Math.round(rawBody.proteinGrams))) }
+                : {}),
+              ...(typeof rawBody.weightKg === 'number' && Number.isFinite(rawBody.weightKg)
+                ? { weightKg: Math.max(25, Math.min(250, Number(rawBody.weightKg.toFixed(1)))) }
+                : {}),
+              ...(rawBody.overloadBeatLast !== undefined
+                ? { overloadBeatLast: Boolean(rawBody.overloadBeatLast) }
+                : {}),
+              ...(typeof rawBody.updatedAt === 'number' && Number.isFinite(rawBody.updatedAt)
+                ? { updatedAt: rawBody.updatedAt }
+                : {}),
+            };
+            return {
+              bodyCheckIn: cleanBody,
+              ...(dayVal.fitnessLog ? { fitnessLog: cleanBody } : {}),
+            };
+          })()
+        : {}),
     };
     if (Array.isArray(dayVal.class)) {
       const cleaned = dayVal.class
@@ -1620,6 +1760,11 @@ export function resetLogsOnly(db: WorklogDB, plan: PlanConfig): WorklogDB {
         delete clean.brk;
         delete clean.brkStartAt;
         delete clean.brkEndAt;
+        delete clean.ignited2m;
+        delete clean.ignitedAtMs;
+        delete clean.ignitionMode;
+        delete clean.paperGate;
+        delete clean.retrievalCheck;
         return clean;
       });
 
@@ -1649,6 +1794,7 @@ export function resetLogsOnly(db: WorklogDB, plan: PlanConfig): WorklogDB {
     units: nextUnits,
     xpSpent: 0,
     xpPenalty: 0,
+    ...(db.recoveryQuests ? { recoveryQuests: { claimedIds: {}, xpOffset: 0 } } : {}),
     antiCheatLog: [],
     paperLog: {},
     pastPapers: {},

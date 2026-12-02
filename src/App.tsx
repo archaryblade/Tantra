@@ -43,6 +43,7 @@ import {
   SESSION_PRESETS,
   estimateCognitiveState,
   getSubjectDisplayName,
+  isTemptationBundleTimerActive,
   runSessionPreset,
   type SessionPresetId,
 } from './lib/studyEngine.ts';
@@ -82,6 +83,7 @@ import {
   getBlockLiveSec,
   getBreakRemainingSec,
   isPaperBlock,
+  type RecoveryQuestId,
 } from './lib/xp.ts';
 import {
   curriculum,
@@ -167,11 +169,18 @@ function cloneDb(db: WorklogDB): WorklogDB {
 export default function App() {
   const initialRoute = useMemo(() => parseRouteFromHash(), []);
   const [db, setDb] = useState<WorklogDB | null>(null);
+  const [plan, setPlan] = useState<PlanConfig | null>(null);
+  const [paperHubGuard, setPaperHubGuard] = useState<{ active: boolean; title?: string }>({
+    active: false,
+  });
+  const bundleTimerActive = useMemo(
+    () => isTemptationBundleTimerActive(db, plan, paperHubGuard.active),
+    [db, plan, paperHubGuard.active]
+  );
   const lang: Language = db?.language === 'si' ? 'si' : 'en';
   const wakeful = useWakeful(lang);
-  const audioTools = useStudyAudioTools();
+  const audioTools = useStudyAudioTools({ bundleTimerActive });
   const bodyDoubling = useBodyDoubling();
-  const [plan, setPlan] = useState<PlanConfig | null>(null);
   const [planMeta, setPlanMeta] = useState<{
     syllabusRaw: unknown;
     hasCustomPlan: boolean;
@@ -198,9 +207,6 @@ export default function App() {
   const [showAcademicSetup, setShowAcademicSetup] = useState(false);
   const [showFeatureTour, setShowFeatureTour] = useState(false);
   const [confirmEndDay, setConfirmEndDay] = useState(false);
-  const [paperHubGuard, setPaperHubGuard] = useState<{ active: boolean; title?: string }>({
-    active: false,
-  });
   const [wizardState, setWizardState] = useState<{
     open: boolean;
     flow: WizardFlow;
@@ -216,6 +222,7 @@ export default function App() {
   const selectedDateRef = useRef<string>(selectedDate);
   const knownServerRevRef = useRef<number>(1);
   const syncedCampTrackKeysRef = useRef<Set<string>>(new Set());
+  const ignitedToastIdsRef = useRef<Set<string>>(new Set());
   const prevNonToolsTabRef = useRef<Exclude<TabKey, 'tools'>>('planner');
   const lastInputAtRef = useRef<number>(Date.now());
   const keystrokeTimesRef = useRef<number[]>([]);
@@ -1182,7 +1189,13 @@ export default function App() {
 
   const handleBlockAction = (
     id: string,
-    action: planning.BlockActionType
+    action: planning.BlockActionType,
+    extra?: {
+      retrievalResponse?: string;
+      retrievalVerified?: boolean;
+      paperCompletion?: planning.PaperCompletionArgs;
+      fsrsCard?: planning.FsrsCompletionCardArgs;
+    }
   ): boolean => {
     if (!db || !plan) return false;
     const isToday = selectedDate === getTodayKey();
@@ -1221,7 +1234,14 @@ export default function App() {
     }
 
     let outcome: planning.PerformBlockActionOutcome = { ok: false };
-    mutateDb((draft, p) => { outcome = planning.performBlockAction(draft, p, { selectedDate, blockId: id, action }); });
+    mutateDb((draft, p) => {
+      outcome = planning.performBlockAction(draft, p, {
+        selectedDate,
+        blockId: id,
+        action,
+        ...(extra || {}),
+      });
+    });
 
     if (outcome.sound === 'start') playStartTone();
     else if (outcome.sound === 'complete') playCompleteTone();
@@ -1260,7 +1280,15 @@ export default function App() {
             : `Capped timer to ${tInfo.cappedMin}m.`
         );
       } else if (tInfo.kind === 'started') {
-        showToast(lang === 'si' ? `ඇරඹුණි: ${tInfo.title}` : `Started: ${tInfo.title}`);
+        showToast(
+          tInfo.ignited2m
+            ? lang === 'si'
+              ? `2මි ජ්වලනය ඇරඹුණි: ${tInfo.title}`
+              : `2m Ignition started: ${tInfo.title}`
+            : lang === 'si'
+              ? `ඇරඹුණි: ${tInfo.title}`
+              : `Started: ${tInfo.title}`
+        );
       } else if (tInfo.kind === 'paused') {
         showToast(lang === 'si' ? 'කාල ගණකය විරාම කළා.' : 'Timer paused.');
       } else if (tInfo.kind === 'blocked_early') {
@@ -1279,9 +1307,13 @@ export default function App() {
         showToast(lang === 'si' ? 'නිදහස් කාලය සම්පූර්ණයි.' : 'Free time completed.');
       } else if (tInfo.kind === 'completed_work') {
         showToast(
-          lang === 'si'
-            ? `සම්පූර්ණයි (සැබෑ කාලය මිනි ${tInfo.loggedMin}) · +${tInfo.xpEarned} ලකුණු`
-            : `Completed (${tInfo.loggedMin}m real time) · +${tInfo.xpEarned} XP`
+          tInfo.retrievalPending
+            ? lang === 'si'
+              ? `සම්පූර්ණයි (මිනි ${tInfo.loggedMin}) · +${tInfo.xpEarned} ${lang === 'si' ? 'ලකුණු' : 'XP'} · +${tInfo.withheldXp ?? 0} ප්‍රසාද ලකුණු ගැනීමට මතක පරීක්ෂාව තහවුරු කරන්න!`
+              : `Completed (${tInfo.loggedMin}m) · +${tInfo.xpEarned} XP · Verify 1-sentence recall in card for +${tInfo.withheldXp ?? 0} bonus XP!`
+            : lang === 'si'
+              ? `සම්පූර්ණයි (සැබෑ කාලය මිනි ${tInfo.loggedMin}) · +${tInfo.xpEarned} ලකුණු`
+              : `Completed (${tInfo.loggedMin}m real time) · +${tInfo.xpEarned} XP`
         );
       } else if (tInfo.kind === 'undone_penalized') {
         showToast(
@@ -1527,6 +1559,36 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [activeBreakId, activeBreakDayKey, activeBreakEndAt, mutateDb, showToast]);
+
+  const runningIgnitionId =
+    runningBlock && (runningBlock.ignited2m || runningBlock.ignitionMode)
+      ? runningBlock.id
+      : null;
+  const runningIgnitionTitle = runningBlock?.title || '';
+  const runningIgnitionStartedAt = runningBlock?.lastStartedAt || 0;
+  const runningIgnitionElapsed = runningBlock?.elapsedSec || 0;
+
+  useEffect(() => {
+    if (!runningIgnitionId) return;
+    const checkIgnition = () => {
+      if (ignitedToastIdsRef.current.has(runningIgnitionId)) return;
+      const liveSec =
+        runningIgnitionElapsed +
+        (runningIgnitionStartedAt ? Math.max(0, Math.floor((Date.now() - runningIgnitionStartedAt) / 1000)) : 0);
+      if (liveSec >= 120) {
+        ignitedToastIdsRef.current.add(runningIgnitionId);
+        playCompleteTone();
+        showToast(
+          lang === 'si'
+            ? `2මි ජ්වලනය සම්පූර්ණයි (${runningIgnitionTitle}) — දිගටම කරගෙන යන්න!`
+            : `2-Minute Ignition hit on "${runningIgnitionTitle}" — keep momentum or pause cleanly!`
+        );
+      }
+    };
+    checkIgnition();
+    const id = window.setInterval(checkIgnition, 1000);
+    return () => window.clearInterval(id);
+  }, [runningIgnitionId, runningIgnitionTitle, runningIgnitionStartedAt, runningIgnitionElapsed, lang, showToast]);
 
   useEffect(() => {
     if (!timedPaperActive) {
@@ -2309,6 +2371,45 @@ export default function App() {
               });
               if (msg) showToast(msg);
             }}
+            onVerifyTheoryRetrieval={(blockId: string, response: string) => {
+              let verified = false;
+              let unlockedXp = 0;
+              mutateDb((draft, p) => {
+                const res = planning.verifyTheoryRetrieval(draft, p, { selectedDate, blockId, response });
+                verified = res.ok;
+                unlockedXp = res.unlockedXp;
+              });
+              if (verified) {
+                playCompleteTone();
+                showToast(
+                  lang === 'si'
+                    ? `මතක පරීක්ෂාව තහවුරුයි! +${unlockedXp} ප්‍රසාද ලකුණු හා සිද්ධාන්ත ඒකකය අගුළු හරින ලදී.`
+                    : `Recall verified! Unlocked +${unlockedXp} bonus XP & marked theory covered.`
+                );
+              } else {
+                showToast(
+                  lang === 'si'
+                    ? 'කරුණාකර සටහන් නොබලා අවම වශයෙන් අකුරු 8ක පිළිතුරක් ලියන්න.'
+                    : 'Write at least 8 characters from memory without notes to verify recall.'
+                );
+              }
+              return verified;
+            }}
+            onClaimRecoveryQuest={(questId: RecoveryQuestId) => {
+              let recovered = 0;
+              mutateDb((draft, p) => {
+                const res = planning.claimRecoveryQuest(draft, p, { questId });
+                recovered = res.xpRecovered;
+              });
+              if (recovered > 0) {
+                playCompleteTone();
+                showToast(
+                  lang === 'si'
+                    ? `ප්‍රතිසාධන මෙහෙයුම සම්පූර්ණයි: දඩ ලකුණු +${recovered} ක් ඉවත් කළා!`
+                    : `Recovery Quest claimed: +${recovered} XP penalty relief applied!`
+                );
+              }
+            }}
             onUndoCoachReplan={() => {
               let reverted = false;
               mutateDb((draft) => {
@@ -2613,9 +2714,9 @@ export default function App() {
           db={db}
           plan={plan}
           selectedDate={selectedDate}
-          onAdd={({ title, cat, unit, customSubject, durMin, startStr, pin }) => {
+          onAdd={({ title, cat, unit, customSubject, durMin, startStr, pin, ifCue }) => {
             let addedStart = 0;
-            const customArgs = { date: selectedDate, title, cat: cat as CategoryId, unit, customSubject, durMin, startStr, pin };
+            const customArgs = { date: selectedDate, title, cat: cat as CategoryId, unit, customSubject, durMin, startStr, pin, ifCue };
             mutateDb((draft, p) => { addedStart = planning.addCustomBlock(draft, p, customArgs).start; });
             showToast(
               lang === 'si'

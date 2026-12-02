@@ -27,6 +27,7 @@ interface AddBlockModalProps {
     durMin: number;
     startStr: string;
     pin: boolean;
+    ifCue?: string;
   }) => void;
   onClose: () => void;
 }
@@ -72,6 +73,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
   const [durMin, setDurMin] = useState(60);
   const [startStr, setStartStr] = useState('');
   const [pin, setPin] = useState(false);
+  const [ifCue, setIfCue] = useState('');
 
   const categoryOptions = useMemo(() => {
     const opts: Array<{ id: CategoryId; label: string }> = [];
@@ -154,6 +156,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
       durMin: clampedDur,
       startStr,
       pin,
+      ...(ifCue.trim() ? { ifCue: ifCue.trim().slice(0, 160) } : {}),
     });
     onClose();
   };
@@ -353,6 +356,45 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                   className="min-w-0 flex-1 rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="block">
+              <span>
+                {isSi ? 'If-Then ආරම්භක ඉඟිය (විකල්ප)' : 'If-Then Implementation Cue (Optional)'}
+              </span>
+              <input
+                type="text"
+                maxLength={160}
+                value={ifCue}
+                onChange={(e) => setIfCue(e.target.value)}
+                placeholder={
+                  isSi
+                    ? 'උදා: රාත්‍රී ආහාරයෙන් පසු මේසය අසලට ගොස් මිනි 2ක් අරඹන්න'
+                    : 'e.g. After dinner, sit at desk & run 2m ignition immediately'
+                }
+                className="mt-1.5 w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 text-xs text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+              />
+            </label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {(isSi
+                ? ['පන්තියෙන් පසු → මිනි 2ක් අරඹන්න', 'රාත්‍රී ආහාරයෙන් පසු → මේසයේ අධ්‍යයනය', 'සීනුව නාද වූ විගස → පුහුණුව']
+                : [
+                    'After dinner → 2m desk start',
+                    'Right after class → open past paper',
+                    'When alarm rings → warm-up set 1',
+                  ]
+              ).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setIfCue(preset)}
+                  className="glass-subtle rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:brightness-110 dark:text-slate-300"
+                >
+                  {preset}
+                </button>
+              ))}
             </div>
           </div>
 

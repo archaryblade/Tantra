@@ -188,6 +188,14 @@ export interface StudyAudioToolsController {
   stopChime: () => void;
   toggleChime: () => void;
   playChimeBell: () => void;
+  temptationBundlingEnabled: boolean;
+  setTemptationBundlingEnabled: (enabled: boolean) => void;
+  temptationBundleUnlocked: boolean;
+  rewardYtInput: string;
+  rewardYtTitle: string;
+  rewardYtPlaying: boolean;
+  setRewardYtTrack: (input: string, title?: string) => void;
+  setRewardYtPlaying: (playing: boolean) => void;
 }
 
 export type BodyDoublingMode = 'silent' | 'call';

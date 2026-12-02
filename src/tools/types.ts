@@ -41,6 +41,7 @@ export interface ToolPluginContext {
   onClearRequestedDictionaryWord?: () => void;
   onLookupDictionaryWord?: (word: string) => void;
   paperHubGuardActive?: boolean;
+  temptationBundleActive?: boolean;
   onSetPaperHubGuardActive?: (active: boolean, paperTitle?: string) => void;
   activePaperBlock?: ScheduleBlock | null;
   onStartPaperHubSession?: (paper: {

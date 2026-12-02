@@ -7,7 +7,8 @@ import { ensureDayRecord, sanitizeWorklogDB } from '../src/lib/migrate.ts';
 import { buildEffectivePlan, createEmptyWorklogDb } from '../src/lib/planImport.ts';
 import { appendAuditChainEntry } from '../src/lib/trustAndGraph.ts';
 import { setNowProvider } from '../src/lib/time.ts';
-import type { PlanConfig, WorklogDB } from '../src/types.ts';
+import { computeStats, computeWeeklySprintStats, getBlockXpDelta } from '../src/lib/xp.ts';
+import type { PlanConfig, ScheduleBlock, WorklogDB } from '../src/types.ts';
 
 const FIXED_MS = 1796185800000; // 2026-12-02 10:00:00+05:30 approx (matches characterization golden)
 const TODAY_KEY = '2026-12-02';
@@ -465,6 +466,251 @@ async function main() {
 
     planning.deleteStrengthTarget(db, plan, { targetId: stId });
     assert.equal(db.strengthTargets?.length, 0);
+  });
+
+  await test('C8. behavioral upgrades: ifCue, 2m ignition, theory retrieval gate, recovery quests & body check-in', () => {
+    const { db, plan } = cloneSeed();
+    const unitId = plan.units.find((u) => u.subject === 'maths')?.id || 'm_alg';
+    db.theoryUnits[unitId] = false;
+
+    planning.addCustomBlock(db, plan, {
+      date: TODAY_KEY,
+      cat: 'maths_theory',
+      unit: unitId,
+      title: 'Matrices Quick Theory',
+      durMin: 45,
+      pin: false,
+      ifCue: 'After afternoon coffee, open desk notes immediately',
+    });
+
+    const todayDay = ensureDayRecord(db, TODAY_KEY, plan);
+    const trackList = todayDay[todayDay.track] || [];
+    const blk = trackList.find((b) => b.title === 'Matrices Quick Theory')!;
+    assert.ok(blk, 'expected newly added custom theory block');
+    assert.equal(blk.ifCue, 'After afternoon coffee, open desk notes immediately');
+
+    // 2-Minute Ignition starts the block immediately and flags ignited2m
+    const igniteRes = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: blk.id,
+      action: 'ignite_2m',
+    });
+    assert.equal(igniteRes.ok, true);
+    assert.equal(igniteRes.toast?.kind, 'started');
+    assert.equal(igniteRes.toast?.ignited2m, true);
+    assert.equal(blk.ignited2m, true);
+    assert.equal(blk.status, 'running');
+
+    // Simulate 30m elapsed before finishing without retrieval response
+    blk.elapsedSec = 1800;
+    blk.lastStartedAt = FIXED_MS;
+    const doneRes = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: blk.id,
+      action: 'done',
+    });
+    assert.equal(doneRes.ok, true);
+    assert.equal(doneRes.toast?.kind, 'completed_work');
+    assert.equal(doneRes.toast?.retrievalPending, true);
+    assert.ok((doneRes.toast?.withheldXp || 0) > 0);
+    assert.equal(blk.retrievalCheck?.required, true);
+    assert.equal(blk.retrievalCheck?.verified, false);
+    assert.equal(Boolean(db.theoryUnits[unitId]), false, 'theory unit mastery stays locked until retrieval verified');
+    const pendingXp = getBlockXpDelta(blk);
+
+    // Too-short recall fails
+    const failVerify = planning.verifyTheoryRetrieval(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: blk.id,
+      response: 'short',
+    });
+    assert.equal(failVerify.ok, false);
+    assert.equal(failVerify.reason, 'too_short');
+
+    // Valid recall unlocks full XP & theory unit credit
+    const okVerify = planning.verifyTheoryRetrieval(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: blk.id,
+      response: 'det(AB) = det(A) * det(B) and inverse exists iff det != 0',
+    });
+    assert.equal(okVerify.ok, true);
+    assert.ok(okVerify.unlockedXp > 0);
+    assert.equal(blk.retrievalCheck?.verified, true);
+    assert.equal(db.theoryUnits[unitId], true);
+    assert.ok(getBlockXpDelta(blk) > pendingXp);
+
+    // Claiming an unlocked recovery quest reduces xpPenalty offset
+    db.xpPenalty = 400;
+    db.sleepLogs = {
+      ...(db.sleepLogs || {}),
+      '2026-12-01': { date: '2026-12-01', bedtimeMin: 1360, plannedCutoffMin: 1380, wakeMin: 360, sleepHours: 7.4, overrunMin: 0, shortNight: false },
+      '2026-11-30': { date: '2026-11-30', bedtimeMin: 1360, plannedCutoffMin: 1380, wakeMin: 360, sleepHours: 7.5, overrunMin: 0, shortNight: false },
+      '2026-11-29': { date: '2026-11-29', bedtimeMin: 1360, plannedCutoffMin: 1380, wakeMin: 360, sleepHours: 7.2, overrunMin: 0, shortNight: false },
+    };
+    const beforePenalty = computeStats(db, plan).xpPenalty;
+    const claimRes = planning.claimRecoveryQuest(db, plan, {
+      questId: 'rq_sleep_3',
+      todayKey: TODAY_KEY,
+    });
+    assert.equal(claimRes.ok, true);
+    assert.equal(claimRes.xpRecovered, 150);
+    assert.equal(computeStats(db, plan).xpPenalty, beforePenalty - 150);
+    const dupClaim = planning.claimRecoveryQuest(db, plan, {
+      questId: 'rq_sleep_3',
+      todayKey: TODAY_KEY,
+    });
+    assert.equal(dupClaim.ok, false);
+
+    // Body check-in updates & clamps cleanly via updateDayLog
+    progress.updateDayLog(db, plan, {
+      date: TODAY_KEY,
+      patch: {
+        bodyCheckIn: {
+          weightKg: 72.44,
+          proteinGrams: 120,
+          calorieDeficitHit: true,
+          overloadBeatLast: true,
+        },
+      },
+    });
+    assert.equal(db.days[TODAY_KEY].bodyCheckIn?.weightKg, 72.4);
+    assert.equal(db.days[TODAY_KEY].bodyCheckIn?.proteinGrams, 120);
+    assert.equal(db.days[TODAY_KEY].bodyCheckIn?.calorieDeficitHit, true);
+    assert.equal(db.days[TODAY_KEY].bodyCheckIn?.overloadBeatLast, true);
+    assert.equal(db.days[TODAY_KEY].fitnessLog?.weightKg, 72.4);
+    assert.equal(db.userProfile?.bodyWeightKg, 72.4);
+  });
+
+  await test('C9. Paper completion gate (50% skip vs 100% + speedRatio + Speed Drill), ignite_2m, FSRS theory verify & error-fix resolution', () => {
+    const { db, plan } = cloneSeed();
+    db.academicProfile = {
+      setupCompleted: true,
+      educationLevel: 'al',
+      subjects: ['maths', 'physics', 'chemistry'],
+    };
+    const u0 = plan.units[0];
+    assert.ok(u0);
+
+    const mkBlock = (
+      id: string,
+      start: number,
+      end: number,
+      cat: 'maths_practice' | 'physics_theory' | 'recall',
+      elapsedSec: number
+    ): ScheduleBlock => ({
+      id,
+      start,
+      end,
+      orig: [start, end] as [number, number],
+      ideal: end - start,
+      cat,
+      unit: u0.id,
+      stage: null,
+      status: 'pending',
+      elapsedSec,
+      title: id,
+    });
+
+    // Paper 1: skipped marks -> 50% XP
+    const pSkip: ScheduleBlock = { ...mkBlock('p_skip', 480, 540, 'maths_practice', 3600), unit: null, isPaper: true };
+    // Paper 2: logged marks (<75% + over time -> speedRatio > 1.05 + mistakeNotebook + Speed Drill)
+    const pFull: ScheduleBlock = { ...mkBlock('p_full', 550, 610, 'maths_practice', 4200), isPaper: true };
+    // Ignition + FSRS theory completion block
+    const thBlk: ScheduleBlock = mkBlock('th_fsrs', 630, 690, 'physics_theory', 3600);
+    // Mistake recall resolution block
+    db.mistakeNotebook = [
+      {
+        id: 'mk_res_1',
+        subject: 'physics',
+        topic: u0.title,
+        unitId: u0.id,
+        prompt: 'Forgot unit conversion',
+        userAns: '10',
+        expectedAns: '100',
+        errorType: 'unit_slip',
+        reason: 'Forgot unit conversion',
+        createdAt: FIXED_MS - 48 * 3600 * 1000,
+        resolved: false,
+      },
+    ];
+    const mkBlk = { ...mkBlock('mk_fix_blk', 700, 720, 'recall', 1200), mistakeIds: ['mk_res_1'] };
+
+    db.days[TODAY_KEY] = ensureDayRecord(db, TODAY_KEY, plan);
+    db.days[TODAY_KEY].track = 'home';
+    db.days[TODAY_KEY].home = [pSkip, pFull, thBlk, mkBlk];
+
+    // Skipped marks gives 50% XP
+    const rSkip = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'p_skip',
+      action: 'done',
+      paperCompletion: { skipped: true },
+    });
+    assert.equal(rSkip.ok, true);
+    assert.equal(pSkip.paperGate?.skipped, true);
+    assert.equal(getBlockXpDelta(pSkip), Math.round((60 * 10 + 180) * 0.5));
+
+    // Logged marks < 75% and speedRatio > 1.05 logs attempt + mistake + Speed Drill
+    const rFull = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'p_full',
+      action: 'done',
+      paperCompletion: {
+        got: 68,
+        total: 100,
+        unitId: u0.id,
+        mistakeReason: 'Integration limits inverted',
+        fixRule: 'Always substitute upper bound first',
+      },
+    });
+    assert.equal(rFull.ok, true);
+    assert.equal(pFull.paperGate?.skipped, false);
+    assert.ok((pFull.paperGate?.speedRatio || 0) > 1.05);
+    assert.ok((db.paperAttempts || []).some((a) => a.totalGot === 68 && a.totalMax === 100 && (a.speedRatio || 0) > 1.05));
+    assert.ok((db.mistakeNotebook || []).some((m) => m.fixRule === 'Always substitute upper bound first'));
+    const allScheduled = [
+      ...(db.days[TODAY_KEY]?.home || []),
+      ...(db.days['2026-12-03']?.home || []),
+    ];
+    const drill = allScheduled.find((b) => b.speedDrillSourceId === 'blk:p_full');
+    assert.ok(drill, 'Timed Speed Drill should be auto-enqueued for slow/low-score paper');
+    assert.ok((drill?.ideal || 60) < 60, 'Speed Drill cap should be tighter than original 60m');
+
+    // ignite_2m sets ignitionMode = true, FSRS card verifies theory completion
+    const rIgnite = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'th_fsrs',
+      action: 'ignite_2m',
+    });
+    assert.equal(rIgnite.ok, true);
+    assert.equal(thBlk.ignitionMode, true);
+    assert.equal(thBlk.ignited2m, true);
+
+    const rTh = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'th_fsrs',
+      action: 'done',
+      fsrsCard: {
+        front: 'State Newton second law in momentum form',
+        back: 'F = dp/dt',
+      },
+    });
+    assert.equal(rTh.ok, true);
+    assert.equal(thBlk.retrievalCheck?.verified, true);
+    assert.equal(db.theoryUnits[u0.id], true);
+    assert.ok((db.fsrsCards || []).some((c) => c.back === 'F = dp/dt'));
+
+    // Completing mistakeIds block resolves mistakeNotebook entry and counts toward rq_recall_2
+    const rMk = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'mk_fix_blk',
+      action: 'done',
+    });
+    assert.equal(rMk.ok, true);
+    assert.equal(db.mistakeNotebook?.find((m) => m.id === 'mk_res_1')?.resolved, true);
+    const sprint = computeWeeklySprintStats(db, plan, TODAY_KEY);
+    const qRecall = sprint.quests.find((q) => q.id === 'rq_recall_2');
+    assert.ok(qRecall && qRecall.progress >= 1);
   });
 
   console.log(`\nALL ${passed} COMMAND TESTS PASSED`);

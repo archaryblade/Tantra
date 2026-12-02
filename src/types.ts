@@ -81,6 +81,27 @@ export interface ScheduleBlock {
   whyThisTopic?: string;
   whyThisTopicSi?: string;
   runwayPhase?: RunwayPhaseId;
+  ifCue?: string;
+  ignited2m?: boolean;
+  ignitedAtMs?: number;
+  ignitionMode?: boolean;
+  speedDrillSourceId?: string;
+  mistakeIds?: string[];
+  paperGate?: {
+    skipped?: boolean;
+    got?: number;
+    total?: number;
+    speedRatio?: number;
+    mistakeLogged?: boolean;
+  };
+  retrievalCheck?: {
+    required?: boolean;
+    verified?: boolean;
+    prompt?: string;
+    response?: string;
+    verifiedAt?: number;
+    withheldXp?: number;
+  };
 }
 
 export type RunwayPhaseId = 'learn' | 'practice' | 'simulation' | 'taper';
@@ -104,6 +125,7 @@ export interface RunwayPlan {
   daysLeft: number;
   targetDate: string | null;
   triageHighYield: boolean;
+  theoryBehindPace?: boolean;
   activePhase: RunwayPhaseId;
   weights: RunwayWeights;
   phases: RunwayPhaseSlice[];
@@ -124,6 +146,9 @@ export interface TopicRankEntry {
   currentPct: number | null;
   dueFsrsCount: number;
   mistakeCount: number;
+  unresolvedMistakeCount?: number;
+  errorDensity?: number;
+  isWeak20?: boolean;
   daysSinceStudied: number | null;
   isUntestedOrStale: boolean;
   theoryDone: boolean;
@@ -172,6 +197,8 @@ export interface SleepConsistencyStats {
   latestNight: SleepNightRecord | null;
   needsRecoveryLoadCut: boolean;
   recoveryCutPct: number;
+  consecutiveShortWeekdays: number;
+  weekdaySleepGuardActive: boolean;
 }
 
 export type FeasibilityStatus = 'on_track' | 'at_risk' | 'unrealistic';
@@ -262,6 +289,14 @@ export interface DailyPaperSections {
   essay: PaperSectionLog;
 }
 
+export interface DailyBodyCheckIn {
+  calorieDeficitHit?: boolean;
+  proteinGrams?: number;
+  weightKg?: number;
+  overloadBeatLast?: boolean;
+  updatedAt?: number;
+}
+
 export interface DayRecord {
   track: TrackType;
   intensity?: IntensityMode;
@@ -272,6 +307,8 @@ export interface DayRecord {
   extraFullPapers?: number;
   questionsDone?: number;
   paperSections?: DailyPaperSections;
+  bodyCheckIn?: DailyBodyCheckIn;
+  fitnessLog?: DailyBodyCheckIn;
   notes?: string;
   class?: ScheduleBlock[];
   home?: ScheduleBlock[];
@@ -746,11 +783,15 @@ export interface MistakeEntry {
   id: string;
   subject: string;
   topic: string;
+  unitId?: string;
   prompt: string;
   userAns: string;
   expectedAns: string;
   errorType: MistakeErrorType;
   reason: string;
+  fixRule?: string;
+  resolved?: boolean;
+  resolvedAt?: number;
   seed?: number;
   createdAt: number;
 }
@@ -827,6 +868,7 @@ export interface UserProfile {
   targetTrackNote?: string;
   bio?: string;
   avatarDataUrl?: string;
+  bodyWeightKg?: number;
 }
 
 export interface PaperQuestionLog {
@@ -842,11 +884,13 @@ export interface PaperAttemptRecord {
   paperId: string;
   paperTitle: string;
   subject: string;
+  unitId?: string;
   year: number;
   kind: 'full-paper' | 'marking-scheme' | 'paper-and-ms' | 'mcq' | 'structured' | 'essay';
   examType?: 'al' | 'provincial' | 'school' | 'mock';
   term?: 1 | 2 | 3;
   durationSec: number;
+  speedRatio?: number;
   questions: PaperQuestionLog[];
   totalGot: number;
   totalMax: number;
@@ -961,6 +1005,11 @@ export interface WorklogDB {
   lastCoachReplan?: CoachReplanRecord;
   lastCoachDayKey?: string;
   lastWeeklyReviewAt?: number;
+  recoveryQuests?: {
+    claimedIds?: Record<string, number>;
+    xpOffset?: number;
+  };
+  temptationBundlingEnabled?: boolean;
 }
 
 export interface SyllabusLevel {
@@ -1113,4 +1162,5 @@ export interface PlannerAction {
   targetPapers?: number;
   selectedUnitIds?: string[];
   customSubjectSpec?: { id: string; name: string };
+  ifCue?: string;
 }

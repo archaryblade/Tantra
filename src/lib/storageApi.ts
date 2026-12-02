@@ -360,6 +360,24 @@ export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): W
       ...localDay,
       extraFullPapers: Math.max(Number(serverDay.extraFullPapers) || 0, Number(localDay.extraFullPapers) || 0) || undefined,
       questionsDone: Math.max(Number(serverDay.questionsDone) || 0, Number(localDay.questionsDone) || 0) || undefined,
+      ...(serverDay.bodyCheckIn || localDay.bodyCheckIn || serverDay.fitnessLog || localDay.fitnessLog
+        ? (() => {
+            const sB = serverDay.bodyCheckIn || serverDay.fitnessLog;
+            const lB = localDay.bodyCheckIn || localDay.fitnessLog;
+            const picked = !sB
+              ? lB
+              : !lB
+                ? sB
+                : (Number(lB.updatedAt) || 0) !== (Number(sB.updatedAt) || 0)
+                  ? (Number(lB.updatedAt) || 0) > (Number(sB.updatedAt) || 0)
+                    ? lB
+                    : sB
+                  : preferLocal
+                    ? lB
+                    : sB;
+            return picked ? { bodyCheckIn: picked, fitnessLog: picked } : {};
+          })()
+        : {}),
       notes: localDay.notes && localDay.notes.length >= (serverDay.notes || '').length ? localDay.notes : serverDay.notes,
       class: mergeBlockLists(serverDay.class, localDay.class),
       home: mergeBlockLists(serverDay.home, localDay.home),
@@ -492,6 +510,20 @@ export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): W
     ...(mergedRoutineBlueprint ? { routineBlueprint: mergedRoutineBlueprint } : {}),
     ...(serverDb.sleepLogs || localDb.sleepLogs
       ? { sleepLogs: { ...(serverDb.sleepLogs || {}), ...(localDb.sleepLogs || {}) } }
+      : {}),
+    ...(serverDb.recoveryQuests || localDb.recoveryQuests
+      ? {
+          recoveryQuests: {
+            claimedIds: {
+              ...(serverDb.recoveryQuests?.claimedIds || {}),
+              ...(localDb.recoveryQuests?.claimedIds || {}),
+            },
+            xpOffset: Math.max(
+              Number(serverDb.recoveryQuests?.xpOffset) || 0,
+              Number(localDb.recoveryQuests?.xpOffset) || 0
+            ),
+          },
+        }
       : {}),
     ...(serverDb.portalBookmarks || localDb.portalBookmarks
       ? { portalBookmarks: mergeById(serverDb.portalBookmarks, localDb.portalBookmarks) }

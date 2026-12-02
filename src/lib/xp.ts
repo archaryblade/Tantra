@@ -6,7 +6,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { clamp } from './math.ts';
-import { getTodayKey, diffDays, parseDateKey, getNowMinutes, nowMs as clockNowMs } from './time.ts';
+import { addDays, getTodayKey, diffDays, parseDateKey, getNowMinutes, nowMs as clockNowMs } from './time.ts';
 
 export const TRADE_COST = 1500;
 export const PENALTY_UNDO = 250;
@@ -141,7 +141,15 @@ export function getBlockXpDelta(b: ScheduleBlock): number {
 
   if (b.status === 'completed') {
     if (actualSec < 60) return 0;
-    return Math.round((actualSec / 60) * 10 + 180 * ratio);
+    const rawXp = Math.round((actualSec / 60) * 10 + 180 * ratio);
+    if (b.paperGate?.skipped) {
+      return Math.max(0, Math.round(rawXp * 0.5));
+    }
+    if (b.retrievalCheck?.required && !b.retrievalCheck.verified) {
+      const withheld = Math.max(0, Math.round(b.retrievalCheck.withheldXp ?? 180 * ratio));
+      return Math.max(0, rawXp - withheld);
+    }
+    return rawXp;
   }
   if (b.status === 'missed') {
     const baseMissPen = idealMin * 12 + 400;
@@ -493,7 +501,9 @@ export function computeStats(db: WorklogDB, plan: PlanConfig): ProgressStats {
 
   const modeMult = modeMultOf(db.intensity);
   const xpSpent = Number(db.xpSpent) || 0;
-  const xpPenalty = Number(db.xpPenalty) || 0;
+  const rawXpPenalty = Number(db.xpPenalty) || 0;
+  const recoveryOffset = Math.max(0, Math.round(Number(db.recoveryQuests?.xpOffset) || 0));
+  const xpPenalty = Math.max(0, rawXpPenalty - recoveryOffset);
   const netFromBonuses =
     masteredCount * 500 +
     theoryCount * 180 +
@@ -524,11 +534,7 @@ export function computeStats(db: WorklogDB, plan: PlanConfig): ProgressStats {
   const rawAlGain =
     (alEffortGain + masteredCount * 0.7 + theoryCount * 0.25 + totalExtraEq * 1.1) *
     xpGainMultiplier;
-  let al = baseAl + rawAlGain + xpAlJump - alPenalty;
-  // Levels 15–20 guarantee Peak / A+ readiness in any exam sitting
-  if (isAlAPlusReady) {
-    al = Math.max(al, 90 + Math.min(10, (level - AL_A_PLUS_MIN_LEVEL) * 2));
-  }
+  const al = baseAl + rawAlGain + xpAlJump - alPenalty;
 
   const clamp = (val: number, lo: number, hi: number) =>
     Math.min(hi, Math.max(lo, Number(val.toFixed(1))));
@@ -653,4 +659,196 @@ export function computeDaySubjectBreakdown(
     res.mT + res.mP + res.pT + res.pP + res.cT + res.cP + res.vM + res.hobbyM + res.classM + res.otherM
   );
   return res;
+}
+
+export const WEEKLY_SPRINT_CAP_XP = 3500;
+
+export type RecoveryQuestId = 'rq_sleep_3' | 'rq_vtaper_2' | 'rq_clean_5' | 'rq_recall_2';
+
+export interface RecoveryQuestItem {
+  id: RecoveryQuestId;
+  titleEn: string;
+  titleSi: string;
+  progress: number;
+  target: number;
+  rewardXp: number;
+  unlocked: boolean;
+  claimed: boolean;
+  claimedAt?: number;
+}
+
+export interface WeeklySprintStats {
+  startKey: string;
+  endKey: string;
+  sprintDay: number;
+  completedSprints: number;
+  rawEarnedXp: number;
+  earnedXp: number;
+  capXp: number;
+  pct: number;
+  capped: boolean;
+  remainingXp: number;
+  quests: RecoveryQuestItem[];
+}
+
+export function computeWeeklySprintStats(
+  db: WorklogDB,
+  _plan: PlanConfig,
+  todayKey = getTodayKey()
+): WeeklySprintStats {
+  const startKey = addDays(todayKey, -6);
+  const modeMultOf = (mode?: IntensityMode) =>
+    mode === 'hard' ? 1.35 : mode === 'light' ? 0.85 : 1;
+
+  let rawEarnedSum = 0;
+  let sleepNights7h = 0;
+  let vtaperDoneCount = 0;
+  let studyBlocksDone = 0;
+  let recallBlocksDone = 0;
+  const activeDaySet = new Set<string>();
+
+  for (let i = 0; i < 7; i++) {
+    const dk = addDays(startKey, i);
+    const night = db.sleepLogs?.[dk];
+    if (night && typeof night.sleepHours === 'number' && night.sleepHours >= 7) {
+      sleepNights7h++;
+    }
+    const day = db.days?.[dk];
+    if (!day) continue;
+    const mult = modeMultOf(day.intensity || db.intensity);
+    const seenIds = new Set<string>();
+    for (const blk of [...(day.class || []), ...(day.home || [])]) {
+      if (seenIds.has(blk.id)) continue;
+      seenIds.add(blk.id);
+      if (blk.cat === 'free_time' || blk.cat === 'adaptive_buffer') continue;
+      const dXp = getBlockXpDelta(blk);
+      if (dXp > 0) {
+        rawEarnedSum += dXp * mult;
+      }
+      if (blk.status === 'completed') {
+        activeDaySet.add(dk);
+        if (blk.cat === 'vtaper') {
+          vtaperDoneCount++;
+        } else if (blk.cat !== 'hobby') {
+          studyBlocksDone++;
+        }
+        if (blk.cat === 'recall' || (blk.mistakeIds && blk.mistakeIds.length > 0)) {
+          recallBlocksDone++;
+        }
+      }
+    }
+  }
+
+  const rawEarnedXp = Math.max(0, Math.round(rawEarnedSum));
+  const capXp = WEEKLY_SPRINT_CAP_XP;
+  const earnedXp = Math.min(capXp, rawEarnedXp);
+  const claimedMap = db.recoveryQuests?.claimedIds || {};
+  const restoredDays = claimedMap.rq_recall_2 ? 1 : 0;
+  const sprintDay = Math.min(7, activeDaySet.size + restoredDays);
+
+  // Count completed 7-day sprints prior to the current 7-day sprint window
+  let completedSprints = 0;
+  const priorDays = Object.keys(db.days || {})
+    .filter((dk) => dk < startKey)
+    .sort();
+  if (priorDays.length > 0) {
+    const earliest = priorDays[0];
+    let cursor = startKey;
+    while (cursor > earliest) {
+      const winEnd = addDays(cursor, -1);
+      const winStart = addDays(cursor, -7);
+      let winActiveDays = 0;
+      let winXp = 0;
+      for (let d = 0; d < 7; d++) {
+        const dk = addDays(winStart, d);
+        const day = db.days?.[dk];
+        if (!day) continue;
+        const mult = modeMultOf(day.intensity || db.intensity);
+        let dayHasDone = false;
+        const seen = new Set<string>();
+        for (const blk of [...(day.class || []), ...(day.home || [])]) {
+          if (seen.has(blk.id)) continue;
+          seen.add(blk.id);
+          if (blk.cat === 'free_time' || blk.cat === 'adaptive_buffer') continue;
+          const dx = getBlockXpDelta(blk);
+          if (dx > 0) winXp += dx * mult;
+          if (blk.status === 'completed') dayHasDone = true;
+        }
+        if (dayHasDone) winActiveDays++;
+      }
+      if (winActiveDays >= 5 || winXp >= 1500) {
+        completedSprints++;
+      }
+      if (winEnd <= earliest) break;
+      cursor = winStart;
+    }
+  }
+
+  const makeQuest = (
+    id: RecoveryQuestId,
+    titleEn: string,
+    titleSi: string,
+    progress: number,
+    target: number,
+    rewardXp: number
+  ): RecoveryQuestItem => ({
+    id,
+    titleEn,
+    titleSi,
+    progress: Math.min(target, progress),
+    target,
+    rewardXp,
+    unlocked: progress >= target,
+    claimed: Boolean(claimedMap[id]),
+    claimedAt: claimedMap[id],
+  });
+
+  const quests: RecoveryQuestItem[] = [
+    makeQuest(
+      'rq_sleep_3',
+      '3 nights ≥ 7h sleep',
+      'රාත්‍රී 3ක් ≥ පැය 7 නින්ද',
+      sleepNights7h,
+      3,
+      150
+    ),
+    makeQuest(
+      'rq_vtaper_2',
+      '2 workouts completed',
+      'ව්‍යායාම 2ක් සම්පූර්ණයි',
+      vtaperDoneCount,
+      2,
+      200
+    ),
+    makeQuest(
+      'rq_clean_5',
+      '5 study blocks completed',
+      'අධ්‍යයන කොටස් 5ක් සම්පූර්ණයි',
+      studyBlocksDone,
+      5,
+      250
+    ),
+    makeQuest(
+      'rq_recall_2',
+      '2 Error-Fix / Recall blocks (restore 1 sprint day)',
+      'දෝෂ නිවැරදි / මතක සැසි 2ක් (Sprint දින 1 ප්‍රතිසාධනය)',
+      recallBlocksDone,
+      2,
+      180
+    ),
+  ];
+
+  return {
+    startKey,
+    endKey: todayKey,
+    sprintDay,
+    completedSprints,
+    rawEarnedXp,
+    earnedXp,
+    capXp,
+    pct: clamp(Math.round((earnedXp / capXp) * 100), 0, 100),
+    capped: rawEarnedXp >= capXp,
+    remainingXp: Math.max(0, capXp - earnedXp),
+    quests,
+  };
 }

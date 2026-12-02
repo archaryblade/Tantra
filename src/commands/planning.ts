@@ -3,7 +3,10 @@ import type {
   CategoryId,
   FeasibilityOption,
   FocusMode,
+  FsrsCard,
   IntensityMode,
+  MistakeEntry,
+  PaperAttemptRecord,
   PlanConfig,
   PlannerAction,
   RunwayWeights,
@@ -47,16 +50,22 @@ import {
   PENALTY_EARLY_SPAM,
   PENALTY_UNDO,
   TRADE_COST,
+  calcUnitStats,
   computeStats,
+  computeWeeklySprintStats,
+  getBlockEffectiveSec,
   getBlockLiveSec,
   getBlockXpDelta,
   getBreakRemainingSec,
   getLevelModifiers,
   getMinCompleteSec,
+  isPaperBlock,
+  type RecoveryQuestId,
 } from '../lib/xp.ts';
 
 export type BlockActionType =
   | 'start'
+  | 'ignite_2m'
   | 'pause'
   | 'done'
   | 'miss'
@@ -75,12 +84,18 @@ export interface PerformBlockActionOutcome {
     | { kind: 'rolled_over_penalized'; charged: number }
     | { kind: 'rolled_over_free' }
     | { kind: 'trimmed'; cappedMin: number }
-    | { kind: 'started'; title: string }
+    | { kind: 'started'; title: string; ignited2m?: boolean }
     | { kind: 'paused' }
     | { kind: 'blocked_early'; charged: number; reqMin: number; curMin: number; curRem: number }
     | { kind: 'completed_break' }
     | { kind: 'completed_free' }
-    | { kind: 'completed_work'; loggedMin: number; xpEarned: number }
+    | {
+        kind: 'completed_work';
+        loggedMin: number;
+        xpEarned: number;
+        retrievalPending?: boolean;
+        withheldXp?: number;
+      }
     | { kind: 'undone_penalized'; charged: number }
     | { kind: 'undone_free'; cat: CategoryId }
     | { kind: 'missed_free'; cat: CategoryId }
@@ -100,9 +115,11 @@ export function quickAddStudyBlock(
     nowMin: number;
     title: string;
     durMin?: number;
+    ifCue?: string;
   }
 ): void {
   const durMin = args.durMin ?? 20;
+  const trimmedCue = args.ifCue?.trim().slice(0, 160);
   const d = ensureDayRecord(draft, args.targetDate, plan);
   const list = d[d.track] || [];
   const start = args.nowMin;
@@ -125,6 +142,7 @@ export function quickAddStudyBlock(
     elapsedSec: 0,
     custom: true,
     title: args.title.slice(0, 120),
+    ...(trimmedCue ? { ifCue: trimmedCue } : {}),
   });
   packDaySchedule(args.targetDate, draft, plan, { pullFromNow: args.isTodayTarget });
 }
@@ -183,6 +201,21 @@ export function unlockBlock(
   return { unlocked: true, isFreeRestore };
 }
 
+export interface PaperCompletionArgs {
+  skipped?: boolean;
+  got?: number;
+  total?: number;
+  unitId?: string;
+  mistakeReason?: string;
+  fixRule?: string;
+}
+
+export interface FsrsCompletionCardArgs {
+  front: string;
+  back: string;
+  subject?: string;
+}
+
 export function performBlockAction(
   draft: WorklogDB,
   plan: PlanConfig,
@@ -190,6 +223,10 @@ export function performBlockAction(
     selectedDate: string;
     blockId: string;
     action: Exclude<BlockActionType, 'unlock'>;
+    retrievalResponse?: string;
+    retrievalVerified?: boolean;
+    paperCompletion?: PaperCompletionArgs;
+    fsrsCard?: FsrsCompletionCardArgs;
   }
 ): PerformBlockActionOutcome {
   let targetDayKey = args.selectedDate;
@@ -296,9 +333,15 @@ export function performBlockAction(
     };
   }
 
-  if (args.action === 'start') {
+  if (args.action === 'start' || args.action === 'ignite_2m') {
     if (b.status === 'missed') {
       return { ok: false };
+    }
+    const isIgnite2m = args.action === 'ignite_2m';
+    if (isIgnite2m) {
+      b.ignited2m = true;
+      b.ignitionMode = true;
+      b.ignitedAtMs = nowMs();
     }
     const isStartingWorkBlock = b.cat !== 'adaptive_buffer';
     // Pause any other running block across DB and cleanly close active breaks when starting work
@@ -362,7 +405,7 @@ export function performBlockAction(
     return {
       ok: true,
       sound: 'start',
-      toast: { kind: 'started', title: b.title },
+      toast: { kind: 'started', title: b.title, ...(isIgnite2m ? { ignited2m: true } : {}) },
     };
   }
 
@@ -431,8 +474,129 @@ export function performBlockAction(
     if (targetIsToday && !isImmutableClass(b) && b.end > targetNowMin) {
       b.end = Math.max(b.start + 5, targetNowMin);
     }
-    if (b.unit && /_theory$/.test(b.cat)) {
-      draft.theoryUnits[b.unit] = true;
+    const effectiveSec = getBlockEffectiveSec(b);
+    const catSubj = plan.categories[b.cat]?.subj;
+    const blockSubj = String(b.customSubject || catSubj || 'General');
+
+    if (isPaperBlock(b, plan)) {
+      const speedRatio = Number((effectiveSec / Math.max(60, idealMin * 60)).toFixed(3));
+      const pc = args.paperCompletion;
+      if (pc?.skipped) {
+        b.paperGate = { skipped: true, speedRatio };
+      } else if (pc && typeof pc.got === 'number' && typeof pc.total === 'number' && pc.total > 0) {
+        const total = Math.max(1, Math.round(pc.total));
+        const got = clamp(Math.round(pc.got), 0, total);
+        const unitId = pc.unitId || b.unit || undefined;
+        const yr = nowDate().getFullYear();
+        const attempt: PaperAttemptRecord = {
+          id: `pa_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          paperId: b.paperHubId || b.id,
+          paperTitle: b.title,
+          subject: blockSubj,
+          ...(unitId ? { unitId } : {}),
+          year: yr,
+          kind: 'full-paper',
+          durationSec: Math.max(60, Math.round(effectiveSec)),
+          speedRatio,
+          questions: [],
+          totalGot: got,
+          totalMax: total,
+          takenAt: nowMs(),
+        };
+        draft.paperAttempts = [attempt, ...(draft.paperAttempts || [])].slice(0, 300);
+        if (unitId) {
+          draft.unitMarks ||= {};
+          draft.unitMarks[unitId] ||= {};
+          const yrKey = String(yr);
+          const prev = draft.unitMarks[unitId][yrKey] || { mg: 0, mt: 0, sg: 0, st: 0, eg: 0, et: 0 };
+          prev.sg += got;
+          prev.st += total;
+          draft.unitMarks[unitId][yrKey] = prev;
+          draft.units[unitId] = calcUnitStats(draft, unitId).mastered;
+        }
+        const reasonText = pc.mistakeReason?.trim() || '';
+        if (got / total < 0.95 && reasonText) {
+          const fixText = pc.fixRule?.trim() || '';
+          const entry: MistakeEntry = {
+            id: `mk_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            subject: blockSubj,
+            topic: unitId || b.title,
+            ...(unitId ? { unitId } : {}),
+            prompt: b.title.slice(0, 300),
+            userAns: `${got}/${total}`,
+            expectedAns: `>=95%`,
+            errorType: 'concept_gap',
+            reason: reasonText.slice(0, 240),
+            ...(fixText ? { fixRule: fixText.slice(0, 240) } : {}),
+            resolved: false,
+            createdAt: nowMs(),
+          };
+          draft.mistakeNotebook = [entry, ...(draft.mistakeNotebook || [])].slice(0, 200);
+        }
+        b.paperGate = {
+          skipped: false,
+          got,
+          total,
+          speedRatio,
+          mistakeLogged: Boolean(reasonText),
+        };
+      }
+    }
+
+    if (b.mistakeIds && b.mistakeIds.length > 0 && Array.isArray(draft.mistakeNotebook)) {
+      const idSet = new Set(b.mistakeIds);
+      const resolvedTs = nowMs();
+      draft.mistakeNotebook = draft.mistakeNotebook.map((mk) =>
+        idSet.has(mk.id) ? { ...mk, resolved: true, resolvedAt: resolvedTs } : mk
+      );
+    }
+
+    if (/_theory$/.test(b.cat)) {
+      const ratio = Math.min(1, effectiveSec / Math.max(60, idealMin * 60));
+      const trimmedResp = args.retrievalResponse?.trim() || '';
+      const fcFront = args.fsrsCard?.front?.trim() || '';
+      const fcBack = args.fsrsCard?.back?.trim() || '';
+      const hasFsrsCard = fcFront.length >= 3 && fcBack.length >= 3;
+      if (hasFsrsCard) {
+        const card: FsrsCard = {
+          id: `fsrs_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          subject: args.fsrsCard?.subject?.trim() || blockSubj,
+          ...(b.unit ? { tags: [b.unit] } : {}),
+          front: fcFront.slice(0, 500),
+          back: fcBack.slice(0, 500),
+          stability: 0.4,
+          difficulty: 5,
+          elapsedDays: 0,
+          scheduledDays: 1,
+          reps: 0,
+          lapses: 0,
+          state: 'new',
+          dueAt: nowMs(),
+        };
+        draft.fsrsCards = [card, ...(draft.fsrsCards || [])].slice(0, 400);
+      }
+      const isRetrievalVerified = Boolean(args.retrievalVerified || trimmedResp.length >= 8 || hasFsrsCard);
+      if (isRetrievalVerified) {
+        const respText = hasFsrsCard
+          ? `FSRS: ${fcFront} -> ${fcBack}`
+          : trimmedResp;
+        b.retrievalCheck = {
+          required: true,
+          verified: true,
+          ...(respText ? { response: respText.slice(0, 500) } : {}),
+          verifiedAt: nowMs(),
+          withheldXp: 0,
+        };
+        if (b.unit) draft.theoryUnits[b.unit] = true;
+      } else {
+        const withheldXp = Math.max(40, Math.round(180 * ratio));
+        b.retrievalCheck = {
+          required: true,
+          verified: false,
+          prompt: `Recall 1 key formula or idea from "${b.title}" without notes:`,
+          withheldXp,
+        };
+      }
     }
     const xpEarned = Math.round(getBlockXpDelta(b) * currentLevelMods.xpGainMult);
     if (targetIsToday && !isImmutableClass(b) && b.cat !== 'hobby') {
@@ -442,8 +606,25 @@ export function performBlockAction(
       b.brkStartAt = brkStartMs;
       b.brkEndAt = brkStartMs + brkLen * 60_000;
       packDaySchedule(targetDayKey, draft, plan, { pullFromNow: true });
-    } else if (targetIsToday) {
-      packDaySchedule(targetDayKey, draft, plan, { pullFromNow: true });
+    } else if (targetIsToday || isPaperBlock(b, plan)) {
+      packDaySchedule(targetDayKey, draft, plan, { pullFromNow: targetIsToday });
+    }
+    if (isPaperBlock(b, plan)) {
+      const drillSource = `blk:${b.id}`;
+      const todayList = day[day.track] || [];
+      const droppedIdx = todayList.findIndex(
+        (x) => x.speedDrillSourceId === drillSource && x.status === 'unscheduled'
+      );
+      if (droppedIdx >= 0) {
+        const [drillBlk] = todayList.splice(droppedIdx, 1);
+        const tomorrowKey = addDays(targetDayKey, 1);
+        const tmrDay = ensureDayRecord(draft, tomorrowKey, plan);
+        const tmrList = tmrDay[tmrDay.track] || [];
+        drillBlk.status = 'pending';
+        delete drillBlk.reason;
+        tmrList.push(drillBlk);
+        packDaySchedule(tomorrowKey, draft, plan, { pullFromNow: false });
+      }
     }
     const nextChain = appendAuditChainEntry(
       draft.auditChain,
@@ -452,10 +633,18 @@ export function performBlockAction(
     );
     draft.auditChain = nextChain;
     const pendingAuditEntry = nextChain[nextChain.length - 1];
+    const retrievalPending = Boolean(b.retrievalCheck?.required && !b.retrievalCheck.verified);
     return {
       ok: true,
       sound: 'complete',
-      toast: { kind: 'completed_work', loggedMin: b.loggedMin, xpEarned },
+      toast: {
+        kind: 'completed_work',
+        loggedMin: b.loggedMin,
+        xpEarned,
+        ...(retrievalPending
+          ? { retrievalPending: true, withheldXp: b.retrievalCheck?.withheldXp ?? 0 }
+          : {}),
+      },
       pendingAuditEntry,
     };
   }
@@ -847,6 +1036,7 @@ export function addCustomBlock(
     durMin: number;
     startStr?: string;
     pin: boolean;
+    ifCue?: string;
   }
 ): { start: number } {
   const isTodayTarget = args.date === getTodayKey();
@@ -856,6 +1046,7 @@ export function addCustomBlock(
   const parsedStart = args.startStr ? parseClockStr(args.startStr, args.date) : null;
   const start = parsedStart ?? liveNowMin;
   const shouldPin = parsedStart !== null ? args.pin : false;
+  const trimmedCue = args.ifCue?.trim().slice(0, 160);
   const minOrder = list.reduce(
     (mn, item) => (typeof item.order === 'number' ? Math.min(mn, item.order) : mn),
     0
@@ -877,6 +1068,7 @@ export function addCustomBlock(
     elapsedSec: 0,
     custom: true,
     title: args.title,
+    ...(trimmedCue ? { ifCue: trimmedCue } : {}),
   };
   list.push(newBlock);
   if (getEffectiveIntensity(d, draft) === 'hard') {
@@ -1075,4 +1267,69 @@ export function undoCoachReplan(draft: WorklogDB) {
 
 export function triggerManualReplan(draft: WorklogDB, plan: PlanConfig) {
   return replanFromToday(draft, plan, 'manual');
+}
+
+export function verifyTheoryRetrieval(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { selectedDate: string; blockId: string; response: string }
+): { ok: boolean; unlockedXp: number; reason?: 'too_short' | 'not_found' } {
+  const trimmed = args.response.trim();
+  if (trimmed.length < 8) {
+    return { ok: false, unlockedXp: 0, reason: 'too_short' };
+  }
+  let target = (ensureDayRecord(draft, args.selectedDate, plan)[
+    ensureDayRecord(draft, args.selectedDate, plan).track
+  ] || []).find((x) => x.id === args.blockId);
+
+  if (!target) {
+    for (const dRec of Object.values(draft.days || {})) {
+      target = [...(dRec.class || []), ...(dRec.home || [])].find((x) => x.id === args.blockId);
+      if (target) break;
+    }
+  }
+  if (!target) {
+    return { ok: false, unlockedXp: 0, reason: 'not_found' };
+  }
+
+  const levelMods = getLevelModifiers(computeStats(draft, plan).level);
+  const rawWithheld = Math.max(40, Math.round(target.retrievalCheck?.withheldXp ?? 180));
+  target.retrievalCheck = {
+    required: true,
+    verified: true,
+    ...(target.retrievalCheck?.prompt ? { prompt: target.retrievalCheck.prompt } : {}),
+    response: trimmed.slice(0, 500),
+    verifiedAt: nowMs(),
+    withheldXp: rawWithheld,
+  };
+  if (target.unit && /_theory$/.test(target.cat)) {
+    draft.theoryUnits[target.unit] = true;
+  }
+  return {
+    ok: true,
+    unlockedXp: Math.round(rawWithheld * levelMods.xpGainMult),
+  };
+}
+
+export function claimRecoveryQuest(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { questId: RecoveryQuestId; todayKey?: string }
+): { ok: boolean; xpRecovered: number } {
+  const sprint = computeWeeklySprintStats(draft, plan, args.todayKey || getTodayKey());
+  const quest = sprint.quests.find((q) => q.id === args.questId);
+  if (!quest || !quest.unlocked || quest.claimed) {
+    return { ok: false, xpRecovered: 0 };
+  }
+  draft.recoveryQuests = {
+    claimedIds: {
+      ...(draft.recoveryQuests?.claimedIds || {}),
+      [args.questId]: nowMs(),
+    },
+    xpOffset: (Number(draft.recoveryQuests?.xpOffset) || 0) + quest.rewardXp,
+  };
+  return {
+    ok: true,
+    xpRecovered: quest.rewardXp,
+  };
 }

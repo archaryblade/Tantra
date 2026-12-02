@@ -31,8 +31,8 @@ import {
 } from './studyEngine.ts';
 import { buildDayTemplate, ensureDayRecord, hasAnyScheduleSource } from './migrate.ts';
 import { clamp } from './math.ts';
-import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate, nowMs, nowDate } from './time.ts';
-import { getBlockLiveSec, getMinCompleteSec, isPaperBlock } from './xp.ts';
+import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate, nowMs, nowDate, parseDateKey } from './time.ts';
+import { getBlockEffectiveSec, getBlockLiveSec, getMinCompleteSec, isPaperBlock } from './xp.ts';
 
 const CAT_BASE_PRIORITY: Record<string, number> = {
   maths_practice: 102,
@@ -288,7 +288,6 @@ function scoreBlockPriority(
     if (b.cat === 'walk' || b.cat === 'english' || b.cat === 'hobby') s -= 20;
   } else if (intensity === 'light') {
     if (b.cat === 'walk' || b.cat === 'english') s -= 40;
-    if (b.cat === 'vtaper') s -= 10;
   }
 
   if (focus === 'theory') {
@@ -319,7 +318,9 @@ export function packDaySchedule(
   const day = ensureDayRecord(db, dayKey, plan);
   const track = day.track;
   const list = day[track] || [];
-  const isToday = dayKey === getTodayKey();
+  const todayKey = getTodayKey();
+  const isToday = dayKey === todayKey;
+  const isUpcomingOrToday = dayKey >= todayKey;
   const capInfo = getDayCapacityInfo(dayKey, day, db, plan);
   const nowMin = isToday ? getNowMinutes(dayKey) : capInfo.wakeMin;
   const pullNow = Boolean(options.pullFromNow);
@@ -330,6 +331,234 @@ export function packDaySchedule(
   const autoAdapt = db.routineBlueprint ? db.routineBlueprint.autoAdaptEnabled !== false : false;
   const insights = autoAdapt ? computeAdaptiveInsights(db, plan) : null;
   const sleepStats = computeSleepConsistency(db, dayKey);
+  const runway = computeRunwayPlanForDb(db, plan);
+  const isModernWorkspace = Boolean(
+    db.routineBlueprint ||
+      db.academicProfile?.setupCompleted ||
+      (db.paperAttempts?.length || 0) > 0 ||
+      (db.mistakeNotebook?.length || 0) > 0 ||
+      (db.sleepLogs && Object.keys(db.sleepLogs).length > 0)
+  );
+  const rankedTopics =
+    isUpcomingOrToday && (isModernWorkspace || runway.theoryBehindPace)
+      ? rankTopicsByMarksPerHour(db, plan, { todayKey: dayKey })
+      : [];
+  const weak20Units = rankedTopics.filter((r) => r.isWeak20);
+  const weak20IdSet = new Set(weak20Units.map((r) => r.unitId));
+
+  // Auto-automations for today & upcoming 48h (never alter untouched legacy snapshots)
+  if (isUpcomingOrToday) {
+    const existingDrillSources = new Set<string>();
+    const trackedMistakeIds = new Set<string>();
+    for (const dRec of Object.values(db.days || {})) {
+      for (const blk of [...(dRec.class || []), ...(dRec.home || [])]) {
+        if (blk.speedDrillSourceId && blk.status !== 'missed') {
+          existingDrillSources.add(blk.speedDrillSourceId);
+        }
+        if (blk.mistakeIds && blk.status !== 'missed') {
+          for (const mid of blk.mistakeIds) trackedMistakeIds.add(mid);
+        }
+      }
+    }
+
+    // 1. Timed Speed Drill auto-acceleration within next 48h for slow (>1.05x) or <75% papers
+    if (diffDays(todayKey, dayKey) <= 2) {
+      const catForSubj = (subjRaw: string): CategoryId => {
+        const s = subjRaw.toLowerCase();
+        if (s.includes('math')) return 'maths_practice';
+        if (s.includes('phys')) return 'physics_practice';
+        if (s.includes('chem')) return 'chem_practice';
+        return 'special_study';
+      };
+
+      const drillCandidates: Array<{
+        sourceId: string;
+        title: string;
+        cat: CategoryId;
+        unit: string | null;
+        baseMin: number;
+      }> = [];
+
+      for (const [dk, dRec] of Object.entries(db.days || {})) {
+        const gapDays = diffDays(dk, dayKey);
+        if (gapDays < 0 || gapDays > 2) continue;
+        for (const blk of [...(dRec.class || []), ...(dRec.home || [])]) {
+          if (blk.status !== 'completed' || !isPaperBlock(blk, plan)) continue;
+          const baseMin = blk.ideal || Math.max(20, blk.end - blk.start);
+          const ratio =
+            blk.paperGate?.speedRatio ?? getBlockEffectiveSec(blk) / Math.max(60, baseMin * 60);
+          const pct =
+            blk.paperGate && typeof blk.paperGate.got === 'number' && blk.paperGate.total
+              ? (blk.paperGate.got / blk.paperGate.total) * 100
+              : null;
+          if (ratio > 1.05 || (pct !== null && pct < 75)) {
+            drillCandidates.push({
+              sourceId: `blk:${blk.id}`,
+              title: blk.title,
+              cat: isPaperBlock(blk, plan) ? blk.cat : 'special_study',
+              unit: blk.unit ?? null,
+              baseMin,
+            });
+          }
+        }
+      }
+
+      const curNowMs = nowMs();
+      for (const pa of db.paperAttempts || []) {
+        if (curNowMs - pa.takenAt > 48 * 3600_000) continue;
+        const pct = pa.totalMax > 0 ? (pa.totalGot / pa.totalMax) * 100 : 100;
+        const sr = pa.speedRatio ?? 1;
+        if (sr > 1.05 || pct < 75) {
+          drillCandidates.push({
+            sourceId: `pa:${pa.id}`,
+            title: pa.paperTitle,
+            cat: catForSubj(pa.subject),
+            unit: pa.unitId ?? null,
+            baseMin: Math.max(20, Math.round((pa.durationSec || 3600) / 60)),
+          });
+        }
+      }
+
+      for (const dc of drillCandidates) {
+        if (existingDrillSources.has(dc.sourceId)) continue;
+        existingDrillSources.add(dc.sourceId);
+        const tighterMin = clamp(Math.round((dc.baseMin * 0.9) / 5) * 5, 15, Math.max(15, dc.baseMin - 5));
+        const cleanName = dc.title.replace(/^Timed Speed Drill:\s*/i, '');
+        list.push({
+          id: `spd_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          start: nowMin,
+          end: nowMin + tighterMin,
+          orig: [nowMin, nowMin + tighterMin],
+          ideal: tighterMin,
+          baseIdeal: tighterMin,
+          cat: dc.cat,
+          unit: dc.unit,
+          stage: null,
+          isPaper: true,
+          speedDrillSourceId: dc.sourceId,
+          status: 'pending',
+          elapsedSec: 0,
+          title: `Timed Speed Drill: ${cleanName}`.slice(0, 120),
+          whyThisTopic: 'Auto-accelerated drill: >1.05× time or <75% score (10% tighter cap)',
+          whyThisTopicSi: 'වේග පෙරහුරුව: කාලය >1.05× හෝ ලකුණු <75% නිසා 10% කෙටි කාල සීමාවක්',
+        });
+      }
+    }
+
+    // 2. Error-Fix & FSRS Retrieval block for unresolved >24h mistakes
+    const curMs = nowMs();
+    const overdueMistakes = (db.mistakeNotebook || []).filter(
+      (mk) =>
+        !mk.resolved &&
+        curMs - mk.createdAt >= 24 * 3600_000 &&
+        !trackedMistakeIds.has(mk.id)
+    );
+    if (
+      overdueMistakes.length > 0 &&
+      !list.some((b) => b.status !== 'missed' && b.mistakeIds && b.mistakeIds.length > 0)
+    ) {
+      const batch = overdueMistakes.slice(0, 3);
+      const topUnitId = batch.find((m) => m.unitId)?.unitId ?? null;
+      list.push({
+        id: `errfix_${curMs.toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        start: nowMin,
+        end: nowMin + 20,
+        orig: [nowMin, nowMin + 20],
+        ideal: 20,
+        baseIdeal: 20,
+        cat: 'recall',
+        unit: topUnitId,
+        stage: null,
+        mistakeIds: batch.map((m) => m.id),
+        status: 'pending',
+        elapsedSec: 0,
+        title: `Error-Fix & FSRS Retrieval (${batch.length} mistake${batch.length > 1 ? 's' : ''})`,
+        whyThisTopic: `${batch[0].topic}: unresolved >24h mistake review`,
+        whyThisTopicSi: `${batch[0].topic}: පැය 24+ නොවිසඳුණු වැරදි පුනරීක්ෂණය`,
+      });
+    }
+
+    // 3. Weak-20% Unit Hunter daily allocation guarantee
+    if (
+      isModernWorkspace &&
+      weak20Units.length > 0 &&
+      !list.some((b) => b.status !== 'missed' && b.unit && weak20IdSet.has(b.unit))
+    ) {
+      const topWeak = weak20Units[0];
+      const weakCat: CategoryId = topWeak.theoryDone
+        ? topWeak.subject === 'maths'
+          ? 'maths_practice'
+          : topWeak.subject === 'physics'
+            ? 'physics_practice'
+            : 'chem_practice'
+        : topWeak.subject === 'maths'
+          ? 'maths_theory'
+          : topWeak.subject === 'physics'
+            ? 'physics_theory'
+            : 'chem_theory';
+      list.push({
+        id: `wk20_${curMs.toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        start: nowMin,
+        end: nowMin + 45,
+        orig: [nowMin, nowMin + 45],
+        ideal: 45,
+        baseIdeal: 45,
+        cat: weakCat,
+        unit: topWeak.unitId,
+        stage: null,
+        status: 'pending',
+        elapsedSec: 0,
+        title: `Weak-20% Attack: ${topWeak.title}`.slice(0, 120),
+        whyThisTopic: `Weak-20% (<85%): ${topWeak.whyEn}`,
+        whyThisTopicSi: `දුර්වල 20% (<85%): ${topWeak.whySi}`,
+      });
+    }
+
+    // 4. Theory Deadline Runway Guard: suppress optional hobbies/buffers and sweep high-yield theory
+    if (runway.theoryBehindPace) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const blk = list[i];
+        if (blk.cat === 'adaptive_buffer' && blk.status === 'pending' && (blk.elapsedSec || 0) === 0 && !blk.custom) {
+          list.splice(i, 1);
+        } else if (blk.cat === 'hobby' && !blk.pin && ['pending', 'paused'].includes(blk.status)) {
+          blk.status = 'unscheduled';
+          blk.reason = 'theory_runway';
+        }
+      }
+      const hasPendingTheory = list.some(
+        (b) => b.status !== 'missed' && /_theory$/.test(b.cat) && !db.theoryUnits?.[b.unit || '']
+      );
+      if (!hasPendingTheory) {
+        const topTheory = rankedTopics.find((r) => !db.theoryUnits?.[r.unitId]);
+        if (topTheory) {
+          const thCat: CategoryId =
+            topTheory.subject === 'maths'
+              ? 'maths_theory'
+              : topTheory.subject === 'physics'
+                ? 'physics_theory'
+                : 'chem_theory';
+          list.push({
+            id: `thsweep_${curMs.toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            start: nowMin,
+            end: nowMin + 45,
+            orig: [nowMin, nowMin + 45],
+            ideal: 45,
+            baseIdeal: 45,
+            cat: thCat,
+            unit: topTheory.unitId,
+            stage: null,
+            status: 'pending',
+            elapsedSec: 0,
+            runwayPhase: 'learn',
+            title: `Rapid Theory Sweep: ${topTheory.title}`.slice(0, 120),
+            whyThisTopic: 'Theory deadline guard: high-yield rapid sweep',
+            whyThisTopicSi: 'සිද්ධාන්ත කාලසීමා ආරක්ෂකය: වේගවත් ඒකක ආවරණය',
+          });
+        }
+      }
+    }
+  }
+
   // Sleep is a hard rule across ALL modes (never schedule past cutoff or cut into 7h+ sleep floor)
   const packCeiling = capInfo.effectiveCutoff;
 
@@ -404,7 +633,7 @@ export function packDaySchedule(
       const minDur = isRigid
         ? ideal
         : clamp(Math.round((ideal * (cf.minFrac ?? 0.6)) / 5) * 5, 15, ideal);
-      const prio = scoreBlockPriority(
+      let prio = scoreBlockPriority(
         b,
         intensity,
         focus,
@@ -416,6 +645,10 @@ export function packDaySchedule(
         db,
         recentCompletedCats
       );
+      if (b.unit && weak20IdSet.has(b.unit)) prio += 16;
+      if (runway.theoryBehindPace && /_theory$/.test(b.cat)) prio += 18;
+      if (b.speedDrillSourceId) prio += 14;
+      if (b.mistakeIds && b.mistakeIds.length > 0) prio += 14;
       return {
         block: b,
         ideal,
@@ -433,7 +666,7 @@ export function packDaySchedule(
       return b.prio - a.prio || a.origStart - b.origStart;
     });
 
-  // Hardcore hours cap + recovery load reduction after a sleep overrun or short night
+  // Hardcore hours cap + recovery load reduction after a sleep overrun or consecutive short weekdays
   const baseHardCap =
     intensity === 'hard' && capInfo.hardcoreHours !== null
       ? capInfo.hardcoreHours * 60
@@ -445,9 +678,11 @@ export function packDaySchedule(
       sleepStats.latestNight.date < dayKey &&
       diffDays(sleepStats.latestNight.date, dayKey) === 1
   );
+  const isRecoveryCutActive =
+    isNextDayAfterBadNight || (sleepStats.weekdaySleepGuardActive && dayKey >= todayKey);
   const recoveryBaselineMin =
     baseHardCap < Infinity ? baseHardCap : capInfo.recommendedCapMin;
-  const recoveryBudgetMin = isNextDayAfterBadNight
+  const recoveryBudgetMin = isRecoveryCutActive
     ? Math.max(
         90,
         Math.round((recoveryBaselineMin * (1 - sleepStats.recoveryCutPct / 100)) / 15) * 15
@@ -483,6 +718,12 @@ export function packDaySchedule(
 
   for (const c of candidates) {
     const b = c.block;
+    if (runway.theoryBehindPace && b.cat === 'hobby' && !b.pin) {
+      b.status = 'unscheduled';
+      b.reason = 'theory_runway';
+      droppedCount++;
+      continue;
+    }
     if (intensity === 'light' && c.prio < 10) {
       b.status = 'unscheduled';
       b.reason = 'light_mode';
@@ -490,9 +731,9 @@ export function packDaySchedule(
       continue;
     }
 
-    if (usedFlexMin + c.minDur > maxFlexMinBudget) {
+    if (usedFlexMin + c.minDur > maxFlexMinBudget && b.cat !== 'vtaper') {
       b.status = 'unscheduled';
-      b.reason = isNextDayAfterBadNight && recoveryBudgetMin <= baseHardCap ? 'sleep_guard' : 'hour_cap';
+      b.reason = isRecoveryCutActive && recoveryBudgetMin <= baseHardCap ? 'sleep_guard' : 'hour_cap';
       droppedCount++;
       continue;
     }
@@ -851,19 +1092,44 @@ export function computeDayWarnings(
   const tomorrowTrack = inferTrackForDate(addDays(dayKey, 1), db);
   const tomorrowWake = getWakeMinForTrack(tomorrowTrack, db);
   const sleepHrs = (tomorrowWake + 1440 - latestEnd) / 60;
-  if (latestEnd > 1200 && sleepHrs < minSleepHrs) {
+  const dow = parseDateKey(dayKey).getDay();
+  const isWeekday = dow >= 1 && dow <= 5;
+  const loggedWeekdaySleep = db.sleepLogs?.[dayKey]?.sleepHours;
+  if (isWeekday && typeof loggedWeekdaySleep === 'number' && loggedWeekdaySleep < 7) {
     warnings.push({
       code: 'short_sleep',
       severity: 'danger',
       message:
         lang === 'si'
-          ? `හෙට ${formatMin12(tomorrowWake, 'si')} අවදි වීමට පෙර පැය ${sleepHrs.toFixed(1)}ක නින්දක් පමණි (අවම පැය ${minSleepHrs} අවශ්‍යයි).`
-          : `Only ${sleepHrs.toFixed(1)}h sleep window before tomorrow's ${formatMin12(tomorrowWake)} wake-up (${minSleepHrs}h minimum required).`,
+          ? `සතියේ දිනයක නින්ද පැය ${loggedWeekdaySleep.toFixed(1)}ක් පමණි (අවම පැය 7.0 අවශ්‍යයි).`
+          : `Weekday sleep logged at ${loggedWeekdaySleep.toFixed(1)}h (< 7.0h weekday minimum).`,
+    });
+  } else if (
+    (latestEnd > 1200 && sleepHrs < minSleepHrs) ||
+    (isWeekday && latestEnd > 1140 && sleepHrs < 7)
+  ) {
+    const reqHrs = isWeekday ? Math.max(7, minSleepHrs) : minSleepHrs;
+    warnings.push({
+      code: 'short_sleep',
+      severity: 'danger',
+      message:
+        lang === 'si'
+          ? `හෙට ${formatMin12(tomorrowWake, 'si')} අවදි වීමට පෙර පැය ${sleepHrs.toFixed(1)}ක නින්දක් පමණි (අවම පැය ${reqHrs} අවශ්‍යයි).`
+          : `Only ${sleepHrs.toFixed(1)}h sleep window before tomorrow's ${formatMin12(tomorrowWake)} wake-up (${reqHrs}h minimum required).`,
     });
   }
 
   const sleepStats = computeSleepConsistency(db, dayKey);
-  if (
+  if (sleepStats.weekdaySleepGuardActive) {
+    warnings.push({
+      code: 'sleep_recovery',
+      severity: 'danger',
+      message:
+        lang === 'si'
+          ? `සතියේ දින ${sleepStats.consecutiveShortWeekdays} ක් අඛණ්ඩව පැය 7ට අඩු නින්දක්: 7h+ රාත්‍රියක් සටහන් කරන තෙක් අධ්‍යයන බර ${sleepStats.recoveryCutPct}% කින් අඩු කර ඇත.`
+          : `Weekday sleep-restriction guard (${sleepStats.consecutiveShortWeekdays} consecutive weekdays <7h): non-essential load cut by ${sleepStats.recoveryCutPct}% until a 7h+ night is logged.`,
+    });
+  } else if (
     sleepStats.needsRecoveryLoadCut &&
     sleepStats.latestNight &&
     sleepStats.latestNight.date < dayKey &&

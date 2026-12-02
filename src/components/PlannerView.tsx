@@ -15,6 +15,7 @@ import {
   Download,
   Dumbbell,
   FileSpreadsheet,
+  Flame,
   GraduationCap,
   GripVertical,
   ListChecks,
@@ -25,6 +26,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SkipForward,
   Target,
   Trash2,
@@ -34,6 +36,7 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -48,6 +51,7 @@ import { AppSelect } from './ui.tsx';
 import type { WizardFlow } from './GuidedTaskWizard.tsx';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import type {
+  DailyBodyCheckIn,
   DailyPaperSections,
   FeasibilityOption,
   FocusMode,
@@ -85,6 +89,7 @@ import {
   computeAdaptiveInsights,
   computeRunwayPlanForDb,
   computeSleepConsistency,
+  evaluateBodyCheckIn,
   evaluateCoachFeasibility,
   getCategoryLabel,
   getConfiguredPaperYears,
@@ -106,11 +111,14 @@ import {
   TRADE_COST,
   computeDaySubjectBreakdown,
   computeStats,
+  computeWeeklySprintStats,
   getBlockEffectiveSec,
   getBlockLiveSec,
   getBlockXpDelta,
   getBreakRemainingSec,
   getMinCompleteSec,
+  isPaperBlock,
+  type RecoveryQuestId,
 } from '../lib/xp.ts';
 import { getDayNameI18n, getMonthNameI18n, getRankLabelI18n, getSubjectLabelI18n } from '../lib/i18n.ts';
 import { useI18n } from '../hooks/useI18n.ts';
@@ -141,8 +149,25 @@ interface PlannerViewProps {
   onToggleSound: () => void;
   onBlockAction: (
     id: string,
-    action: 'start' | 'pause' | 'done' | 'miss' | 'undo' | 'unlock' | 'delete' | 'rollover_one'
-  ) => void;
+    action: 'start' | 'ignite_2m' | 'pause' | 'done' | 'miss' | 'undo' | 'unlock' | 'delete' | 'rollover_one',
+    extra?: {
+      retrievalResponse?: string;
+      retrievalVerified?: boolean;
+      paperCompletion?: {
+        skipped?: boolean;
+        got?: number;
+        total?: number;
+        unitId?: string;
+        mistakeReason?: string;
+        fixRule?: string;
+      };
+      fsrsCard?: {
+        front: string;
+        back: string;
+        subject?: string;
+      };
+    }
+  ) => boolean | void;
   onToggleUnitTheory: (unitId: string) => void;
   onOpenUnitMarks: (unitId: string) => void;
   onUpdateDayLog: (patch: {
@@ -150,6 +175,7 @@ interface PlannerViewProps {
     extraFullPapers?: number;
     notes?: string;
     paperSections?: DailyPaperSections;
+    bodyCheckIn?: Partial<DailyBodyCheckIn>;
   }) => void;
   onSyncPaperSectionToUnit: (
     section: 'mcq' | 'structured' | 'essay',
@@ -189,6 +215,8 @@ interface PlannerViewProps {
     extraDailyMin?: number;
   }) => void;
   onUndoCoachReplan?: () => void;
+  onVerifyTheoryRetrieval?: (blockId: string, response: string) => boolean;
+  onClaimRecoveryQuest?: (questId: RecoveryQuestId) => void;
 }
 
 const DEFAULT_PAPER_SECTIONS: DailyPaperSections = {
@@ -473,6 +501,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onRunWeeklyReview,
   onApplyFeasibilityFix,
   onUndoCoachReplan,
+  onVerifyTheoryRetrieval,
+  onClaimRecoveryQuest,
 }) => {
   const { lang } = useI18n();
   const isSi = lang === 'si';
@@ -497,6 +527,25 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [weightDraft, setWeightDraft] = useState<RunwayWeights>(() =>
     normalizeRunwayWeights(db.routineBlueprint?.runwayWeights)
   );
+  const [retrievalDrafts, setRetrievalDrafts] = useState<Record<string, string>>({});
+  const [paperGateBlock, setPaperGateBlock] = useState<ScheduleBlock | null>(null);
+  const [paperGot, setPaperGot] = useState('');
+  const [paperTotal, setPaperTotal] = useState('100');
+  const [paperUnitId, setPaperUnitId] = useState('');
+  const [paperMistakeReason, setPaperMistakeReason] = useState('');
+  const [paperFixRule, setPaperFixRule] = useState('');
+  const [paperGateErr, setPaperGateErr] = useState<string | null>(null);
+  const [theoryGateBlock, setTheoryGateBlock] = useState<ScheduleBlock | null>(null);
+  const [theoryGateMode, setTheoryGateMode] = useState<'summary' | 'fsrs'>('summary');
+  const [theorySummaryText, setTheorySummaryText] = useState('');
+  const [fsrsFront, setFsrsFront] = useState('');
+  const [fsrsBack, setFsrsBack] = useState('');
+  const [theoryGateErr, setTheoryGateErr] = useState<string | null>(null);
+  const [fitnessGateOpen, setFitnessGateOpen] = useState(false);
+  const [fitDeficit, setFitDeficit] = useState(true);
+  const [fitProtein, setFitProtein] = useState('110');
+  const [fitWeight, setFitWeight] = useState('68');
+  const [fitOverload, setFitOverload] = useState(true);
   const [breakPopoverPos, setBreakPopoverPos] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
@@ -602,6 +651,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const runway = useMemo(() => computeRunwayPlanForDb(db, plan), [db, plan]);
   const feasibility = useMemo(() => evaluateCoachFeasibility(db, plan), [db, plan]);
   const sleepStats = useMemo(() => computeSleepConsistency(db, today), [db, today]);
+  const weeklySprint = useMemo(() => computeWeeklySprintStats(db, plan, today), [db, plan, today]);
+  const bodyCheckInEval = useMemo(() => evaluateBodyCheckIn(day?.bodyCheckIn), [day?.bodyCheckIn]);
   const topicWhyByUnit = useMemo(
     () => new Map((adaptiveInsights.topicRanks || []).map((t) => [t.unitId, t])),
     [adaptiveInsights.topicRanks]
@@ -937,17 +988,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               )}
             </div>
             <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 truncate">
-              {stats.isAlAPlusReady
+              {trainingEnabled
                 ? isSi
-                  ? `මට්ටම ${stats.level}/${stats.maxLevel}: උපරිම`
-                  : `Lv ${stats.level}/${stats.maxLevel}: Peak Ready`
-                : trainingEnabled
-                  ? isSi
-                    ? `${trainingShortLabel} ${stats.vt}% · වාර ${stats.term}%`
-                    : `${trainingShortLabel} ${stats.vt}% · Term ${stats.term}%`
-                  : isSi
-                    ? `වාර / ඇගයීම් ${stats.term}%`
-                    : `Term / Eval ${stats.term}%`}
+                  ? `${trainingShortLabel} ${stats.vt}% · වාර ${stats.term}%`
+                  : `${trainingShortLabel} ${stats.vt}% · Term ${stats.term}%`
+                : isSi
+                  ? `වාර / ඇගයීම් ${stats.term}%`
+                  : `Term / Eval ${stats.term}%`}
             </div>
           </div>
           <AnimatedCircularProgressBar
@@ -958,6 +1005,68 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           />
         </div>
       </section>
+
+      {/* 7-Day Capped Sprint & Earned Recovery Quests */}
+      <div className="flex flex-col gap-2 border-t border-slate-200/60 px-4 py-2.5 text-xs dark:border-white/10 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+            <Flame className="accent-text h-3.5 w-3.5 shrink-0" />
+            {isSi ? 'දින 7 වේග සීමාව' : '7-Day Sprint Cap'}
+          </span>
+          <span className="font-mono text-[11px] font-semibold tabular-nums text-indigo-700 dark:text-indigo-300">
+            {isSi
+              ? `දින ${weeklySprint.sprintDay}/7 · වේග සැසි ${weeklySprint.completedSprints}`
+              : `Sprint Day ${weeklySprint.sprintDay}/7 · ${weeklySprint.completedSprints} sprints`}
+          </span>
+          <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+            {weeklySprint.earnedXp.toLocaleString()} / {weeklySprint.capXp.toLocaleString()} {xpLabel} ({weeklySprint.pct}%)
+          </span>
+          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
+            <div
+              className="h-full transition-all duration-300"
+              style={{ width: `${weeklySprint.pct}%`, backgroundColor: 'var(--accent-primary)' }}
+            />
+          </div>
+          {weeklySprint.capped && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+              {isSi ? 'සීමාව සම්පූර්ණයි' : 'Capped'}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            {isSi ? 'ප්‍රතිසාධන මෙහෙයුම්:' : 'Recovery Quests:'}
+          </span>
+          {weeklySprint.quests.map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              disabled={!q.unlocked || q.claimed || !onClaimRecoveryQuest}
+              onClick={() => onClaimRecoveryQuest?.(q.id)}
+              title={
+                q.claimed
+                  ? isSi ? 'දැනටමත් ලබාගෙන ඇත' : 'Already claimed'
+                  : q.unlocked
+                    ? isSi ? `දඩ ලකුණු ${q.rewardXp} ක් ආපසු ලබාගන්න` : `Claim +${q.rewardXp} XP penalty relief`
+                    : isSi ? `සම්පූර්ණ වීමට ${q.progress}/${q.target}` : `Progress ${q.progress}/${q.target}`
+              }
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+                q.claimed
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : q.unlocked
+                    ? 'accent-btn hover:brightness-110'
+                    : 'glass-subtle text-slate-500 dark:text-slate-400 opacity-75'
+              }`}
+            >
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              <span>{isSi ? q.titleSi : q.titleEn}</span>
+              <span>
+                ({q.progress}/{q.target}) · {q.claimed ? (isSi ? 'ලැබුණි' : 'Claimed') : `+${q.rewardXp}`}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
       </MagicCard>
       )}
 
@@ -1969,6 +2078,44 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       </section>
 
+      {/* Weekday Sleep-Restriction Guard Banner */}
+      {sleepStats.weekdaySleepGuardActive && (
+        <section className="flex flex-col gap-3 rounded-xl border border-rose-500/45 bg-rose-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-xs font-medium text-rose-800 dark:text-rose-200">
+            <MoonStar className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
+            <div>
+              <div className="font-semibold">
+                {isSi
+                  ? `සතියේ දින ${sleepStats.consecutiveShortWeekdays} ක් අඩු නින්ද (< 7h) — ප්‍රතිසාධන ආරක්ෂාව සක්‍රීයයි`
+                  : `Weekday Sleep-Restriction Guard Active (${sleepStats.consecutiveShortWeekdays} nights < 7h)`}
+              </div>
+              <p className="mt-0.5 text-[11px] opacity-90">
+                {isSi
+                  ? `පැය 7+ නින්දක් වාර්තා වන තුරු අධ්‍යයන බර ${sleepStats.recoveryCutPct}% කින් අඩු කර ඇත (ව්‍යායාම සුරැකේ).`
+                  : `Study load trimmed by ${sleepStats.recoveryCutPct}% (workouts protected) until you log a 7h+ recovery night.`}
+              </p>
+            </div>
+          </div>
+          {onLogSleepNight && (
+            <button
+              type="button"
+              onClick={() => {
+                const wakeMin = Math.min(
+                  db.routineBlueprint?.wakeUpHomeMin ?? 300,
+                  db.routineBlueprint?.wakeUpClassMin ?? 300
+                );
+                const recoveryBedMin = wakeMin + 1440 - 450;
+                onLogSleepNight(recoveryBedMin, today);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap shrink-0"
+            >
+              <MoonStar className="h-3.5 w-3.5" />
+              {isSi ? '7.5h නින්ද වාර්තා කරන්න' : 'Log 7.5h Recovery Night'}
+            </button>
+          )}
+        </section>
+      )}
+
       {/* Overload & Late-Night Warning Banner */}
       {warnings.length > 0 && (
         <section className="flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -2326,7 +2473,39 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           );
                         })()}
 
+                        {b.ifCue && (
+                          <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                            <Zap className="h-3 w-3 shrink-0" />
+                            <span>
+                              {isSi ? 'If-Then: ' : 'If-Then: '}
+                              {b.ifCue}
+                            </span>
+                          </div>
+                        )}
+
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                          {b.unit && topicWhyByUnit.get(b.unit)?.isWeak20 && (
+                            <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                              <Target className="h-3 w-3" />
+                              {isSi ? 'දුර්වල 20%' : 'Weak-20%'}
+                            </span>
+                          )}
+                          {b.speedDrillSourceId && (
+                            <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                              {isSi ? 'වේග පුහුණුව' : 'Speed Drill'}
+                            </span>
+                          )}
+                          {b.ignited2m && (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              <Zap className="h-3 w-3" />
+                              {isSi ? '2මි ජ්වලනය' : '2m Ignited'}
+                            </span>
+                          )}
+                          {b.paperGate?.skipped && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              {isSi ? 'ලකුණු මඟහැරියා (50% XP)' : '50% XP (Marks Skipped)'}
+                            </span>
+                          )}
                           {isDone && (
                             <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
                               {b.cat === 'adaptive_buffer'
@@ -2336,6 +2515,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   : isSi
                                     ? `සම්පූර්ණයි · ${effMin}${minUnit} / ${idealMin}${minUnit} වාර්තා විය · +${xpDelta} ${xpLabel}`
                                     : `Completed · ${effMin}m / ${idealMin}m logged · +${xpDelta} XP`}
+                            </span>
+                          )}
+                          {isDone && b.retrievalCheck?.verified && (
+                            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              <Check className="h-3 w-3" />
+                              {isSi ? 'මතක පරීක්ෂාව තහවුරුයි' : 'Recall Verified'}
                             </span>
                           )}
                           {(isRunning || isPaused) && (
@@ -2362,6 +2547,54 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {/* Spaced-Retrieval Gate for Theory Completion XP */}
+                        {isDone && b.retrievalCheck?.required && !b.retrievalCheck.verified && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const val = (retrievalDrafts[b.id] || '').trim();
+                              const ok = onVerifyTheoryRetrieval?.(b.id, val);
+                              if (ok) {
+                                setRetrievalDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[b.id];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1 font-semibold text-amber-800 dark:text-amber-200">
+                              <span>
+                                {isSi
+                                  ? `සිද්ධාන්ත මතක පරීක්ෂාව (+${b.retrievalCheck.withheldXp ?? 0} ${xpLabel} හා ඒකකය අගුළු හරින්න)`
+                                  : `Spaced-Retrieval Gate (Unlock +${b.retrievalCheck.withheldXp ?? 0} bonus XP & mark theory covered)`}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={retrievalDrafts[b.id] || ''}
+                                onChange={(e) =>
+                                  setRetrievalDrafts((prev) => ({ ...prev, [b.id]: e.target.value }))
+                                }
+                                placeholder={
+                                  isSi
+                                    ? 'සටහන් නොබලා ප්‍රධාන සූත්‍රය/සංකල්පය 1 වැකියකින් ලියන්න (අකුරු 8+)...'
+                                    : 'Write 1 key formula/concept from memory without notes (8+ chars)...'
+                                }
+                                className="min-w-[200px] flex-1 rounded-lg border border-amber-500/40 bg-white/90 px-2.5 py-1 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/70 dark:text-slate-100"
+                              />
+                              <button
+                                type="submit"
+                                className="accent-btn rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                              >
+                                {isSi ? 'තහවුරු කර XP ගන්න' : 'Verify Recall (+XP)'}
+                              </button>
+                            </div>
+                          </form>
+                        )}
 
                         {/* Expandable Training Exercise Checklist inside block */}
                         {isTrainingBlock && activeExercises.length > 0 && (
@@ -2517,19 +2750,87 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 {isSi ? 'විරාමය' : 'Pause'}
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => onBlockAction(b.id, 'start')}
-                                className="accent-btn inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
-                              >
-                                <Play className="h-3.5 w-3.5" />
-                                {isPaused ? (isSi ? 'යළි අරඹන්න' : 'Resume') : isSi ? 'අරඹන්න' : 'Start'}
-                              </button>
+                              <>
+                                {!isPaused && !isPenaltyFreeCat && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onBlockAction(b.id, 'ignite_2m')}
+                                    title={
+                                      isSi
+                                        ? 'මිනිත්තු 2 කින් ක්ෂණිකව අරඹන්න (ආරම්භක බාධාව ඉවත් කරන්න)'
+                                        : '2-Minute Ignition: start immediately to beat initiation friction'
+                                    }
+                                    className="glass-subtle inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap"
+                                  >
+                                    <Zap className="h-3.5 w-3.5" />
+                                    {isSi ? '2මි අරඹන්න' : '2m Ignite'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => onBlockAction(b.id, 'start')}
+                                  className="accent-btn inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                                >
+                                  <Play className="h-3.5 w-3.5" />
+                                  {isPaused ? (isSi ? 'යළි අරඹන්න' : 'Resume') : isSi ? 'අරඹන්න' : 'Start'}
+                                </button>
+                              </>
                             )}
 
                             <BlockDoneButton
                               block={b}
-                              onDone={() => onBlockAction(b.id, 'done')}
+                              onDone={() => {
+                                if (getBlockLiveSec(b) < getMinCompleteSec(b)) {
+                                  onBlockAction(b.id, 'done');
+                                  return;
+                                }
+                                if (isPaperBlock(b, plan)) {
+                                  setPaperGateBlock(b);
+                                  setPaperGot('');
+                                  setPaperTotal('100');
+                                  setPaperUnitId(b.unit || '');
+                                  setPaperMistakeReason('');
+                                  setPaperFixRule('');
+                                  setPaperGateErr(null);
+                                  return;
+                                }
+                                if (/_theory$/.test(b.cat)) {
+                                  setTheoryGateBlock(b);
+                                  setTheoryGateMode('summary');
+                                  setTheorySummaryText('');
+                                  setFsrsFront('');
+                                  setFsrsBack('');
+                                  setTheoryGateErr(null);
+                                  return;
+                                }
+                                const ok = onBlockAction(b.id, 'done');
+                                if (b.cat === 'vtaper' && ok !== false) {
+                                  const w =
+                                    day?.fitnessLog?.weightKg ||
+                                    day?.bodyCheckIn?.weightKg ||
+                                    db.userProfile?.bodyWeightKg ||
+                                    68;
+                                  setFitDeficit(
+                                    day?.fitnessLog?.calorieDeficitHit ??
+                                      day?.bodyCheckIn?.calorieDeficitHit ??
+                                      true
+                                  );
+                                  setFitProtein(
+                                    String(
+                                      day?.fitnessLog?.proteinGrams ??
+                                        day?.bodyCheckIn?.proteinGrams ??
+                                        Math.round(1.6 * w)
+                                    )
+                                  );
+                                  setFitWeight(String(w));
+                                  setFitOverload(
+                                    day?.fitnessLog?.overloadBeatLast ??
+                                      day?.bodyCheckIn?.overloadBeatLast ??
+                                      true
+                                  );
+                                  setFitnessGateOpen(true);
+                                }
+                              }}
                             />
 
                             {!immutable && !isPenaltyFreeCat && (
@@ -2934,6 +3235,129 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             )}
           </MagicCard>
 
+          {/* Daily Cut & Overload Check-In */}
+          <MagicCard className="rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200/60 pb-2.5 dark:border-white/10">
+              <div className="flex items-center gap-2">
+                <Dumbbell className="accent-text h-4 w-4 shrink-0" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isSi ? 'දෛනික Cut & Overload පිරික්සුම' : 'Daily Cut & Overload Check-In'}
+                </h3>
+              </div>
+              <span className="font-mono text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                {bodyCheckInEval.hitsCount}/3
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateDayLog({
+                    bodyCheckIn: {
+                      calorieDeficitHit: !bodyCheckInEval.calorieDeficitHit,
+                    },
+                  })
+                }
+                className={`flex items-center justify-between gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                  bodyCheckInEval.calorieDeficitHit
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-300/60 bg-white/50 text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-300'
+                }`}
+              >
+                <span className="truncate">{isSi ? 'කැලරි අඩු ඉලක්කය' : 'Calorie Deficit Hit'}</span>
+                {bodyCheckInEval.calorieDeficitHit && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateDayLog({
+                    bodyCheckIn: {
+                      overloadBeatLast: !bodyCheckInEval.overloadBeatLast,
+                    },
+                  })
+                }
+                className={`flex items-center justify-between gap-1.5 rounded-xl border px-3 py-2 font-semibold transition ${
+                  bodyCheckInEval.overloadBeatLast
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-300/60 bg-white/50 text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-300'
+                }`}
+              >
+                <span className="truncate">{isSi ? 'පෙර වාරය ඉක්මවීය' : 'Beat Last Session'}</span>
+                {bodyCheckInEval.overloadBeatLast && <Check className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="text-slate-600 dark:text-slate-400">
+                {isSi ? 'ශරීර බර (kg)' : 'Weight (kg)'}
+                <input
+                  type="number"
+                  min={25}
+                  max={250}
+                  step={0.5}
+                  value={day?.bodyCheckIn?.weightKg ?? ''}
+                  placeholder="68"
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    onUpdateDayLog({
+                      bodyCheckIn: {
+                        weightKg: raw === '' ? undefined : Number(raw),
+                      },
+                    });
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                />
+              </label>
+              <label className="text-slate-600 dark:text-slate-400">
+                {isSi ? 'ප්‍රෝටීන් (g)' : 'Protein (g)'}
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step={5}
+                  value={day?.bodyCheckIn?.proteinGrams ?? ''}
+                  placeholder={bodyCheckInEval.proteinTargetG ? String(bodyCheckInEval.proteinTargetG) : '110'}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    onUpdateDayLog({
+                      bodyCheckIn: {
+                        proteinGrams: raw === '' ? undefined : Number(raw),
+                      },
+                    });
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                />
+              </label>
+            </div>
+
+            <div className="glass-subtle flex items-center justify-between rounded-xl px-3 py-1.5 text-[11px]">
+              <span className="text-slate-600 dark:text-slate-300">
+                {bodyCheckInEval.proteinTargetG !== null
+                  ? isSi
+                    ? `ප්‍රෝටීන් ඉලක්කය (1.6×kg): ${bodyCheckInEval.proteinTargetG}g`
+                    : `Protein target (1.6 × kg): ${bodyCheckInEval.proteinTargetG}g`
+                  : isSi
+                    ? 'ඉලක්කය ගණනයට බර (kg) යොදන්න (≥ 1.6×kg)'
+                    : 'Enter weight (kg) to calculate 1.6× protein target'}
+              </span>
+              {bodyCheckInEval.proteinTargetG !== null && (
+                <span
+                  className={`font-mono font-semibold ${
+                    bodyCheckInEval.proteinHit
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {bodyCheckInEval.proteinHit
+                    ? isSi ? 'සපුරා ඇත' : 'Target Met'
+                    : isSi ? 'අඩුයි' : 'Below Target'}
+                </span>
+              )}
+            </div>
+          </MagicCard>
+
           {/* Active Body Training Routine Card */}
           {(() => {
             const bt = db.routineBlueprint?.bodyTraining;
@@ -3011,6 +3435,450 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           })()}
         </aside>
       </div>
+
+      {/* Paper Completion Gate Modal */}
+      {paperGateBlock &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="glass-panel w-full max-w-md rounded-2xl border border-slate-300/60 p-5 shadow-2xl dark:border-white/15">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    {isSi ? 'ප්‍රශ්න පත්‍ර ලකුණු හා වැරදි සටහන' : 'Past-Paper Marks & Mistake Gate'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {isSi
+                      ? '100% ලකුණු (XP) ලබා ගැනීමට ලකුණු ඇතුළත් කරන්න (මඟ හැරියහොත් 50% XP).'
+                      : 'Log your marks for 100% XP and automatic speed-drill scheduling (skipping awards 50% XP).'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                      {isSi ? 'ලබාගත් ලකුණු' : 'Marks Scored'}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={paperGot}
+                      onChange={(e) => {
+                        setPaperGot(e.target.value);
+                        setPaperGateErr(null);
+                      }}
+                      placeholder="e.g. 68"
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 font-mono text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                      {isSi ? 'මුළු ලකුණු' : 'Out Of (Total)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={paperTotal}
+                      onChange={(e) => {
+                        setPaperTotal(e.target.value);
+                        setPaperGateErr(null);
+                      }}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 font-mono text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                  </label>
+                </div>
+
+                {plan.units.length > 0 && (
+                  <label className="block">
+                    <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                      {isSi ? 'අදාළ ඒකකය (විකල්ප)' : 'Unit (optional)'}
+                    </span>
+                    <select
+                      value={paperUnitId}
+                      onChange={(e) => setPaperUnitId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    >
+                      <option value="">{isSi ? 'සාමාන්‍ය / මිශ්‍ර පත්‍රය' : 'General / Full Paper'}</option>
+                      {plan.units.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {translateUnitCode(u.id, lang)} · {translateUnitTitle(u.title, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {(() => {
+                  const g = Number(paperGot);
+                  const tot = Math.max(1, Number(paperTotal) || 100);
+                  const needsMistake = paperGot.trim() !== '' && Number.isFinite(g) && g / tot < 0.95;
+                  if (!needsMistake) return null;
+                  return (
+                    <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                      <div className="font-semibold text-amber-800 dark:text-amber-200">
+                        {isSi
+                          ? '95% ට අඩු නිසා අවම වශයෙන් එක් වැරැද්දක් හා නිවැරදි කිරීමේ නීතියක් එක් කරන්න:'
+                          : 'Score < 95% — log 1 mistake & fix rule for your Error-Fix queue:'}
+                      </div>
+                      <input
+                        type="text"
+                        value={paperMistakeReason}
+                        onChange={(e) => {
+                          setPaperMistakeReason(e.target.value);
+                          setPaperGateErr(null);
+                        }}
+                        placeholder={isSi ? 'වැරදුණු හේතුව (උදා: ලකුණු කිරීමේදී සංඥා වැරදීම)' : 'Mistake reason (e.g. sign error in F=ma)'}
+                        className="w-full rounded-lg border border-slate-300/70 bg-white/95 px-3 py-1.5 text-slate-900 dark:border-white/15 dark:bg-slate-900/90 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={paperFixRule}
+                        onChange={(e) => setPaperFixRule(e.target.value)}
+                        placeholder={isSi ? 'නිවැරදි කිරීමේ නීතිය (උදා: පළමුව දිශා ඊතල අඳින්න)' : 'Fix rule (e.g. draw free-body arrows before equations)'}
+                        className="w-full rounded-lg border border-slate-300/70 bg-white/95 px-3 py-1.5 text-slate-900 dark:border-white/15 dark:bg-slate-900/90 dark:text-slate-100"
+                      />
+                    </div>
+                  );
+                })()}
+
+                {paperGateErr && (
+                  <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {paperGateErr}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaperGateBlock(null)}
+                    className="glass-subtle rounded-lg px-3 py-2 font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isSi ? 'අවලංගු' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blk = paperGateBlock;
+                      setPaperGateBlock(null);
+                      onBlockAction(blk.id, 'done', { paperCompletion: { skipped: true } });
+                    }}
+                    className="rounded-lg border border-amber-500/40 px-3 py-2 font-semibold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                  >
+                    {isSi ? 'මඟහරින්න (50% XP)' : 'Skip Marks (50% XP)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const g = Number(paperGot);
+                      const tot = Number(paperTotal);
+                      if (paperGot.trim() === '' || !Number.isFinite(g) || !Number.isFinite(tot) || tot <= 0 || g < 0 || g > tot) {
+                        setPaperGateErr(
+                          isSi
+                            ? 'වලංගු ලකුණු සහ මුළු ලකුණු ඇතුළත් කරන්න.'
+                            : 'Enter valid scored and total marks.'
+                        );
+                        return;
+                      }
+                      if (g / tot < 0.95 && paperMistakeReason.trim().length < 3) {
+                        setPaperGateErr(
+                          isSi
+                            ? '95% ට අඩු නිසා කෙටි වැරදි හේතුවක් සටහන් කරන්න.'
+                            : 'Log a brief mistake reason for scores below 95%.'
+                        );
+                        return;
+                      }
+                      const blk = paperGateBlock;
+                      setPaperGateBlock(null);
+                      onBlockAction(blk.id, 'done', {
+                        paperCompletion: {
+                          got: g,
+                          total: tot,
+                          ...(paperUnitId ? { unitId: paperUnitId } : {}),
+                          ...(paperMistakeReason.trim() ? { mistakeReason: paperMistakeReason.trim() } : {}),
+                          ...(paperFixRule.trim() ? { fixRule: paperFixRule.trim() } : {}),
+                        },
+                      });
+                    }}
+                    className="accent-btn rounded-lg px-4 py-2 font-semibold"
+                  >
+                    {isSi ? 'ලකුණු සුරකින්න (100% XP)' : 'Save Marks (100% XP)'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Pre-Completion Theory Retrieval Gate Modal */}
+      {theoryGateBlock &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="glass-panel w-full max-w-md rounded-2xl border border-slate-300/60 p-5 shadow-2xl dark:border-white/15">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {isSi ? 'සිද්ධාන්ත මතක පරීක්ෂාව (Spaced Retrieval)' : 'Theory Active-Recall Gate'}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {isSi
+                  ? '100% XP සහ ඒකක සම්පූර්ණ ලකුණු සඳහා කෙටි සාරාංශයක් හෝ FSRS කාඩ්පතක් එක් කරන්න.'
+                  : 'Complete active recall (3-bullet summary OR 1 FSRS flashcard) to unlock full Theory XP.'}
+              </p>
+
+              <div className="mt-3 flex gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTheoryGateMode('summary');
+                    setTheoryGateErr(null);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 font-semibold ${
+                    theoryGateMode === 'summary'
+                      ? 'accent-btn'
+                      : 'glass-subtle text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {isSi ? 'මතක සාරාංශය' : '3-Bullet Summary'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTheoryGateMode('fsrs');
+                    setTheoryGateErr(null);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 font-semibold ${
+                    theoryGateMode === 'fsrs'
+                      ? 'accent-btn'
+                      : 'glass-subtle text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {isSi ? 'FSRS කාඩ්පතක් සාදන්න' : 'Create 1 FSRS Card'}
+                </button>
+              </div>
+
+              <div className="mt-3 space-y-2.5 text-xs">
+                {theoryGateMode === 'summary' ? (
+                  <textarea
+                    rows={4}
+                    value={theorySummaryText}
+                    onChange={(e) => {
+                      setTheorySummaryText(e.target.value);
+                      setTheoryGateErr(null);
+                    }}
+                    placeholder={
+                      isSi
+                        ? 'සටහන් නොබලා ප්‍රධාන සූත්‍ර හෝ කරුණු 3ක් ලියන්න...'
+                        : 'Write 1–3 key formulas or takeaways from memory without looking at notes...'
+                    }
+                    className="w-full rounded-xl border border-slate-300/70 bg-white/90 p-3 text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={fsrsFront}
+                      onChange={(e) => {
+                        setFsrsFront(e.target.value);
+                        setTheoryGateErr(null);
+                      }}
+                      placeholder={isSi ? 'ප්‍රශ්නය (Front)' : 'Front: Active-recall question / prompt'}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                    <textarea
+                      rows={2}
+                      value={fsrsBack}
+                      onChange={(e) => {
+                        setFsrsBack(e.target.value);
+                        setTheoryGateErr(null);
+                      }}
+                      placeholder={isSi ? 'පිළිතුර (Back)' : 'Back: Formula / concise answer'}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                  </div>
+                )}
+
+                {theoryGateErr && (
+                  <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {theoryGateErr}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setTheoryGateBlock(null)}
+                    className="glass-subtle rounded-lg px-3 py-2 font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isSi ? 'අවලංගු' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blk = theoryGateBlock;
+                      setTheoryGateBlock(null);
+                      onBlockAction(blk.id, 'done', {});
+                    }}
+                    className="rounded-lg border border-amber-500/40 px-3 py-2 font-semibold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                  >
+                    {isSi ? 'පසුව (අර්ධ XP)' : 'Verify Later (Partial XP)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blk = theoryGateBlock;
+                      if (theoryGateMode === 'summary') {
+                        if (theorySummaryText.trim().length < 8) {
+                          setTheoryGateErr(
+                            isSi
+                              ? 'අවම වශයෙන් අකුරු 8 ක් වත් ලියන්න.'
+                              : 'Enter at least 8 characters from recall.'
+                          );
+                          return;
+                        }
+                        setTheoryGateBlock(null);
+                        onBlockAction(blk.id, 'done', {
+                          retrievalResponse: theorySummaryText.trim(),
+                        });
+                      } else {
+                        if (fsrsFront.trim().length < 3 || fsrsBack.trim().length < 3) {
+                          setTheoryGateErr(
+                            isSi
+                              ? 'ප්‍රශ්නය සහ පිළිතුර දෙකම ඇතුළත් කරන්න.'
+                              : 'Provide both card front question and back answer.'
+                          );
+                          return;
+                        }
+                        setTheoryGateBlock(null);
+                        onBlockAction(blk.id, 'done', {
+                          fsrsCard: {
+                            front: fsrsFront.trim(),
+                            back: fsrsBack.trim(),
+                          },
+                        });
+                      }
+                    }}
+                    className="accent-btn rounded-lg px-4 py-2 font-semibold"
+                  >
+                    {isSi ? 'තහවුරු කර 100% XP ගන්න' : 'Verify & Claim 100% XP'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* 3-Tap Daily Cut & Overload Check-In Modal (Post-Workout) */}
+      {fitnessGateOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="glass-panel w-full max-w-sm rounded-2xl border border-slate-300/60 p-5 shadow-2xl dark:border-white/15">
+              <div className="flex items-center gap-2">
+                <Dumbbell className="accent-text h-5 w-5" />
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {isSi ? 'දෛනික Cut & Overload සටහන' : 'Daily Cut & Overload Check-In'}
+                </h3>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {isSi
+                  ? `ප්‍රෝටීන් ඉලක්කය: ${Math.round(1.6 * Math.max(35, Number(fitWeight) || 68))}g (1.6g/kg)`
+                  : `Protein target: ${Math.round(1.6 * Math.max(35, Number(fitWeight) || 68))}g (1.6g × ${Math.max(35, Number(fitWeight) || 68)}kg)`}
+              </p>
+
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFitDeficit((v) => !v)}
+                    className={`rounded-xl border px-3 py-2 text-left font-semibold transition ${
+                      fitDeficit
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'glass-subtle text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'කැලරි අඩු කිරීම' : 'Calorie Deficit'}: {fitDeficit ? 'Yes ✓' : 'No'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFitOverload((v) => !v)}
+                    className={`rounded-xl border px-3 py-2 text-left font-semibold transition ${
+                      fitOverload
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'glass-subtle text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isSi ? 'පසුගිය සැසිය පරාජය' : 'Beat Last Session'}: {fitOverload ? 'Yes ✓' : 'No'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                      {isSi ? 'ප්‍රෝටීන් (g)' : 'Protein (g)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={400}
+                      value={fitProtein}
+                      onChange={(e) => setFitProtein(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 font-mono text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                      {isSi ? 'බර (kg)' : 'Weight (kg)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={30}
+                      max={250}
+                      step="0.1"
+                      value={fitWeight}
+                      onChange={(e) => setFitWeight(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300/70 bg-white/90 px-3 py-2 font-mono text-slate-900 dark:border-white/15 dark:bg-slate-900/80 dark:text-slate-100"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setFitnessGateOpen(false)}
+                    className="glass-subtle rounded-lg px-3 py-2 font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isSi ? 'පසුව' : 'Skip'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const weightKg = clamp(Math.round((Number(fitWeight) || 68) * 10) / 10, 30, 250);
+                      const proteinGrams = clamp(Math.round(Number(fitProtein) || 0), 0, 400);
+                      onUpdateDayLog({
+                        bodyCheckIn: {
+                          calorieDeficitHit: fitDeficit,
+                          proteinGrams,
+                          weightKg,
+                          overloadBeatLast: fitOverload,
+                        },
+                      });
+                      setFitnessGateOpen(false);
+                    }}
+                    className="accent-btn rounded-lg px-4 py-2 font-semibold"
+                  >
+                    {isSi ? 'සුරකින්න' : 'Save Check-In'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -537,11 +537,15 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     }
   }, [bd.lastNudge, effectiveAudioMuted]);
 
+  const bundleLocked = Boolean(
+    ctx.audioTools.temptationBundlingEnabled && !ctx.temptationBundleActive
+  );
+
   useEffect(() => {
-    if (ctx.globalMuted && musicPlaying) {
+    if ((ctx.globalMuted || bundleLocked) && musicPlaying) {
       setMusicPlaying(false);
     }
-  }, [ctx.globalMuted, musicPlaying]);
+  }, [bundleLocked, ctx.globalMuted, musicPlaying]);
 
   useEffect(() => {
     setRelayDraft(bd.relayUrls.join('\n'));
@@ -2041,15 +2045,20 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               {parsedYt && (
                 <button
                   type="button"
-                  disabled={Boolean(ctx.globalMuted)}
-                  onClick={() => setMusicPlaying((v) => !v)}
+                  disabled={Boolean(ctx.globalMuted) || bundleLocked}
+                  onClick={() => {
+                    if (bundleLocked) return;
+                    setMusicPlaying((v) => !v);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-45 whitespace-nowrap ${
-                    musicPlaying && !ctx.globalMuted
+                    musicPlaying && !ctx.globalMuted && !bundleLocked
                       ? 'bg-rose-600 text-white hover:bg-rose-500'
                       : 'accent-btn'
                   }`}
                 >
-                  {musicPlaying && !ctx.globalMuted ? (
+                  {bundleLocked ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : musicPlaying && !ctx.globalMuted ? (
                     <VolumeX className="h-3.5 w-3.5" />
                   ) : (
                     <Volume2 className="h-3.5 w-3.5" />
@@ -2058,14 +2067,29 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     ? lang === 'si'
                       ? 'නිහඬ කර ඇත'
                       : 'Globally Muted'
-                    : musicPlaying
-                      ? t('common.stop')
-                      : lang === 'si'
-                        ? 'ශ්‍රව්‍ය අරඹන්න'
-                        : 'Play Audio'}
+                    : bundleLocked
+                      ? lang === 'si'
+                        ? 'Paper/Workout අරඹන්න'
+                        : 'Locked (Start Paper/Workout)'
+                      : musicPlaying
+                        ? t('common.stop')
+                        : lang === 'si'
+                          ? 'ශ්‍රව්‍ය අරඹන්න'
+                          : 'Play Audio'}
                 </button>
               )}
             </div>
+
+            {bundleLocked && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {lang === 'si'
+                    ? 'Temptation Bundling සක්‍රීයයි: YouTube ශ්‍රව්‍ය වාදනය කිරීමට ප්‍රශ්න පත්‍ර හෝ V-Taper ව්‍යායාම ටයිමරයක් අරඹන්න.'
+                    : 'Temptation Bundling active: start a Past Paper or V-Taper Workout timer to unlock reward audio.'}
+                </span>
+              </div>
+            )}
 
             <div className="glass-subtle flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -2162,11 +2186,13 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       </div>
                       <button
                         type="button"
+                        disabled={bundleLocked}
                         onClick={() => {
+                          if (bundleLocked) return;
                           bd.shareYouTubeTrack(tr.input, tr.title);
                           if (!ctx.globalMuted) setMusicPlaying(true);
                         }}
-                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45 whitespace-nowrap ${
                           isCurrent ? 'accent-btn' : 'glass-panel text-slate-800 dark:text-slate-100'
                         }`}
                       >
@@ -2185,7 +2211,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             )}
 
             {/* Hidden audio-only stream iframe — never renders visible video */}
-            {parsedYt && musicPlaying && !ctx.globalMuted && (
+            {parsedYt && musicPlaying && !ctx.globalMuted && !bundleLocked && (
               <iframe
                 title={`Audio stream: ${bd.ytTrack.title}`}
                 src={`${parsedYt.embedUrl}&autoplay=1`}

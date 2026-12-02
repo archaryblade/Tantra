@@ -22,7 +22,9 @@ import {
   Heart,
   Keyboard,
   ListTodo,
+  Lock,
   Moon,
+  Music2,
   Pause,
   Plane,
   Play,
@@ -38,6 +40,7 @@ import {
   Train,
   Trash2,
   Trees,
+  Unlock,
   Upload,
   Volume2,
   Waves,
@@ -61,6 +64,10 @@ import {
   type MoodistSoundId,
 } from '../hooks/useStudyAudioTools.ts';
 import { getSpringForLevel } from '../lib/themes.ts';
+import {
+  CURATED_STUDY_MUSIC_TRACKS,
+  parseYouTubeInput,
+} from '../lib/youtube.ts';
 import type { NOf1Trial } from '../types.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
@@ -261,6 +268,12 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   const [pomoSecLeft, setPomoSecLeft] = useState(25 * 60);
   const [pomoRunning, setPomoRunning] = useState(false);
   const [pomoSessionsDone, setPomoSessionsDone] = useState(0);
+  const [rewardUrlDraft, setRewardUrlDraft] = useState(audioTools.rewardYtInput);
+  const parsedRewardYt = useMemo(
+    () => parseYouTubeInput(audioTools.rewardYtInput),
+    [audioTools.rewardYtInput]
+  );
+  const bundleUnlocked = !audioTools.temptationBundlingEnabled || Boolean(ctx.temptationBundleActive || audioTools.temptationBundleUnlocked);
 
   // N-of-1 Self-Experiment State
   const trials = ctx.db.nOf1Trials || [];
@@ -916,6 +929,167 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 </div>
               </div>
             </div>
+          </section>
+
+          {/* Temptation Bundling — Reward YouTube / Audio Gate */}
+          <section className="glass-panel panel-card">
+            <div className="row-between">
+              <div className="min-w-0">
+                <h3 className="section-heading">
+                  {bundleUnlocked ? (
+                    <Unlock className="h-4 w-4 shrink-0 text-emerald-500" />
+                  ) : (
+                    <Lock className="h-4 w-4 shrink-0 text-amber-500" />
+                  )}
+                  <span>
+                    {isSi
+                      ? 'ප්‍රලෝභන බැඳීම (Reward Audio / YouTube අගුල)'
+                      : 'Temptation Bundling (Reward Audio Gate)'}
+                  </span>
+                </h3>
+                <p className="muted-xs mt-0.5">
+                  {isSi
+                    ? 'YouTube හෝ reward ශ්‍රව්‍ය වාදනය සක්‍රීය ප්‍රශ්න පත්‍ර හෝ V-Taper ව්‍යායාම ටයිමරයකට පමණක් සීමා කරන්න.'
+                    : 'Lock reward YouTube audio so it only plays while a Past Paper or V-Taper Workout timer is actively running.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  audioTools.setTemptationBundlingEnabled(!audioTools.temptationBundlingEnabled)
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                  audioTools.temptationBundlingEnabled
+                    ? 'accent-btn'
+                    : 'glass-subtle text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {audioTools.temptationBundlingEnabled ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5" />
+                )}
+                {audioTools.temptationBundlingEnabled
+                  ? isSi
+                    ? 'Paper/Workout අගුල සක්‍රීයයි'
+                    : 'Locked to Active Paper/Workout'
+                  : isSi
+                    ? 'Paper/Workout අගුල අක්‍රීයයි'
+                    : 'Lock to Active Paper/Workout'}
+              </button>
+            </div>
+
+            <div className="glass-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Music2 className="accent-text h-3.5 w-3.5 shrink-0" />
+                <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                  {audioTools.rewardYtTitle}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                    bundleUnlocked
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {audioTools.temptationBundlingEnabled
+                    ? bundleUnlocked
+                      ? isSi
+                        ? 'අගුලු හැර ඇත (සක්‍රීය ටයිමරය)'
+                        : 'Unlocked · Timer Active'
+                      : isSi
+                        ? 'අගුලු දමා ඇත · Paper/Workout අරඹන්න'
+                        : 'Locked · Start Paper or Workout'
+                    : isSi
+                      ? 'නිදහස් වාදනය'
+                      : 'Free Play'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!bundleUnlocked || Boolean(ctx.globalMuted) || !parsedRewardYt}
+                  onClick={() => audioTools.setRewardYtPlaying(!audioTools.rewardYtPlaying)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45 ${
+                    audioTools.rewardYtPlaying && bundleUnlocked && !ctx.globalMuted
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'accent-btn'
+                  }`}
+                >
+                  {audioTools.rewardYtPlaying && bundleUnlocked ? (
+                    <Pause className="h-3 w-3" />
+                  ) : (
+                    <Play className="h-3 w-3" />
+                  )}
+                  {audioTools.rewardYtPlaying && bundleUnlocked
+                    ? isSi
+                      ? 'නවතන්න'
+                      : 'Stop'
+                    : isSi
+                      ? 'වාදනය'
+                      : 'Play'}
+                </button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                audioTools.setRewardYtTrack(rewardUrlDraft);
+              }}
+              className="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <input
+                type="text"
+                value={rewardUrlDraft}
+                onChange={(e) => setRewardUrlDraft(e.target.value)}
+                placeholder={
+                  isSi
+                    ? 'YouTube URL හෝ Video ID ඇතුළත් කරන්න...'
+                    : 'Paste YouTube URL or Video ID for bundled reward audio...'
+                }
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="glass-subtle rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-700 hover:brightness-110 dark:text-slate-200"
+              >
+                {isSi ? 'සකසන්න' : 'Load Track'}
+              </button>
+            </form>
+
+            <div className="flex flex-wrap gap-1.5">
+              {CURATED_STUDY_MUSIC_TRACKS.slice(0, 4).map((tr) => (
+                <button
+                  key={tr.input}
+                  type="button"
+                  onClick={() => {
+                    setRewardUrlDraft(tr.input);
+                    audioTools.setRewardYtTrack(tr.input, tr.title);
+                  }}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                    audioTools.rewardYtInput === tr.input
+                      ? 'accent-btn'
+                      : 'glass-subtle text-slate-700 hover:brightness-110 dark:text-slate-200'
+                  }`}
+                >
+                  {tr.title}
+                </button>
+              ))}
+            </div>
+
+            {parsedRewardYt &&
+              audioTools.rewardYtPlaying &&
+              bundleUnlocked &&
+              !ctx.globalMuted && (
+                <iframe
+                  title={`Bundled audio: ${audioTools.rewardYtTitle}`}
+                  src={`${parsedRewardYt.embedUrl}&autoplay=1`}
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allow="autoplay; encrypted-media"
+                  className="pointer-events-none fixed h-px w-px opacity-0"
+                />
+              )}
           </section>
 
           {/* N-of-1 Self-Experiment for Binaural Claims */}

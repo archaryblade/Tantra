@@ -319,11 +319,14 @@ async function startServer() {
   const cliHost = hostFlagIdx >= 0 ? String(process.argv[hostFlagIdx + 1] || '').trim() : '';
   const hasLanFlag = process.argv.includes('--lan');
   const envAllowLan = process.env.TANTRA_ALLOW_LAN === '1';
+  const isHostedRuntime =
+    !process.env.TANTRA_PORT &&
+    Boolean(process.env.K_SERVICE || process.env.CLOUD_RUN_JOB);
 
   let bindHost = '127.0.0.1';
   if (cliHost) {
     bindHost = cliHost;
-  } else if (hasLanFlag || envAllowLan) {
+  } else if (hasLanFlag || envAllowLan || isHostedRuntime) {
     bindHost = '0.0.0.0';
   }
 
@@ -355,7 +358,9 @@ async function startServer() {
         const allowedHosts = new Set([hostHeader, forwardedHost].filter(Boolean));
         const isProxyOrigin =
           !isLoopbackBind &&
-          (originHost.endsWith('.run.app') || originHost.endsWith('.aistudio.google.com'));
+          (originHost.endsWith('.run.app') ||
+            originHost.endsWith('.aistudio.google.com') ||
+            originHost.endsWith('.googleusercontent.com'));
         if (!isProxyOrigin && (!hostHeader || !allowedHosts.has(originHost))) {
           res.status(403).json({ error: 'Forbidden: Origin host does not match Host header' });
           return;

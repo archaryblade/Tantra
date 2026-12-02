@@ -485,8 +485,56 @@ async function runBackupRetentionTests() {
   }
 }
 
+async function runPortLoopbackTest() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tantra-port-loopback-'));
+  const port = await getFreePort();
+  const tsxBin = path.resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  let child: ChildProcess | null = null;
+  let stderr = '';
+  try {
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.TANTRA_PORT;
+    delete cleanEnv.K_SERVICE;
+    delete cleanEnv.CLOUD_RUN_JOB;
+    delete cleanEnv.TANTRA_ALLOW_LAN;
+    child = spawn(process.execPath, [tsxBin, 'server.ts'], {
+      cwd: process.cwd(),
+      env: {
+        ...cleanEnv,
+        NODE_ENV: 'production',
+        TANTRA_DATA_DIR: dataDir,
+        PORT: String(port),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stderr?.on('data', (d) => {
+      stderr += String(d);
+    });
+    await waitForPort(port);
+    const bootRes = await httpRequest({ port, path: '/api/bootstrap' });
+    assert.equal(bootRes.status, 200, `Expected 200 when PORT=${port} set locally, got ${bootRes.status}`);
+    const nonLoopbackIp = findNonLoopbackIpv4();
+    if (nonLoopbackIp) {
+      const reachable = await canConnectTcp(nonLoopbackIp, port);
+      assert.equal(
+        reachable,
+        false,
+        `Local PORT=${port} run must remain bound to 127.0.0.1 and refuse ${nonLoopbackIp}:${port}`
+      );
+    }
+    console.log('PASS: Local PORT env binding stays on 127.0.0.1 loopback by default');
+  } finally {
+    await stopChild(child);
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    if (stderr && stderr.toLowerCase().includes('unhandled')) {
+      throw new Error(`Unexpected stderr in PORT loopback test: ${stderr}`);
+    }
+  }
+}
+
 async function main() {
   await runCoreServerTests();
+  await runPortLoopbackTest();
   await runBackupRetentionTests();
 }
 

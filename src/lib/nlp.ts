@@ -495,6 +495,7 @@ export function applyPlannerActions(
                   : cat === 'hobby'
                     ? 'Hobby Session'
                     : 'Custom Study Block'),
+          ...(a.ifCue?.trim() ? { ifCue: a.ifCue.trim().slice(0, 160) } : {}),
         };
         list.push(blk);
         if (getEffectiveIntensity(day, db) === 'hard') {

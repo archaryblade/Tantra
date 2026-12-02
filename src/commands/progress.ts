@@ -20,6 +20,7 @@ export function updateDayLog(
       extraFullPapers?: number;
       notes?: string;
       paperSections?: NonNullable<WorklogDB['days'][string]['paperSections']>;
+      bodyCheckIn?: NonNullable<WorklogDB['days'][string]['bodyCheckIn']>;
     };
   }
 ): void {
@@ -28,6 +29,18 @@ export function updateDayLog(
   if (args.patch.extraFullPapers !== undefined) d.extraFullPapers = args.patch.extraFullPapers;
   if (args.patch.notes !== undefined) d.notes = args.patch.notes;
   if (args.patch.paperSections !== undefined) d.paperSections = args.patch.paperSections;
+  if (args.patch.bodyCheckIn !== undefined) {
+    const next = { ...(d.bodyCheckIn || d.fitnessLog || {}), ...args.patch.bodyCheckIn, updatedAt: nowMs() };
+    if (typeof next.proteinGrams === 'number' && Number.isFinite(next.proteinGrams)) {
+      next.proteinGrams = Math.max(0, Math.min(500, Math.round(next.proteinGrams)));
+    }
+    if (typeof next.weightKg === 'number' && Number.isFinite(next.weightKg)) {
+      next.weightKg = Math.max(25, Math.min(250, Number(next.weightKg.toFixed(1))));
+      draft.userProfile = { ...(draft.userProfile || {}), bodyWeightKg: next.weightKg };
+    }
+    d.bodyCheckIn = next;
+    d.fitnessLog = next;
+  }
 }
 
 export function addPaperClass(
