@@ -1,4 +1,5 @@
 import { clamp } from './math.ts';
+import { nowMs } from './time.ts';
 
 export type PortalRole = 'host' | 'viewer' | 'agent';
 
@@ -120,7 +121,7 @@ export function sanitizePortalInputEvent(raw: unknown): PortalInputEvent | null 
   if (!ALLOWED_INPUT_TYPES.has(type)) return null;
 
   const ts =
-    typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? Math.round(rec.ts) : Date.now();
+    typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? Math.round(rec.ts) : nowMs();
 
   if (type === 'panic_disarm') {
     return { type: 'panic_disarm', ts };

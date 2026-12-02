@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type { WorklogDB } from '../types.ts';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { getVisibleToolPlugins, resolveEnabledToolIds } from '../tools/index.ts';
 import { BUILTIN_FORMULAS } from '../tools/formulaSheetTool.tsx';
 import { getSessionPresetsLocalized, type SessionPresetId } from '../lib/studyEngine.ts';

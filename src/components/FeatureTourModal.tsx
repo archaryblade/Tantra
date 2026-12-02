@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import type { AnimationLevel } from '../types.ts';
 
 interface FeatureTourModalProps {

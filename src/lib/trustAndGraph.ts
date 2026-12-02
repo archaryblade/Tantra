@@ -1,5 +1,5 @@
 import type { AuditChainEntry, PlanConfig, UnifiedUnit, WorklogDB } from '../types.ts';
-import { addDays, parseDateKey } from './time.ts';
+import { addDays, parseDateKey, nowMs, nowDate } from './time.ts';
 import { readJSON, writeJSON } from './safeStorage.ts';
 
 const KEYPAIR_STORAGE_KEY = 'learnos_audit_keypair_v1';
@@ -141,7 +141,7 @@ export function appendAuditChainEntry(
   chain: AuditChainEntry[] | undefined,
   kind: AuditChainEntry['kind'],
   summary: string,
-  ts = Date.now()
+  ts = nowMs()
 ): AuditChainEntry[] {
   const list = Array.isArray(chain) ? [...chain] : [];
   const prevHash = list.length > 0 ? list[list.length - 1].hash : '0000000000000000';
@@ -155,7 +155,7 @@ export async function appendSignedAuditEntry(
   chain: AuditChainEntry[] | undefined,
   kind: AuditChainEntry['kind'],
   summary: string,
-  ts = Date.now()
+  ts = nowMs()
 ): Promise<AuditChainEntry[]> {
   const next = appendAuditChainEntry(chain, kind, summary, ts);
   const lastIdx = next.length - 1;
@@ -237,7 +237,7 @@ export function buildSignedAuditProof(
   const bundle: SignedAuditProofBundle = {
     v: 1,
     ownerLabel: ownerLabel.slice(0, 60) || 'Scholar',
-    exportedAt: Date.now(),
+    exportedAt: nowMs(),
     entries: Array.isArray(chain) ? chain.slice(-100) : [],
   };
   return JSON.stringify(bundle, null, 2);
@@ -397,7 +397,7 @@ export function buildIcsCalendar(
       const catLabel = plan.categories[b.cat]?.label || b.cat;
       lines.push('BEGIN:VEVENT');
       lines.push(`UID:${b.id}@tantranous.local`);
-      lines.push(`DTSTAMP:${fmtIcsUtc(new Date())}`);
+      lines.push(`DTSTAMP:${fmtIcsUtc(nowDate())}`);
       lines.push(`DTSTART:${fmtIcsUtc(startDt)}`);
       lines.push(`DTEND:${fmtIcsUtc(endDt)}`);
       lines.push(`SUMMARY:${escapeIcsText(b.title)}`);
@@ -572,8 +572,8 @@ export function pushEventLog(
   detail?: string
 ): EventLogEntry {
   const entry: EventLogEntry = {
-    id: `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    ts: Date.now(),
+    id: `evt_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    ts: nowMs(),
     category: category || inferEventCategory(message),
     message: message.slice(0, 260),
     detail: detail ? detail.slice(0, 400) : undefined,

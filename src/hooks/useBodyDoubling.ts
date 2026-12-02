@@ -17,109 +17,41 @@ import {
   type TurnServerConfig,
   type UserState,
 } from 'trystero';
-import { clamp } from './math.ts';
-import { readJSON, writeJSON } from './safeStorage.ts';
-import { pushEventLog, verifySignedAuditProof } from './trustAndGraph.ts';
-import { CURATED_STUDY_MUSIC_TRACKS, parseYouTubeInput } from './youtube.ts';
+import { clamp } from '../lib/math.ts';
+import { readJSON, writeJSON } from '../lib/safeStorage.ts';
+import { pushEventLog, verifySignedAuditProof } from '../lib/trustAndGraph.ts';
+import { CURATED_STUDY_MUSIC_TRACKS, parseYouTubeInput } from '../lib/youtube.ts';
+import type {
+  BodyDoublingController,
+  BodyDoublingIceConfig,
+  BodyDoublingMode,
+  EmoteStyle,
+  IncomingNudge,
+  PeerAuditVerification,
+  PendingReconnectRoom,
+  RelaySocketStatus,
+  RoomChatMessage,
+  RoomEmoteBurst,
+  RoomPeerInfo,
+  SelfRoomIdentity,
+  SyncedRoomTimer,
+} from '../lib/controllerTypes.ts';
 
-export type BodyDoublingMode = 'silent' | 'call';
-export type EmoteStyle = 'float' | 'burst' | 'subtle' | 'off';
-
-export interface PendingReconnectRoom {
-  roomCode: string;
-  effectiveRoomId: string;
-  mode: BodyDoublingMode;
-  asHost: boolean;
-}
-
-export interface RoomChatMessage {
-  id: string;
-  senderId: string;
-  senderUserId?: string;
-  senderName: string;
-  text: string;
-  ts: number;
-}
-
-export interface RoomEmoteBurst {
-  id: string;
-  emoji: string;
-  senderName: string;
-  leftPct: number;
-}
-
-export interface SyncedRoomTimer {
-  running: boolean;
-  durationSec: number;
-  remainingSec: number;
-  updatedAt: number;
-  label: string;
-  startClock?: string;
-  endClock?: string;
-  timeFrameLabel?: string;
-}
-
-export interface PeerAuditVerification {
-  status: 'idle' | 'verifying' | 'verified' | 'failed';
-  ownerLabel?: string;
-  reason?: string;
-  verifiedCount?: number;
-  checkedAt?: number;
-}
-
-export interface RoomPeerInfo {
-  peerId: string;
-  userId: string;
-  name: string;
-  connectionState: RTCPeerConnectionState | 'connecting';
-  iceConnectionState?: RTCIceConnectionState;
-  iceGatheringState?: RTCIceGatheringState;
-  mode: BodyDoublingMode;
-  micEnabled: boolean;
-  goal: string;
-  subject: string;
-  verifiedEvents: number;
-  roles: string[];
-  direct: boolean;
-  hops: number;
-  rttMs: number | null;
-  hasAudio: boolean;
-  hasVideo: false;
-  remoteStream: MediaStream | null;
-  auditVerification: PeerAuditVerification;
-}
-
-export interface BodyDoublingIceConfig {
-  stunUrls: string;
-  turnUrl: string;
-  turnUser: string;
-  turnCred: string;
-  iceTransportPolicy?: 'all' | 'relay';
-  turnDisabledByUser?: boolean;
-}
-
-export interface RelaySocketStatus {
-  url: string;
-  readyState: number;
-  label: 'open' | 'connecting' | 'closing' | 'closed';
-}
-
-export interface IncomingNudge {
-  id: string;
-  fromPeerId: string;
-  fromName: string;
-  message: string;
-  ts: number;
-}
-
-export interface SelfRoomIdentity {
-  peerId: string;
-  userId: string;
-  isAdmin: boolean;
-  roles: string[];
-  roomId: string;
-  baseRoomId: string;
-}
+export type {
+  BodyDoublingController,
+  BodyDoublingIceConfig,
+  BodyDoublingMode,
+  EmoteStyle,
+  IncomingNudge,
+  PeerAuditVerification,
+  PendingReconnectRoom,
+  RelaySocketStatus,
+  RoomChatMessage,
+  RoomEmoteBurst,
+  RoomPeerInfo,
+  SelfRoomIdentity,
+  SyncedRoomTimer,
+};
 
 interface UserPresence {
   name: string;
@@ -394,7 +326,7 @@ function summarizeRelays(): RelaySocketStatus[] {
   }
 }
 
-export function useBodyDoubling() {
+export function useBodyDoubling(): BodyDoublingController {
   const [myPeerId, setMyPeerId] = useState(
     () => `local_${Math.random().toString(36).slice(2, 8)}`
   );
@@ -1519,5 +1451,3 @@ export function useBodyDoubling() {
     banPeer,
   };
 }
-
-export type BodyDoublingController = ReturnType<typeof useBodyDoubling>;

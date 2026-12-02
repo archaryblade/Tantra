@@ -1,54 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { clamp } from './math.ts';
-import { readJSON, writeJSON } from './safeStorage.ts';
+import { clamp } from '../lib/math.ts';
+import { readJSON, writeJSON } from '../lib/safeStorage.ts';
+import type {
+  AmbientLayerKey,
+  AmbientLayerVolumes,
+  BinauralPresetId,
+  BinauralPresetMeta,
+  MoodistCategoryId,
+  MoodistSoundId,
+  MoodistSoundMeta,
+  MoodistSoundVolumes,
+  StudyAudioToolsController,
+} from '../lib/controllerTypes.ts';
 
-export type AmbientLayerKey = 'rain' | 'cafe' | 'fan' | 'fireplace';
-
-export type AmbientLayerVolumes = Record<AmbientLayerKey, number>;
-
-export type MoodistCategoryId =
-  | 'nature'
-  | 'water'
-  | 'places'
-  | 'transport'
-  | 'animals'
-  | 'noise';
-
-export type MoodistSoundId =
-  | 'rain'
-  | 'heavy_rain'
-  | 'thunder'
-  | 'wind'
-  | 'forest'
-  | 'river'
-  | 'waves'
-  | 'underwater'
-  | 'fireplace'
-  | 'cafe'
-  | 'library'
-  | 'keyboard'
-  | 'clock'
-  | 'wind_chimes'
-  | 'singing_bowl'
-  | 'train'
-  | 'airplane'
-  | 'fan'
-  | 'crickets'
-  | 'birds'
-  | 'frogs'
-  | 'white_noise'
-  | 'pink_noise'
-  | 'brown_noise';
-
-export interface MoodistSoundMeta {
-  id: MoodistSoundId;
-  category: MoodistCategoryId;
-  label: string;
-  labelSi: string;
-  desc: string;
-  descSi: string;
-  gainScale: number;
-}
+export type {
+  AmbientLayerKey,
+  AmbientLayerVolumes,
+  BinauralPresetId,
+  BinauralPresetMeta,
+  MoodistCategoryId,
+  MoodistSoundId,
+  MoodistSoundMeta,
+  MoodistSoundVolumes,
+  StudyAudioToolsController,
+};
 
 export const MOODIST_CATEGORIES: Array<{
   id: MoodistCategoryId;
@@ -293,8 +268,6 @@ export const MOODIST_SOUNDS: MoodistSoundMeta[] = [
   },
 ];
 
-export type MoodistSoundVolumes = Record<MoodistSoundId, number>;
-
 export const DEFAULT_SOUND_VOLUMES: MoodistSoundVolumes = MOODIST_SOUNDS.reduce(
   (acc, s) => {
     acc[s.id] = 0;
@@ -302,17 +275,6 @@ export const DEFAULT_SOUND_VOLUMES: MoodistSoundVolumes = MOODIST_SOUNDS.reduce(
   },
   {} as MoodistSoundVolumes
 );
-
-export type BinauralPresetId = 'off' | 'deep_work' | 'reading' | 'wind_down';
-
-export interface BinauralPresetMeta {
-  id: BinauralPresetId;
-  label: string;
-  hzLabel: string;
-  beatHz: number;
-  carrierHz: number;
-  desc: string;
-}
 
 export const BINAURAL_PRESETS: BinauralPresetMeta[] = [
   {
@@ -883,7 +845,7 @@ function writePersistedAudioTimers(state: PersistedAudioTimers): void {
   writeJSON(AUDIO_TIMER_STORAGE_KEY, state);
 }
 
-export function useStudyAudioTools() {
+export function useStudyAudioTools(): StudyAudioToolsController {
   const initialTimers = useMemo(() => {
     const saved = readPersistedAudioTimers();
     const now = Date.now();
@@ -1344,8 +1306,6 @@ export function useStudyAudioTools() {
     playChimeBell,
   };
 }
-
-export type StudyAudioToolsController = ReturnType<typeof useStudyAudioTools>;
 
 let sharedCueMuted = false;
 let sharedCueCtx: AudioContext | null = null;

@@ -18,7 +18,7 @@ import {
   isFixedAnchor,
   packDaySchedule,
 } from './scheduler.ts';
-import { addDays, diffDays, getNowMinutes, getTodayKey } from './time.ts';
+import { addDays, diffDays, getNowMinutes, getTodayKey, nowMs, nowDate } from './time.ts';
 
 export interface ExamPrepRequest {
   subject: 'maths' | 'physics' | 'chemistry' | 'all' | 'applied_maths' | 'pure_maths' | string;
@@ -534,7 +534,7 @@ export function buildExamPrepCampaign(
     }
   }
 
-  const campaignId = `camp_${Date.now().toString(36)}`;
+  const campaignId = `camp_${nowMs().toString(36)}`;
   const campaign: ExamCampaign = {
     id: campaignId,
     subject,
@@ -544,7 +544,7 @@ export function buildExamPrepCampaign(
     complexityPct: complexity,
     includeTheory: req.includeTheory,
     targetPapers: papersCount,
-    createdAt: new Date().toISOString(),
+    createdAt: nowDate().toISOString(),
     unitIds: unitsToSchedule.map((u) => u.id),
   };
 
@@ -589,7 +589,7 @@ export function buildExamPrepCampaign(
       addedMinToday += item.dur + brk;
 
       newBlocks.push({
-        id: `${dk}${day.track[0]}ep_${Date.now().toString(36)}_${cursor}`,
+        id: `${dk}${day.track[0]}ep_${nowMs().toString(36)}_${cursor}`,
         start: 360 + k * (item.dur + brk),
         end: 360 + k * (item.dur + brk) + item.dur,
         orig: [360 + k * (item.dur + brk), 360 + k * (item.dur + brk) + item.dur],

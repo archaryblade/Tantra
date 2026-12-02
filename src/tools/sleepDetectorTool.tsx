@@ -14,8 +14,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AppSelect } from '../components/ui.tsx';
-import { useI18n } from '../lib/i18n.ts';
-import type { WakefulController, WakefulRotationSetting } from '../lib/useWakeful.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import type { WakefulController, WakefulRotationSetting } from '../hooks/useWakeful.ts';
 import type { ToolPlugin } from './types.ts';
 
 const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful }) => {

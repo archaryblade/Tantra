@@ -35,34 +35,24 @@ import type {
   UnitMarkYear,
   WorklogDB,
 } from './types.ts';
-import { ensureDayRecord, hasAnyScheduleSource, regenerateUpcomingFromBlueprint, resetLogsOnly, resetPlansOnly, resetTimelineFromDate } from './lib/migrate.ts';
+import { ensureDayRecord, hasAnyScheduleSource, resetLogsOnly, resetPlansOnly } from './lib/migrate.ts';
 import { createEmptyWorklogDb, parseDataImportJson } from './lib/planImport.ts';
 import {
   SESSION_PRESETS,
-  createDefaultBlueprint,
   estimateCognitiveState,
   getSubjectDisplayName,
   runSessionPreset,
   type SessionPresetId,
 } from './lib/studyEngine.ts';
 import {
-  adjustScheduleForHardcoreHours,
   closePastDays,
-  endDayNow,
   getDayCapacityInfo,
-  getEffectiveBreakMin,
-  getEffectiveIntensity,
-  isImmutableClass,
   packDaySchedule,
-  reorderBlockToSlot,
-  rolloverBlocksToTomorrow,
 } from './lib/scheduler.ts';
 import {
-  buildExamPrepCampaign,
   syncActiveCampaignToDayTrack,
   type ExamPrepRequest,
 } from './lib/examPrep.ts';
-import { applyPlannerActions } from './lib/nlp.ts';
 import {
   ACCENTS,
   DEFAULT_APPEARANCE,
@@ -77,27 +67,27 @@ import {
   playStartTone,
   setAudioMuted,
   useStudyAudioTools,
-} from './lib/useStudyAudioTools.ts';
-import { addDays, formatMin12, getNowMinutes, getTodayKey, parseClockStr } from './lib/time.ts';
+} from './hooks/useStudyAudioTools.ts';
+import { addDays, formatMin12, getNowMinutes, getTodayKey } from './lib/time.ts';
 import { clamp } from './lib/math.ts';
 import {
   FOCUS_GRACE_SEC,
   FOCUS_PAPER_SWITCH_PENALTY,
   FOCUS_PENALTY_PER_10S,
-  PENALTY_DEFER,
-  PENALTY_DELETE,
-  PENALTY_EARLY_SPAM,
-  PENALTY_UNDO,
   TRADE_COST,
-  calcUnitStats,
   computeStats,
   getBlockLiveSec,
-  getBlockXpDelta,
   getBreakRemainingSec,
-  getLevelModifiers,
-  getMinCompleteSec,
   isPaperBlock,
 } from './lib/xp.ts';
+import {
+  curriculum,
+  focus,
+  planning,
+  practice,
+  profile,
+  progress,
+} from './commands/index.ts';
 import {
   bootstrapWorkspace,
   clearLocalAutosaveBackup,
@@ -132,17 +122,18 @@ import { DictionaryMenuBarApplet, VoiceInputMenuBarApplet } from './components/M
 import { Dock, DockIcon } from './components/magicui.tsx';
 import { ClickSpark } from './components/reactbits.tsx';
 import { CursorOverlay } from './components/CursorOverlay.tsx';
-import { useWakeful } from './lib/useWakeful.ts';
-import { useBodyDoubling } from './lib/useBodyDoubling.ts';
-import { useParakeetVoice } from './lib/parakeetVoiceEngine.ts';
+import { useWakeful } from './hooks/useWakeful.ts';
+import { useBodyDoubling } from './hooks/useBodyDoubling.ts';
+import { useParakeetVoice } from './hooks/useParakeetVoice.ts';
 import {
   appendAuditChainEntry,
   buildIcsCalendar,
   pushEventLog,
   signAuditEntry,
 } from './lib/trustAndGraph.ts';
-import { getToolPlugin, getVisibleToolPlugins, resolveEnabledToolIds } from './tools/index.ts';
-import { I18nContext, translateWith, type I18nKey, type Language, type TranslationVars } from './lib/i18n.ts';
+import { getDefaultEnabledToolIds, getToolPlugin, getVisibleToolPlugins, resolveEnabledToolIds } from './tools/index.ts';
+import { I18nContext } from './hooks/useI18n.ts';
+import { translateWith, type I18nKey, type Language, type TranslationVars } from './lib/i18n.ts';
 
 type TabKey = 'planner' | 'syllabus' | 'progress' | 'tools';
 
@@ -493,9 +484,7 @@ export default function App() {
 
   const handleToggleExperimentalFeatures = useCallback(
     (enabled: boolean) => {
-      mutateDb((draft) => {
-        draft.experimentalFeaturesEnabled = enabled;
-      });
+      mutateDb((draft) => profile.setExperimentalFeatures(draft, { enabled }));
       showToast(
         enabled
           ? lang === 'si'
@@ -513,9 +502,7 @@ export default function App() {
     () => ({
       lang,
       setLang: (next: Language) => {
-        mutateDb((draft) => {
-          draft.language = next;
-        });
+        mutateDb((draft) => profile.setLanguage(draft, { language: next }));
       },
       t,
     }),
@@ -553,34 +540,12 @@ export default function App() {
 
   const handleQuickAddStudyBlock = useCallback(
     (title: string, durMin = 20) => {
-      mutateDb((draft, p) => {
-        const targetDate = selectedDateRef.current || getTodayKey();
-        const isTodayTarget = targetDate === getTodayKey();
-        const d = ensureDayRecord(draft, targetDate, p);
-        const list = d[d.track] || [];
-        const start = isTodayTarget ? getNowMinutes(targetDate) : 360;
-        const minOrder = list.reduce(
-          (mn, item) => (typeof item.order === 'number' ? Math.min(mn, item.order) : mn),
-          0
-        );
-        list.push({
-          id: `${targetDate}${d.track[0]}q_${Date.now().toString(36)}`,
-          start,
-          end: start + durMin,
-          orig: [start, start + durMin],
-          ideal: durMin,
-          cat: 'special_study',
-          unit: null,
-          stage: null,
-          order: isTodayTarget ? minOrder - 1 : undefined,
-          floorMin: isTodayTarget ? start : undefined,
-          status: 'pending',
-          elapsedSec: 0,
-          custom: true,
-          title: title.slice(0, 120),
-        });
-        packDaySchedule(targetDate, draft, p, { pullFromNow: isTodayTarget });
-      });
+      const targetDate = selectedDateRef.current || getTodayKey();
+      const isTodayTarget = targetDate === getTodayKey();
+      const nowMin = isTodayTarget ? getNowMinutes(targetDate) : 360;
+      mutateDb((draft, p) =>
+        planning.quickAddStudyBlock(draft, p, { targetDate, isTodayTarget, nowMin, title, durMin })
+      );
       showToast(
         lang === 'si'
           ? `"${title.slice(0, 40)}" සැලසුම් කළා (මි ${durMin}).`
@@ -593,15 +558,8 @@ export default function App() {
   const handleOpenTool = useCallback(
     (toolId: string) => {
       const plugin = getToolPlugin(toolId);
-      mutateDb((draft) => {
-        if (plugin?.experimental && !draft.experimentalFeaturesEnabled) {
-          draft.experimentalFeaturesEnabled = true;
-        }
-        const rawCur = Array.isArray(draft.enabledTools) ? draft.enabledTools : resolveEnabledToolIds(draft);
-        if (!rawCur.includes(toolId)) {
-          draft.enabledTools = [...rawCur, toolId];
-        }
-      });
+      const toolArgs = { toolIds: [toolId], defaultToolIds: getDefaultEnabledToolIds(), enableExperimental: Boolean(plugin?.experimental) };
+      mutateDb((draft) => profile.enableTools(draft, toolArgs));
       setRequestedToolId(toolId);
       setTab('tools');
     },
@@ -611,9 +569,7 @@ export default function App() {
   const [requestedDictionaryWord, setRequestedDictionaryWord] = useState<string | null>(null);
   const handleParakeetConfigChange = useCallback(
     (nextCfg: NonNullable<WorklogDB['parakeetVoiceConfig']>) => {
-      mutateDb((draft) => {
-        draft.parakeetVoiceConfig = nextCfg;
-      });
+      mutateDb((draft) => profile.setParakeetVoiceConfig(draft, { config: nextCfg }));
     },
     [mutateDb]
   );
@@ -637,11 +593,8 @@ export default function App() {
     (presetId: SessionPresetId) => {
       const def = SESSION_PRESETS.find((p) => p.id === presetId);
       if (def && def.enablesTools.length > 0) {
-        mutateDb((draft) => {
-          const cur = resolveEnabledToolIds(draft);
-          const next = Array.from(new Set([...cur, ...def.enablesTools]));
-          draft.enabledTools = next;
-        });
+        const presetToolArgs = { toolIds: def.enablesTools, defaultToolIds: getDefaultEnabledToolIds() };
+        mutateDb((draft) => profile.enableTools(draft, presetToolArgs));
       }
       const msg = runSessionPreset(presetId, audioTools, wakeful, lang);
       if (def?.preferredToolId) {
@@ -710,9 +663,7 @@ export default function App() {
   const handleToggleGlobalMute = useCallback(() => {
     const nextMuted = !Boolean(dbRef.current?.soundMuted);
     applyGlobalMuteState(nextMuted);
-    mutateDb((draft) => {
-      draft.soundMuted = nextMuted;
-    });
+    mutateDb((draft) => profile.setSoundMuted(draft, { muted: nextMuted }));
     showToast(
       nextMuted
         ? lang === 'si'
@@ -730,11 +681,7 @@ export default function App() {
       if (!target || target.undone) return;
       audioTools.setAllLayers(target.prevSnapshot.layers);
       audioTools.setBinauralPreset(target.prevSnapshot.binauralPreset);
-      mutateDb((draft) => {
-        draft.autoPilotLog = (draft.autoPilotLog || []).map((d) =>
-          d.id === decisionId ? { ...d, undone: true } : d
-        );
-      });
+      mutateDb((draft) => focus.undoAutoPilotDecision(draft, { decisionId }));
       showToast(
         lang === 'si'
           ? `ස්වයං-පාලක ක්‍රියාව ආපසු හැරවූවා: ${target.actionTitle}`
@@ -757,18 +704,8 @@ export default function App() {
       };
       audioTools.setAllLayers({ rain: 35, cafe: 0, fan: 15, fireplace: 0 });
       audioTools.setBinauralPreset('deep_work');
-      mutateDb((draft) => {
-        draft.autoPilotLog = [
-          ...(draft.autoPilotLog || []).slice(-29),
-          {
-            id: `ap_${now.toString(36)}`,
-            ts: now,
-            actionTitle: 'Enabled Rain + 40Hz Deep Work',
-            reason: `Alertness/Focus dipping (${cognitiveState.confidenceReason})`,
-            prevSnapshot,
-          },
-        ];
-      });
+      const dipDecision = { ts: now, actionTitle: 'Enabled Rain + 40Hz Deep Work', reason: `Alertness/Focus dipping (${cognitiveState.confidenceReason})`, prevSnapshot };
+      mutateDb((draft) => focus.logAutoPilotDecision(draft, dipDecision));
       showToast(
         lang === 'si'
           ? 'ස්වයං-පාලකය: අවධානය අඩු වෙමින් පවතී — වැසි හඬ + ගැඹුරු අවධාන තරංග සක්‍රීය කළා.'
@@ -783,20 +720,9 @@ export default function App() {
       if (audioTools.hasAmbientPlaying) {
         audioTools.setBinauralPreset('wind_down');
       }
-      mutateDb((draft) => {
-        draft.autoPilotLog = [
-          ...(draft.autoPilotLog || []).slice(-29),
-          {
-            id: `ap_${now.toString(36)}`,
-            ts: now,
-            actionTitle: audioTools.hasAmbientPlaying
-              ? 'Switched to Wind-Down Audio + Break Prompt'
-              : 'High Load Break Prompt',
-            reason: `High cognitive load (${cognitiveState.cognitiveLoadPct}%)`,
-            prevSnapshot,
-          },
-        ];
-      });
+      const overloadTitle = audioTools.hasAmbientPlaying ? 'Switched to Wind-Down Audio + Break Prompt' : 'High Load Break Prompt';
+      const overloadDecision = { ts: now, actionTitle: overloadTitle, reason: `High cognitive load (${cognitiveState.cognitiveLoadPct}%)`, prevSnapshot };
+      mutateDb((draft) => focus.logAutoPilotDecision(draft, overloadDecision));
       showToast(
         lang === 'si'
           ? 'ස්වයං-පාලකය: මානසික බර ඉහළයි — මිනිත්තු 10 ක විවේකයක් හෝ සිහිකැඳවීම් සැසියක් ගන්න.'
@@ -953,60 +879,59 @@ export default function App() {
 
   const handleApplyWizardActions = (actions: PlannerAction[]) => {
     if (!db || !plan || actions.length === 0) return;
-    let nextFocusDate: string | undefined;
-    let appliedSummary: string[] = [];
-    let appliedNotes: string[] = [];
-    let appliedCount = 0;
+    let res: ReturnType<typeof planning.applyWizardActions> | null = null;
     mutateDb((draft, p) => {
-      const res = applyPlannerActions(actions, selectedDate, draft, p, lang);
-      nextFocusDate = res.focusDate;
-      appliedSummary = res.summary;
-      appliedNotes = res.notes;
-      appliedCount = res.appliedCount;
+      res = planning.applyWizardActions(draft, p, { actions, selectedDate, lang });
     });
     syncedCampTrackKeysRef.current.clear();
     const todayKey = getTodayKey();
+    const applied = res as ReturnType<typeof planning.applyWizardActions> | null;
     if (
-      nextFocusDate &&
-      nextFocusDate !== selectedDate &&
-      (nextFocusDate === todayKey || selectedDate < todayKey)
+      applied?.focusDate &&
+      applied.focusDate !== selectedDate &&
+      (applied.focusDate === todayKey || selectedDate < todayKey)
     ) {
-      setSelectedDate(nextFocusDate);
+      setSelectedDate(applied.focusDate);
     }
-    if (appliedCount > 0 && appliedSummary.length > 0) {
-      showToast(appliedSummary.join(' '));
-    } else if (appliedNotes.length > 0) {
-      showToast(appliedNotes.join(' '));
+    if (applied && applied.appliedCount > 0 && applied.summary.length > 0) {
+      showToast(applied.summary.join(' '));
+    } else if (applied && applied.notes.length > 0) {
+      showToast(applied.notes.join(' '));
     }
   };
 
   const handleReorderToSlot = (blockId: string, targetFullIndex: number) => {
     if (!db || !plan) return;
+    let moveRes: ReturnType<typeof planning.reorderToSlot> | null = null;
     mutateDb((draft, p) => {
-      const res = reorderBlockToSlot(selectedDate, blockId, targetFullIndex, draft, p);
-      if (res.moved && res.title) {
-        showToast(
-          lang === 'si'
-            ? `"${res.title}" ගෙන ගියා${res.newStart !== undefined ? ` (${formatMin12(res.newStart, lang)})` : ''}.`
-            : `Moved "${res.title}"${res.newStart !== undefined ? ` to ${formatMin12(res.newStart, lang)}` : ''}.`
-        );
-      }
+      moveRes = planning.reorderToSlot(draft, p, { selectedDate, blockId, targetFullIndex });
     });
+    const moved = moveRes as ReturnType<typeof planning.reorderToSlot> | null;
+    if (moved?.moved && moved.title) {
+      showToast(
+        lang === 'si'
+          ? `"${moved.title}" ගෙන ගියා${moved.newStart !== undefined ? ` (${formatMin12(moved.newStart, lang)})` : ''}.`
+          : `Moved "${moved.title}"${moved.newStart !== undefined ? ` to ${formatMin12(moved.newStart, lang)}` : ''}.`
+      );
+    }
   };
 
   const handleBuildExamPrep = (req: ExamPrepRequest) => {
-    let nextFocusDate: string | undefined;
+    let prepRes: ReturnType<typeof planning.buildExamPrep> | null = null;
     mutateDb((draft, p) => {
-      const res = buildExamPrepCampaign(req, draft, p);
-      nextFocusDate = res.campaign.startDate;
+      prepRes = planning.buildExamPrep(draft, p, { req });
+    });
+    const built = prepRes as ReturnType<typeof planning.buildExamPrep> | null;
+    if (built) {
       showToast(
         lang === 'si'
-          ? `${res.label} පෙරහුරු සැලසුම සෑදුවා (සිද්ධාන්ත ${res.theoryScheduled} + ප්‍රශ්න පත්‍ර ${res.papersScheduled} · දින ${res.daysUpdated}).`
-          : `Built ${res.label} prep plan (${res.theoryScheduled} theory + ${res.papersScheduled} papers over ${res.daysUpdated}d).`
+          ? `${built.label} පෙරහුරු සැලසුම සෑදුවා (සිද්ධාන්ත ${built.theoryScheduled} + ප්‍රශ්න පත්‍ර ${built.papersScheduled} · දින ${built.daysUpdated}).`
+          : `Built ${built.label} prep plan (${built.theoryScheduled} theory + ${built.papersScheduled} papers over ${built.daysUpdated}d).`
       );
-    });
+    }
     syncedCampTrackKeysRef.current.clear();
     const todayKey = getTodayKey();
+    const nextFocusDate = built?.campaign.startDate;
     if (
       nextFocusDate &&
       nextFocusDate !== selectedDate &&
@@ -1218,19 +1143,20 @@ export default function App() {
 
   const handleBlockAction = (
     id: string,
-    action: 'start' | 'pause' | 'done' | 'miss' | 'undo' | 'unlock' | 'delete' | 'rollover_one' | 'trim_runaway'
+    action: planning.BlockActionType
   ): boolean => {
     if (!db || !plan) return false;
     const isToday = selectedDate === getTodayKey();
     const nowMin = getNowMinutes(selectedDate);
 
-    const isPenaltyFree = (cat: CategoryId) => cat === 'adaptive_buffer' || cat === 'free_time';
-    const isNoPaywall = (cat: CategoryId) => isPenaltyFree(cat) || cat === 'hobby';
-
     if (action === 'unlock') {
       const targetDay = db.days[selectedDate];
       const targetBlk = (targetDay?.[targetDay.track] || []).find((x) => x.id === id);
-      const isFreeRestore = targetBlk ? isNoPaywall(targetBlk.cat) : false;
+      const isFreeRestore = targetBlk
+        ? targetBlk.cat === 'adaptive_buffer' ||
+          targetBlk.cat === 'free_time' ||
+          targetBlk.cat === 'hobby'
+        : false;
       const stats = computeStats(db, plan);
       if (!isFreeRestore && stats.xp < TRADE_COST) {
         showToast(
@@ -1240,27 +1166,9 @@ export default function App() {
         );
         return false;
       }
-      mutateDb((draft, p) => {
-        const day = ensureDayRecord(draft, selectedDate, p);
-        const b = (day[day.track] || []).find((x) => x.id === id);
-        if (!b) return;
-        if (!isNoPaywall(b.cat)) {
-          draft.xpSpent = (draft.xpSpent || 0) + TRADE_COST;
-        }
-        b.status = (b.elapsedSec || 0) > 0 ? 'paused' : 'pending';
-        b.traded = true;
-        delete b.skippedAt;
-        delete b.expired;
-        delete b.undoneAt;
-        delete b.needsTrade;
-        delete b.reason;
-        if (isToday) {
-          const dur = b.ideal || Math.max(15, b.end - b.start);
-          b.start = nowMin;
-          b.end = nowMin + dur;
-          packDaySchedule(selectedDate, draft, p, { pullFromNow: true });
-        }
-      });
+      mutateDb((draft, p) =>
+        planning.unlockBlock(draft, p, { selectedDate, blockId: id, isToday, nowMin })
+      );
       showToast(
         isFreeRestore
           ? lang === 'si'
@@ -1273,364 +1181,112 @@ export default function App() {
       return true;
     }
 
-    let actionSuccess = true;
-    mutateDb((draft, p) => {
-      let targetDayKey = selectedDate;
-      let day = ensureDayRecord(draft, selectedDate, p);
-      let list = day[day.track] || [];
-      let idx = list.findIndex((b) => b.id === id);
-      if (idx < 0) {
-        for (const [dk, dRec] of Object.entries(draft.days || {})) {
-          const activeList = dRec[dRec.track || 'home'] || [];
-          const foundIdx = activeList.findIndex((b) => b.id === id);
-          if (foundIdx >= 0) {
-            targetDayKey = dk;
-            day = dRec;
-            list = activeList;
-            idx = foundIdx;
-            break;
-          }
-          for (const tr of ['home', 'class'] as const) {
-            const trList = dRec[tr] || [];
-            const trIdx = trList.findIndex((b) => b.id === id);
-            if (trIdx >= 0) {
-              targetDayKey = dk;
-              day = dRec;
-              list = trList;
-              idx = trIdx;
-              break;
-            }
-          }
-          if (idx >= 0) break;
-        }
-      }
-      if (idx < 0) {
-        actionSuccess = false;
-        return;
-      }
-      const b = list[idx];
-      const targetIsToday = targetDayKey === getTodayKey();
-      const targetNowMin = getNowMinutes(targetDayKey);
-      const currentLevelMods = getLevelModifiers(computeStats(draft, p).level);
+    let outcome: planning.PerformBlockActionOutcome = { ok: false };
+    mutateDb((draft, p) => { outcome = planning.performBlockAction(draft, p, { selectedDate, blockId: id, action }); });
 
-      const stopRunning = (item: typeof b) => {
-        if (item.status === 'running') {
-          item.elapsedSec = getBlockLiveSec(item);
-          delete item.lastStartedAt;
-        }
-      };
+    if (outcome.sound === 'start') playStartTone();
+    else if (outcome.sound === 'complete') playCompleteTone();
+    else if (outcome.sound === 'error') playErrorTone();
 
-      const recordPenalty = (reason: string, baseAmount: number): number => {
-        if (baseAmount <= 0) return 0;
-        const scaled = Math.round(baseAmount * currentLevelMods.penaltyMult);
-        draft.xpPenalty = (draft.xpPenalty || 0) + scaled;
-        draft.antiCheatLog = [
-          ...(draft.antiCheatLog || []).slice(-49),
-          { at: Date.now(), reason, xpDelta: -scaled },
-        ];
-        return scaled;
-      };
-
-      if (action === 'delete') {
-        if (isImmutableClass(b)) {
-          actionSuccess = false;
-          return;
-        }
-        list.splice(idx, 1);
-        if (!isPenaltyFree(b.cat)) {
-          const charged = recordPenalty(`Removed block "${b.title}"`, PENALTY_DELETE);
-          playErrorTone();
-          showToast(
-            lang === 'si'
-              ? `සැසිය ඉවත් කළා (දඩය -${charged}).`
-              : `Block removed (-${charged} XP penalty).`
-          );
-        } else {
-          showToast(
-            lang === 'si'
-              ? b.cat === 'free_time'
-                ? 'නිදහස් කාලය ඉවත් කළා.'
-                : 'විවේක සැසිය ඉවත් කළා.'
-              : b.cat === 'free_time'
-                ? 'Removed free-time block.'
-                : 'Removed break block.'
-          );
-        }
-        if (targetIsToday) packDaySchedule(targetDayKey, draft, p);
-      } else if (action === 'rollover_one') {
-        if (isImmutableClass(b)) {
-          actionSuccess = false;
-          return;
-        }
-        const moved = rolloverBlocksToTomorrow(draft, targetDayKey, p, [id]);
-        if (moved > 0) {
-          if (!isNoPaywall(b.cat)) {
-            const charged = recordPenalty(`Deferred "${b.title}" to tomorrow`, PENALTY_DEFER);
-            showToast(
-              lang === 'si'
-                ? `සැසිය හෙටට ගෙන ගියා (ගාස්තුව -${charged}).`
-                : `Moved block to tomorrow (-${charged} XP fee).`
-            );
-          } else {
-            showToast(lang === 'si' ? 'සැසිය හෙටට ගෙන ගියා.' : 'Moved block to tomorrow.');
-          }
-        }
-      } else if (action === 'trim_runaway') {
-        const safeSec = (b.ideal || Math.max(15, b.end - b.start)) * 60;
-        b.elapsedSec = safeSec;
-        if (b.status === 'running') b.lastStartedAt = Date.now();
+    const tInfo = outcome.toast;
+    if (tInfo) {
+      if (tInfo.kind === 'deleted_penalized') {
         showToast(
           lang === 'si'
-            ? `කාල ගණකය මිනිත්තු ${Math.round(safeSec / 60)} කට සීමා කළා.`
-            : `Capped timer to ${Math.round(safeSec / 60)}m.`
+            ? `සැසිය ඉවත් කළා (දඩය -${tInfo.charged}).`
+            : `Block removed (-${tInfo.charged} XP penalty).`
         );
-      } else if (action === 'start') {
-        if (b.status === 'missed') {
-          actionSuccess = false;
-          return;
-        }
-        const isStartingWorkBlock = b.cat !== 'adaptive_buffer';
-        // Pause any other running block across DB and cleanly close active breaks when starting work
-        for (const dRec of Object.values(draft.days)) {
-          for (const item of [...(dRec.class || []), ...(dRec.home || [])]) {
-            if (isStartingWorkBlock && item.id !== b.id) {
-              delete item.brk;
-              delete item.brkStartAt;
-              delete item.brkEndAt;
-            }
-            if (item.id !== b.id && item.status === 'running') {
-              item.elapsedSec = getBlockLiveSec(item);
-              delete item.lastStartedAt;
-              if (item.cat === 'adaptive_buffer') {
-                item.loggedMin = Math.max(1, Math.round(item.elapsedSec / 60));
-                item.status = 'completed';
-                item.completedAt = new Date().toISOString();
-              } else {
-                item.status = 'paused';
-              }
-            } else if (
-              isStartingWorkBlock &&
-              item.id !== b.id &&
-              item.cat === 'adaptive_buffer' &&
-              item.status === 'paused'
-            ) {
-              item.loggedMin = Math.max(1, Math.round((item.elapsedSec || 0) / 60));
-              item.status = 'completed';
-              item.completedAt = new Date().toISOString();
-            }
-          }
-        }
-        if (
-          targetIsToday &&
-          !isImmutableClass(b) &&
-          (b.status === 'unscheduled' ||
-            (b.elapsedSec || 0) === 0 ||
-            b.end <= targetNowMin ||
-            b.start > targetNowMin)
-        ) {
-          const fullDur = Math.max(15, b.ideal || b.end - b.start);
-          const remDur =
-            (b.elapsedSec || 0) > 0
-              ? Math.max(15, fullDur - Math.floor((b.elapsedSec || 0) / 60))
-              : fullDur;
-          b.was = b.was || [b.start, b.end];
-          b.start = targetNowMin;
-          b.end = targetNowMin + remDur;
-          delete b.reason;
-        }
-        if (!b.startedAtMs) {
-          b.startedAtMs = Date.now();
-          if (targetIsToday && !isImmutableClass(b)) {
-            b.startLatencyMin = clamp(targetNowMin - b.start, -30, 240);
-          }
-        }
-        b.status = 'running';
-        b.lastStartedAt = Date.now();
-        if (targetIsToday) packDaySchedule(targetDayKey, draft, p);
-        playStartTone();
-        showToast(lang === 'si' ? `ඇරඹුණි: ${b.title}` : `Started: ${b.title}`);
-      } else if (action === 'pause') {
-        stopRunning(b);
-        b.status = 'paused';
+      } else if (tInfo.kind === 'deleted_free') {
+        showToast(
+          lang === 'si'
+            ? tInfo.cat === 'free_time'
+              ? 'නිදහස් කාලය ඉවත් කළා.'
+              : 'විවේක සැසිය ඉවත් කළා.'
+            : tInfo.cat === 'free_time'
+              ? 'Removed free-time block.'
+              : 'Removed break block.'
+        );
+      } else if (tInfo.kind === 'rolled_over_penalized') {
+        showToast(
+          lang === 'si'
+            ? `සැසිය හෙටට ගෙන ගියා (ගාස්තුව -${tInfo.charged}).`
+            : `Moved block to tomorrow (-${tInfo.charged} XP fee).`
+        );
+      } else if (tInfo.kind === 'rolled_over_free') {
+        showToast(lang === 'si' ? 'සැසිය හෙටට ගෙන ගියා.' : 'Moved block to tomorrow.');
+      } else if (tInfo.kind === 'trimmed') {
+        showToast(
+          lang === 'si'
+            ? `කාල ගණකය මිනිත්තු ${tInfo.cappedMin} කට සීමා කළා.`
+            : `Capped timer to ${tInfo.cappedMin}m.`
+        );
+      } else if (tInfo.kind === 'started') {
+        showToast(lang === 'si' ? `ඇරඹුණි: ${tInfo.title}` : `Started: ${tInfo.title}`);
+      } else if (tInfo.kind === 'paused') {
         showToast(lang === 'si' ? 'කාල ගණකය විරාම කළා.' : 'Timer paused.');
-      } else if (action === 'done') {
-        const liveSec = getBlockLiveSec(b);
-        const minReqSec = getMinCompleteSec(b);
-        if (liveSec < minReqSec) {
-          actionSuccess = false;
-          const charged = recordPenalty(
-            `Spam/early Done on "${b.title}" (${liveSec}s < ${minReqSec}s)`,
-            PENALTY_EARLY_SPAM
-          );
-          playErrorTone();
-          const reqMin = Math.ceil(minReqSec / 60);
-          const curMin = Math.floor(liveSec / 60);
-          const curRem = liveSec % 60;
-          showToast(
-            lang === 'si'
-              ? `කලින් අවසන් කිරීම අවහිර කළා (දඩය -${charged}): අවම මිනිත්තු ${reqMin} ක් අවශ්‍යයි (දැනට මිනි ${curMin} තත් ${curRem}).`
-              : `Blocked fake completion (-${charged} XP): timer needs ${reqMin}m+ logged (currently ${curMin}m ${curRem}s).`
-          );
-          return;
-        }
-        stopRunning(b);
-        const idealMin = b.ideal || Math.max(15, b.end - b.start);
-        // Credit strictly real logged timer minutes (never inflate 0s to full idealMin)
-        const maxSensibleMin = Math.max(idealMin * 2, 240);
-        const actualMin = b.cat === 'class_session' && liveSec < 60 ? idealMin : Math.max(1, Math.round(liveSec / 60));
-        b.loggedMin = Math.min(actualMin, maxSensibleMin);
-        b.elapsedSec = liveSec > 0 ? Math.min(liveSec, maxSensibleMin * 60) : 0;
-        b.status = 'completed';
-        b.completedAt = new Date().toISOString();
-        delete b.reason;
-        // Clear stale active breaks across both tracks on this day so recovery breaks never queue/stack
-        for (const item of [...(day.class || []), ...(day.home || [])]) {
-          if (item.id !== b.id) {
-            delete item.brk;
-            delete item.brkStartAt;
-            delete item.brkEndAt;
-            if (item.cat === 'adaptive_buffer' && item.status === 'running') {
-              item.elapsedSec = getBlockLiveSec(item);
-              item.loggedMin = Math.max(1, Math.round(item.elapsedSec / 60));
-              item.status = 'completed';
-              item.completedAt = new Date().toISOString();
-              delete item.lastStartedAt;
-            }
-          }
-        }
-        delete b.brk;
-        delete b.brkStartAt;
-        delete b.brkEndAt;
-        if (b.cat === 'adaptive_buffer') {
-          if (targetIsToday) packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-          playCompleteTone();
-          showToast(
-            lang === 'si'
-              ? 'සක්‍රීය විවේකය අවසන් — ඊළඟ අධ්‍යයන සැසියට සූදානම්.'
-              : 'Active break ended — ready for your next study block.'
-          );
-          return;
-        }
-        if (b.cat === 'free_time') {
-          if (targetIsToday) packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-          playCompleteTone();
-          showToast(lang === 'si' ? 'නිදහස් කාලය සම්පූර්ණයි.' : 'Free time completed.');
-          return;
-        }
-        if (targetIsToday && !isImmutableClass(b) && b.end > targetNowMin) {
-          b.end = Math.max(b.start + 5, targetNowMin);
-        }
-        if (b.unit && /_theory$/.test(b.cat)) {
-          draft.theoryUnits[b.unit] = true;
-        }
-        const xpEarned = Math.round(getBlockXpDelta(b) * currentLevelMods.xpGainMult);
-        if (targetIsToday && !isImmutableClass(b) && b.cat !== 'hobby') {
-          const brkLen = getEffectiveBreakMin(day, draft, p) + (b.loggedMin >= 60 ? 5 : 0);
-          const brkStartMs = Date.now();
-          b.brk = [targetNowMin, targetNowMin + brkLen];
-          b.brkStartAt = brkStartMs;
-          b.brkEndAt = brkStartMs + brkLen * 60_000;
-          packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-        } else if (targetIsToday) {
-          packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-        }
-        draft.auditChain = appendAuditChainEntry(
-          draft.auditChain,
-          'block_done',
-          `${b.title} (${b.loggedMin}m)`
-        );
-        const pendingEntry = draft.auditChain[draft.auditChain.length - 1];
-        if (pendingEntry) {
-          void signAuditEntry(pendingEntry).then((signed) => {
-            if (!signed.sig) return;
-            mutateDb((d2) => {
-              d2.auditChain = (d2.auditChain || []).map((e) =>
-                e.idx === signed.idx && e.ts === signed.ts && e.hash === signed.hash ? signed : e
-              );
-            });
-          });
-        }
-        playCompleteTone();
+      } else if (tInfo.kind === 'blocked_early') {
         showToast(
           lang === 'si'
-            ? `සම්පූර්ණයි (සැබෑ කාලය මිනි ${b.loggedMin}) · +${xpEarned} ලකුණු`
-            : `Completed (${b.loggedMin}m real time) · +${xpEarned} XP`
+            ? `කලින් අවසන් කිරීම අවහිර කළා (දඩය -${tInfo.charged}): අවම මිනිත්තු ${tInfo.reqMin} ක් අවශ්‍යයි (දැනට මිනි ${tInfo.curMin} තත් ${tInfo.curRem}).`
+            : `Blocked fake completion (-${tInfo.charged} XP): timer needs ${tInfo.reqMin}m+ logged (currently ${tInfo.curMin}m ${tInfo.curRem}s).`
         );
-      } else if (action === 'undo') {
-        stopRunning(b);
-        b.status = b.elapsedSec > 0 ? 'paused' : 'pending';
-        b.undoneAt = Date.now();
-        delete b.completedAt;
-        delete b.loggedMin;
-        delete b.brk;
-        delete b.brkStartAt;
-        delete b.brkEndAt;
-        if (!isPenaltyFree(b.cat)) {
-          const charged = recordPenalty(`Undid completed block "${b.title}"`, PENALTY_UNDO);
-          playErrorTone();
-          showToast(
-            lang === 'si'
-              ? `සැසිය ආපසු හැරවූවා (දඩය -${charged}).`
-              : `Reverted block to pending (-${charged} XP penalty).`
-          );
-        } else {
-          showToast(
-            lang === 'si'
-              ? b.cat === 'free_time'
-                ? 'නිදහස් කාලය ආපසු හැරවූවා.'
-                : 'විවේක කාල ගණකය ආපසු හැරවූවා.'
-              : b.cat === 'free_time'
-                ? 'Reverted free-time block.'
-                : 'Reverted break timer.'
-          );
-        }
-        if (targetIsToday) packDaySchedule(targetDayKey, draft, p);
-      } else if (action === 'miss') {
-        stopRunning(b);
-        if (isPenaltyFree(b.cat)) {
-          b.status = 'completed';
-          b.loggedMin = Math.round(getBlockLiveSec(b) / 60);
-          b.completedAt = new Date().toISOString();
-          delete b.needsTrade;
-          delete b.brk;
-          delete b.brkStartAt;
-          delete b.brkEndAt;
-          delete b.reason;
-          if (targetIsToday) packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-          showToast(
-            lang === 'si'
-              ? b.cat === 'free_time'
-                ? 'නිදහස් කාලය මඟහැරියා (දඩ නැත).'
-                : 'විවේකය මඟහැරියා (දඩ හෝ අගුළු නැත).'
-              : b.cat === 'free_time'
-                ? 'Free time skipped (0 XP penalty).'
-                : 'Break skipped (no XP penalty or unlock lock).'
-          );
-          return;
-        }
-        if (b.cat === 'hobby') {
-          b.status = 'missed';
-          b.skippedAt = Date.now();
-          delete b.needsTrade;
-          delete b.reason;
-          if (targetIsToday) packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-          showToast(
-            lang === 'si'
-              ? 'විනෝදාංශය මඟහැරියා (දඩ හෝ අගුළු නැත).'
-              : 'Hobby skipped (0 XP penalty or lock).'
-          );
-          return;
-        }
-        b.status = 'missed';
-        b.skippedAt = Date.now();
-        b.needsTrade = true;
-        delete b.reason;
-        const pen = Math.round(Math.abs(getBlockXpDelta(b)) * currentLevelMods.penaltyMult);
-        if (targetIsToday) packDaySchedule(targetDayKey, draft, p, { pullFromNow: true });
-        playErrorTone();
+      } else if (tInfo.kind === 'completed_break') {
+        showToast(
+          lang === 'si'
+            ? 'සක්‍රීය විවේකය අවසන් — ඊළඟ අධ්‍යයන සැසියට සූදානම්.'
+            : 'Active break ended — ready for your next study block.'
+        );
+      } else if (tInfo.kind === 'completed_free') {
+        showToast(lang === 'si' ? 'නිදහස් කාලය සම්පූර්ණයි.' : 'Free time completed.');
+      } else if (tInfo.kind === 'completed_work') {
+        showToast(
+          lang === 'si'
+            ? `සම්පූර්ණයි (සැබෑ කාලය මිනි ${tInfo.loggedMin}) · +${tInfo.xpEarned} ලකුණු`
+            : `Completed (${tInfo.loggedMin}m real time) · +${tInfo.xpEarned} XP`
+        );
+      } else if (tInfo.kind === 'undone_penalized') {
+        showToast(
+          lang === 'si'
+            ? `සැසිය ආපසු හැරවූවා (දඩය -${tInfo.charged}).`
+            : `Reverted block to pending (-${tInfo.charged} XP penalty).`
+        );
+      } else if (tInfo.kind === 'undone_free') {
+        showToast(
+          lang === 'si'
+            ? tInfo.cat === 'free_time'
+              ? 'නිදහස් කාලය ආපසු හැරවූවා.'
+              : 'විවේක කාල ගණකය ආපසු හැරවූවා.'
+            : tInfo.cat === 'free_time'
+              ? 'Reverted free-time block.'
+              : 'Reverted break timer.'
+        );
+      } else if (tInfo.kind === 'missed_free') {
+        showToast(
+          lang === 'si'
+            ? tInfo.cat === 'free_time'
+              ? 'නිදහස් කාලය මඟහැරියා (දඩ නැත).'
+              : 'විවේකය මඟහැරියා (දඩ හෝ අගුළු නැත).'
+            : tInfo.cat === 'free_time'
+              ? 'Free time skipped (0 XP penalty).'
+              : 'Break skipped (no XP penalty or unlock lock).'
+        );
+      } else if (tInfo.kind === 'missed_hobby') {
+        showToast(
+          lang === 'si'
+            ? 'විනෝදාංශය මඟහැරියා (දඩ හෝ අගුළු නැත).'
+            : 'Hobby skipped (0 XP penalty or lock).'
+        );
       }
-    });
-    return actionSuccess;
+    }
+
+    if (outcome.pendingAuditEntry) {
+      void signAuditEntry(outcome.pendingAuditEntry).then((signed) => {
+        if (!signed.sig) return;
+        mutateDb((d2) => progress.applySignedAuditEntry(d2, { signed }));
+      });
+    }
+
+    return outcome.ok;
   };
 
   const handleStartPaperHubSession = useCallback(
@@ -1654,75 +1310,8 @@ export default function App() {
               ? 'chem_practice'
               : 'special_study';
 
-      mutateDb((draft, p) => {
-        const d = ensureDayRecord(draft, targetDate, p);
-        const list = d[d.track] || [];
-        // Pause any other running work block cleanly
-        for (const dRec of Object.values(draft.days)) {
-          for (const item of [...(dRec.class || []), ...(dRec.home || [])]) {
-            if (item.paperHubId !== payload.paperId) {
-              delete item.brk;
-              delete item.brkStartAt;
-              delete item.brkEndAt;
-            }
-            if (item.paperHubId !== payload.paperId && item.status === 'running') {
-              item.elapsedSec = getBlockLiveSec(item);
-              delete item.lastStartedAt;
-              if (item.cat === 'adaptive_buffer') {
-                item.loggedMin = Math.max(1, Math.round(item.elapsedSec / 60));
-                item.status = 'completed';
-                item.completedAt = new Date().toISOString();
-              } else {
-                item.status = 'paused';
-              }
-            }
-          }
-        }
-
-        const existing = list.find(
-          (b) => b.paperHubId === payload.paperId && b.status !== 'completed' && b.status !== 'missed'
-        );
-        const nowMin = isTodayTarget ? getNowMinutes(targetDate) : 360;
-        if (existing) {
-          existing.ideal = dur;
-          if (!existing.startedAtMs) existing.startedAtMs = Date.now();
-          if (isTodayTarget && (existing.elapsedSec || 0) === 0) {
-            existing.start = nowMin;
-            existing.end = nowMin + dur;
-          } else {
-            existing.end = Math.max(existing.start + 15, existing.start + dur);
-          }
-          existing.status = 'running';
-          existing.lastStartedAt = Date.now();
-        } else {
-          const minOrder = list.reduce(
-            (mn, item) => (typeof item.order === 'number' ? Math.min(mn, item.order) : mn),
-            0
-          );
-          list.push({
-            id: `${targetDate}${d.track[0]}ph_${Date.now().toString(36)}`,
-            start: nowMin,
-            end: nowMin + dur,
-            orig: [nowMin, nowMin + dur],
-            ideal: dur,
-            cat: mappedCat,
-            unit: null,
-            stage: null,
-            order: isTodayTarget ? minOrder - 1 : undefined,
-            floorMin: isTodayTarget ? nowMin : undefined,
-            status: 'running',
-            elapsedSec: 0,
-            startedAtMs: Date.now(),
-            lastStartedAt: Date.now(),
-            custom: true,
-            paperHubId: payload.paperId,
-            title: payload.title.slice(0, 120),
-          });
-        }
-        if (isTodayTarget) {
-          packDaySchedule(targetDate, draft, p, { pullFromNow: true });
-        }
-      });
+      const paperArgs = { targetDate, isTodayTarget, paperId: payload.paperId, title: payload.title, mappedCat, durationMin: dur };
+      mutateDb((draft, p) => planning.startPaperHubSession(draft, p, paperArgs));
 
       playStartTone();
       handleSetPaperHubGuardActive(true, payload.title);
@@ -1861,22 +1450,9 @@ export default function App() {
       const d = curDb.days[activeBreakDayKey];
       const anchor = (d?.[d.track] || []).find((x) => x.id === activeBreakId);
       if (!anchor || getBreakRemainingSec(anchor, Date.now(), activeBreakDayKey) > 0) return;
-      mutateDb((draft, p) => {
-        const dayRec = ensureDayRecord(draft, activeBreakDayKey, p);
-        const blk = (dayRec[dayRec.track] || []).find((x) => x.id === activeBreakId);
-        if (!blk) return;
-        delete blk.brk;
-        delete blk.brkStartAt;
-        delete blk.brkEndAt;
-        if (blk.cat === 'adaptive_buffer' && blk.status === 'running') {
-          blk.elapsedSec = getBlockLiveSec(blk);
-          blk.loggedMin = Math.max(1, Math.round(blk.elapsedSec / 60));
-          blk.status = 'completed';
-          blk.completedAt = new Date().toISOString();
-          delete blk.lastStartedAt;
-        }
-        packDaySchedule(activeBreakDayKey, draft, p, { pullFromNow: activeBreakDayKey === getTodayKey() });
-      });
+      mutateDb((draft, p) =>
+        planning.expireBreak(draft, p, { dayKey: activeBreakDayKey, blockId: activeBreakId })
+      );
       playCompleteTone();
       showToast(
         lang === 'si'
@@ -1953,19 +1529,8 @@ export default function App() {
       awaySinceRef.current = returningToTab ? null : Date.now() - FOCUS_GRACE_SEC * 1000;
 
       let appliedPenalty = rawPenalty;
-      mutateDb((draft, p) => {
-        const mods = getLevelModifiers(computeStats(draft, p).level);
-        appliedPenalty = Math.round(rawPenalty * mods.penaltyMult);
-        draft.xpPenalty = (draft.xpPenalty || 0) + appliedPenalty;
-        draft.antiCheatLog = [
-          ...(draft.antiCheatLog || []).slice(-49),
-          {
-            at: Date.now(),
-            reason: `Left tab/app during ${activeGuardLabel} (${awaySec}s · ${mods.penaltyMult}x Lv.${mods.level})`,
-            xpDelta: -appliedPenalty,
-          },
-        ];
-      });
+      const penaltyArgs = { rawPenalty, awaySec, activeGuardLabel };
+      mutateDb((draft, p) => { appliedPenalty = focus.recordTabSwitchPenalty(draft, p, penaltyArgs); });
       if (returningToTab) {
         playErrorTone();
         showToast(
@@ -2139,12 +1704,38 @@ export default function App() {
       : THEMES[lastDarkTheme]?.isDark
         ? lastDarkTheme
         : 'obsidian';
-    mutateDb((draft) => {
-      draft.appearance = {
-        ...resolveAppearance(draft.appearance),
-        themeId: nextTheme,
-      };
+    mutateDb((draft) => profile.setTheme(draft, { themeId: nextTheme }));
+  };
+
+  const handleTakeBreak = (min: number) => {
+    mutateDb((draft, p) => planning.takeBreak(draft, p, { date: getTodayKey(), minutes: min }));
+    playStartTone();
+    showToast(
+      lang === 'si'
+        ? `මිනිත්තු ${min} ක සක්‍රීය විවේක කාල ගණකය ඇරඹුණි.`
+        : `Started ${min}m active break countdown.`
+    );
+  };
+
+  const handlePackNow = () => {
+    let packed = 0;
+    mutateDb((draft, p) => {
+      packed = planning.packDay(draft, p, { date: selectedDate }).placed;
     });
+    showToast(
+      lang === 'si'
+        ? `හිස් වේලාවන්ට සැසි ${packed} ක් ඇසුරුවා.`
+        : `Packed ${packed} block${packed === 1 ? '' : 's'} into free slots.`
+    );
+  };
+
+  const handleUpdatePaperYears = (startYear: number, endYear: number) => {
+    mutateDb((draft) => curriculum.updatePaperYears(draft, { startYear, endYear }));
+    showToast(
+      lang === 'si'
+        ? `ප්‍රශ්න පත්‍ර වර්ෂ පරාසය ${startYear}–${endYear} ලෙස යාවත්කාලීන කළා.`
+        : `Updated past paper range to ${startYear}–${endYear}.`
+    );
   };
 
   return (
@@ -2229,6 +1820,7 @@ export default function App() {
                     <button
                       key={k}
                       type="button"
+                      data-testid={`nav-${k}`}
                       onClick={() => setTab(k)}
                       className={`relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap shrink-0 focus:outline-none ${
                         active
@@ -2280,15 +1872,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      let res = { completedCount: 0, missedCount: 0 };
                       mutateDb((draft, p) => {
-                        const res = endDayNow(todayKeyNow, draft, p);
-                        playErrorTone();
-                        showToast(
-                          lang === 'si'
-                            ? `දිනය අවසන් — ${res.completedCount} සම්පූර්ණයි, ${res.missedCount} මඟහැරුණු (විවෘත කිරීමට ${TRADE_COST.toLocaleString()}).`
-                            : `Day ended — ${res.completedCount} completed, ${res.missedCount} missed (${TRADE_COST.toLocaleString()} XP unlock).`
-                        );
+                        res = planning.endDay(draft, p, { date: todayKeyNow });
                       });
+                      playErrorTone();
+                      showToast(
+                        lang === 'si'
+                          ? `දිනය අවසන් — ${res.completedCount} සම්පූර්ණයි, ${res.missedCount} මඟහැරුණු (විවෘත කිරීමට ${TRADE_COST.toLocaleString()}).`
+                          : `Day ended — ${res.completedCount} completed, ${res.missedCount} missed (${TRADE_COST.toLocaleString()} XP unlock).`
+                      );
                       setConfirmEndDay(false);
                     }}
                     className="h-7 rounded-md bg-rose-600 px-2 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap shrink-0"
@@ -2348,14 +1941,7 @@ export default function App() {
                 onToggleSaveWord={(word) => {
                   const norm = word.trim().toLowerCase();
                   if (!norm) return;
-                  mutateDb((draft) => {
-                    const cur = Array.isArray(draft.dictionarySavedWords)
-                      ? draft.dictionarySavedWords
-                      : [];
-                    draft.dictionarySavedWords = cur.includes(norm)
-                      ? cur.filter((w) => w !== norm)
-                      : [norm, ...cur].slice(0, 200);
-                  });
+                  mutateDb((draft) => practice.toggleSavedDictionaryWord(draft, { word: norm }));
                 }}
                 onOpenDictionaryTool={(word) => handleOpenDictionaryWord(word)}
               />
@@ -2388,11 +1974,7 @@ export default function App() {
             {menuBarCfg.showLanguage && (
               <button
                 type="button"
-                onClick={() =>
-                  mutateDb((draft) => {
-                    draft.language = draft.language === 'si' ? 'en' : 'si';
-                  })
-                }
+                onClick={() => mutateDb((draft) => profile.toggleLanguage(draft))}
                 className="inline-flex h-7 items-center rounded-md px-2 font-mono text-xs font-medium text-slate-600 transition-colors hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white whitespace-nowrap shrink-0"
                 aria-label={t('settings.language')}
                 title={t('settings.language')}
@@ -2435,17 +2017,11 @@ export default function App() {
                 goalTitle={db.routineBlueprint?.goalTitle}
                 isDark={isCurrentDark}
                 soundMuted={Boolean(db.soundMuted)}
-                onToggleLanguage={() =>
-                  mutateDb((draft) => {
-                    draft.language = draft.language === 'si' ? 'en' : 'si';
-                  })
-                }
+                onToggleLanguage={() => mutateDb((draft) => profile.toggleLanguage(draft))}
                 onToggleTheme={toggleLightDark}
                 onToggleMute={handleToggleGlobalMute}
                 onUpdateProfile={(profilePatch) => {
-                  mutateDb((draft) => {
-                    draft.userProfile = profilePatch || undefined;
-                  });
+                  mutateDb((draft) => profile.updateUserProfile(draft, { profile: profilePatch }));
                   if (profilePatch?.displayName) {
                     bodyDoubling.setDefaultProfileName?.(profilePatch.displayName);
                   }
@@ -2462,6 +2038,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
+                data-testid="btn-settings"
                 onClick={() => setShowSettings(true)}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white shrink-0"
                 aria-label={t('nav.settings')}
@@ -2544,188 +2121,90 @@ export default function App() {
                   setSelectedDate(d);
                 }}
             onSetTrack={(track: TrackType) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                d.track = track;
-                ensureDayRecord(draft, selectedDate, p);
-                syncActiveCampaignToDayTrack(selectedDate, draft, p);
-                packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-              })
+              mutateDb((draft, p) => planning.setTrack(draft, p, { date: selectedDate, track }))
             }
             onSetIntensity={(mode: IntensityMode) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                d.intensity = mode;
-                delete d.breakMin;
-                if (selectedDate === getTodayKey()) {
-                  draft.intensity = mode;
-                  delete draft.breakMin;
-                }
-                if (mode === 'hard' && d.hardcoreHours) {
-                  adjustScheduleForHardcoreHours(selectedDate, d.hardcoreHours, draft, p);
-                } else {
-                  packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-                }
-              })
+              mutateDb((draft, p) => planning.setIntensity(draft, p, { date: selectedDate, mode }))
             }
-            onSetFocus={(focus: FocusMode) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                d.focus = focus;
-                if (selectedDate === getTodayKey()) {
-                  draft.focus = focus;
-                }
-                packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-              })
+            onSetFocus={(focusMode: FocusMode) =>
+              mutateDb((draft, p) => planning.setFocus(draft, p, { date: selectedDate, focus: focusMode }))
             }
             onSetBreakLen={(min: number) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                d.breakMin = min;
-                if (selectedDate === getTodayKey()) {
-                  draft.breakMin = min;
-                }
-                packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-              })
+              mutateDb((draft, p) => planning.setBreakLen(draft, p, { date: selectedDate, min }))
             }
             onSetHardcoreHours={(hrs: number) =>
-              mutateDb((draft, p) => {
-                adjustScheduleForHardcoreHours(selectedDate, hrs, draft, p);
-              })
+              mutateDb((draft, p) => planning.setHardcoreHours(draft, p, { date: selectedDate, hours: hrs }))
             }
-            onTakeBreak={(min: number) =>
+            onTakeBreak={handleTakeBreak}
+            onSkipBreak={(blockId: string) => {
+              mutateDb((draft, p) =>
+                planning.skipBreak(draft, p, { date: selectedDate, blockId })
+              );
+              showToast(
+                lang === 'si'
+                  ? 'විවේකය අවසන් — ඊළඟ සැසි ඉදිරියට ගෙන ආවා.'
+                  : 'Break ended — next blocks pulled forward.'
+              );
+            }}
+            onPackNow={handlePackNow}
+            onResetDayPlan={() => {
+              let futureCleared = 0;
               mutateDb((draft, p) => {
-                applyPlannerActions([{ do: 'break', minutes: min }], getTodayKey(), draft, p);
-                playStartTone();
-                showToast(
-                  lang === 'si'
-                    ? `මිනිත්තු ${min} ක සක්‍රීය විවේක කාල ගණකය ඇරඹුණි.`
-                    : `Started ${min}m active break countdown.`
-                );
-              })
-            }
-            onSkipBreak={(blockId: string) =>
+                futureCleared = planning.resetDayPlan(draft, p, { date: selectedDate }).futureCleared;
+              });
+              showToast(
+                futureCleared > 0
+                  ? lang === 'si'
+                    ? `${selectedDate} සහ ඉදිරි සැලසුම් දින ${futureCleared} ක් යළි සකසන ලදී.`
+                    : `Reset ${selectedDate} & ${futureCleared} future planned day(s) cleanly.`
+                  : lang === 'si'
+                    ? 'මුල් සැකිලි වේලාවන් ප්‍රතිසාධනය කළා.'
+                    : 'Restored original template times.'
+              );
+            }}
+            onRolloverOverflow={() => {
+              let moved = 0;
               mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                for (const item of [...(d.class || []), ...(d.home || [])]) {
-                  if (item.id === blockId || item.brk || item.brkEndAt) {
-                    delete item.brk;
-                    delete item.brkStartAt;
-                    delete item.brkEndAt;
-                  }
-                  if (item.cat === 'adaptive_buffer' && item.status === 'running') {
-                    item.elapsedSec = getBlockLiveSec(item);
-                    item.loggedMin = Math.max(1, Math.round(item.elapsedSec / 60));
-                    item.status = 'completed';
-                    item.completedAt = new Date().toISOString();
-                    delete item.lastStartedAt;
-                  }
-                }
-                packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-                showToast(
-                  lang === 'si'
-                    ? 'විවේකය අවසන් — ඊළඟ සැසි ඉදිරියට ගෙන ආවා.'
-                    : 'Break ended — next blocks pulled forward.'
-                );
-              })
-            }
-            onPackNow={() =>
-              mutateDb((draft, p) => {
-                const res = packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-                showToast(
-                  lang === 'si'
-                    ? `හිස් වේලාවන්ට සැසි ${res.placed} ක් ඇසුරුවා.`
-                    : `Packed ${res.placed} block${res.placed === 1 ? '' : 's'} into free slots.`
-                );
-              })
-            }
-            onResetDayPlan={() =>
-              mutateDb((draft, p) => {
-                const res = resetTimelineFromDate(draft, p, selectedDate, true);
-                showToast(
-                  res.futureCleared > 0
-                    ? lang === 'si'
-                      ? `${selectedDate} සහ ඉදිරි සැලසුම් දින ${res.futureCleared} ක් යළි සකසන ලදී.`
-                      : `Reset ${selectedDate} & ${res.futureCleared} future planned day(s) cleanly.`
-                    : lang === 'si'
-                      ? 'මුල් සැකිලි වේලාවන් ප්‍රතිසාධනය කළා.'
-                      : 'Restored original template times.'
-                );
-              })
-            }
-            onRolloverOverflow={() =>
-              mutateDb((draft, p) => {
-                const moved = rolloverBlocksToTomorrow(draft, selectedDate, p);
-                showToast(
-                  moved > 0
-                    ? lang === 'si'
-                      ? `අතිරික්ත සැසි ${moved} ක් හෙටට ගෙන ගියා.`
-                      : `Moved ${moved} overflow block${moved === 1 ? '' : 's'} to tomorrow.`
-                    : lang === 'si'
-                      ? 'ගෙන යාමට අතිරික්ත සැසි නොමැත.'
-                      : 'No overflow blocks to move.'
-                );
-              })
-            }
+                moved = planning.rolloverOverflow(draft, p, { date: selectedDate });
+              });
+              showToast(
+                moved > 0
+                  ? lang === 'si'
+                    ? `අතිරික්ත සැසි ${moved} ක් හෙටට ගෙන ගියා.`
+                    : `Moved ${moved} overflow block${moved === 1 ? '' : 's'} to tomorrow.`
+                  : lang === 'si'
+                    ? 'ගෙන යාමට අතිරික්ත සැසි නොමැත.'
+                    : 'No overflow blocks to move.'
+              );
+            }}
             onToggleSound={handleToggleGlobalMute}
             onBlockAction={handleBlockAction}
             onToggleUnitTheory={(unitId) =>
-              mutateDb((draft) => {
-                draft.theoryUnits[unitId] = !draft.theoryUnits[unitId];
-              })
+              mutateDb((draft) => curriculum.toggleTheoryUnit(draft, { unitId }))
             }
             onOpenUnitMarks={(unitId) => {
               const u = plan.units.find((x) => x.id === unitId);
               if (u) setMarksUnit(u);
             }}
             onUpdateDayLog={(patch) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                if (patch.questionsDone !== undefined) d.questionsDone = patch.questionsDone;
-                if (patch.extraFullPapers !== undefined) d.extraFullPapers = patch.extraFullPapers;
-                if (patch.notes !== undefined) d.notes = patch.notes;
-                if (patch.paperSections !== undefined) d.paperSections = patch.paperSections;
-              })
+              mutateDb((draft, p) => progress.updateDayLog(draft, p, { date: selectedDate, patch }))
             }
-            onSyncPaperSectionToUnit={(section, unitId, year, got, total) =>
-              mutateDb((draft) => {
-                draft.unitMarks ||= {};
-                draft.unitMarks[unitId] ||= {};
-                const prev = draft.unitMarks[unitId][year] || {
-                  mg: 0,
-                  mt: 0,
-                  sg: 0,
-                  st: 0,
-                  eg: 0,
-                  et: 0,
-                };
-                if (section === 'mcq') {
-                  prev.mg += got;
-                  prev.mt += total;
-                } else if (section === 'structured') {
-                  prev.sg += got;
-                  prev.st += total;
-                } else {
-                  prev.eg += got;
-                  prev.et += total;
-                }
-                draft.unitMarks[unitId][year] = prev;
-                draft.units[unitId] = calcUnitStats(draft, unitId).mastered;
-                const u = plan.units.find((x) => x.id === unitId);
-                playCompleteTone();
-                showToast(
-                  lang === 'si'
-                    ? `${u?.code || unitId} (${year}) සඳහා ලකුණු (${got}/${total}) සුරකින ලදී.`
-                    : `Saved ${section.toUpperCase()} marks (${got}/${total}) to ${u?.code || unitId} (${year}).`
-                );
-              })
-            }
-            onDeleteCampaign={(cid) =>
-              mutateDb((draft) => {
-                draft.examCampaigns = (draft.examCampaigns || []).filter((c) => c.id !== cid);
-                showToast(lang === 'si' ? 'විභාග වේග සැලසුම ඉවත් කළා.' : 'Cleared exam campaign badge.');
-              })
-            }
+            onSyncPaperSectionToUnit={(section, unitId, year, got, total) => {
+              mutateDb((draft) =>
+                curriculum.syncPaperSectionToUnit(draft, { section, unitId, year, got, total })
+              );
+              const u = plan.units.find((x) => x.id === unitId);
+              playCompleteTone();
+              showToast(
+                lang === 'si'
+                  ? `${u?.code || unitId} (${year}) සඳහා ලකුණු (${got}/${total}) සුරකින ලදී.`
+                  : `Saved ${section.toUpperCase()} marks (${got}/${total}) to ${u?.code || unitId} (${year}).`
+              );
+            }}
+            onDeleteCampaign={(cid) => {
+              mutateDb((draft) => planning.deleteCampaign(draft, { campaignId: cid }));
+              showToast(lang === 'si' ? 'විභාග වේග සැලසුම ඉවත් කළා.' : 'Cleared exam campaign badge.');
+            }}
             onOpenAddModal={() => setShowAddModal(true)}
             onOpenSetupModal={() => setShowAcademicSetup(true)}
             onOpenWizard={(flow = 'choose', query) =>
@@ -2734,23 +2213,7 @@ export default function App() {
             onExportIcs={handleExportIcs}
             onReorderToSlot={handleReorderToSlot}
             onSetSleepCutoff={(min) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                d.cutoff = min;
-                if (selectedDate === getTodayKey()) {
-                  draft.sleepCutoffMin = min;
-                }
-                if (getEffectiveIntensity(d, draft) === 'hard') {
-                  const newCap = getDayCapacityInfo(selectedDate, d, draft, p);
-                  const nextHc = Math.max(
-                    1,
-                    Math.min(newCap.maxFreeHours, d.hardcoreHours ?? draft.hardcoreHours ?? 8)
-                  );
-                  adjustScheduleForHardcoreHours(selectedDate, nextHc, draft, p);
-                } else {
-                  packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-                }
-              })
+              mutateDb((draft, p) => planning.setSleepCutoff(draft, p, { date: selectedDate, min }))
             }
           />
         )}
@@ -2760,35 +2223,13 @@ export default function App() {
             db={db}
             plan={plan}
             onToggleTheory={(unitId) =>
-              mutateDb((draft) => {
-                draft.theoryUnits[unitId] = !draft.theoryUnits[unitId];
-              })
+              mutateDb((draft) => curriculum.toggleTheoryUnit(draft, { unitId }))
             }
             onToggleLessonCheck={(unitId, level) =>
-              mutateDb((draft) => {
-                draft.lessonChecks ||= {};
-                const key = `${unitId}:${level}`;
-                draft.lessonChecks[key] = !draft.lessonChecks[key];
-              })
+              mutateDb((draft) => curriculum.toggleLessonCheck(draft, { unitId, level }))
             }
             onOpenMarksModal={(u) => setMarksUnit(u)}
-            onUpdatePaperYears={(startYear, endYear) =>
-              mutateDb((draft) => {
-                draft.routineBlueprint ||= createDefaultBlueprint({
-                  level: draft.academicProfile?.educationLevel || 'al',
-                  streamId: draft.academicProfile?.streamId,
-                  subjects: draft.academicProfile?.subjects,
-                  customSubjects: draft.academicProfile?.customSubjects,
-                });
-                draft.routineBlueprint.paperYearStart = startYear;
-                draft.routineBlueprint.paperYearEnd = endYear;
-                showToast(
-                  lang === 'si'
-                    ? `ප්‍රශ්න පත්‍ර වර්ෂ පරාසය ${startYear}–${endYear} ලෙස යාවත්කාලීන කළා.`
-                    : `Updated past paper range to ${startYear}–${endYear}.`
-                );
-              })
-            }
+            onUpdatePaperYears={handleUpdatePaperYears}
             onOpenSetupModal={() => setShowAcademicSetup(true)}
           />
         )}
@@ -2805,100 +2246,37 @@ export default function App() {
             onImportJson={async (imported) => {
               await handleImportSeparateFile('data', imported);
             }}
+            onImportError={(msg) => showToast(msg)}
             onResetSeed={handleResetSeed}
-            onAddPaperClass={(group: Omit<PaperClassGroup, 'id' | 'entries'>) =>
-              mutateDb((draft) => {
-                draft.paperClasses = [
-                  ...(draft.paperClasses || []),
-                  {
-                    ...group,
-                    id: `pc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-                    entries: [],
-                  },
-                ];
-                showToast(
-                  lang === 'si'
-                    ? `ප්‍රශ්න පත්‍ර පන්තිය එක් කළා: ${group.name}`
-                    : `Added paper class: ${group.name}`
-                );
-              })
-            }
-            onDeletePaperClass={(classId: string) =>
-              mutateDb((draft) => {
-                draft.paperClasses = (draft.paperClasses || []).filter((c) => c.id !== classId);
-                showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර පන්තිය ඉවත් කළා.' : 'Removed paper class.');
-              })
-            }
-            onAddPaperClassEntry={(classId: string, entry: Omit<PaperClassEntry, 'id'>) =>
-              mutateDb((draft) => {
-                draft.paperClasses = (draft.paperClasses || []).map((c) =>
-                  c.id === classId
-                    ? {
-                        ...c,
-                        entries: [
-                          {
-                            ...entry,
-                            id: `pce_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-                          },
-                          ...(c.entries || []),
-                        ],
-                      }
-                    : c
-                );
-                playCompleteTone();
-                showToast(
-                  lang === 'si'
-                    ? `${entry.paperName} සටහන් කළා (${entry.got}/${entry.total}).`
-                    : `Logged ${entry.paperName} (${entry.got}/${entry.total}).`
-                );
-              })
-            }
-            onDeletePaperClassEntry={(classId: string, entryId: string) =>
-              mutateDb((draft) => {
-                draft.paperClasses = (draft.paperClasses || []).map((c) =>
-                  c.id === classId
-                    ? { ...c, entries: (c.entries || []).filter((e) => e.id !== entryId) }
-                    : c
-                );
-                showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර සටහන ඉවත් කළා.' : 'Removed paper entry.');
-              })
-            }
+            onAddPaperClass={(group: Omit<PaperClassGroup, 'id' | 'entries'>) => {
+              mutateDb((draft) => progress.addPaperClass(draft, { group }));
+              showToast(
+                lang === 'si'
+                  ? `ප්‍රශ්න පත්‍ර පන්තිය එක් කළා: ${group.name}`
+                  : `Added paper class: ${group.name}`
+              );
+            }}
+            onDeletePaperClass={(classId: string) => {
+              mutateDb((draft) => progress.deletePaperClass(draft, { classId }));
+              showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර පන්තිය ඉවත් කළා.' : 'Removed paper class.');
+            }}
+            onAddPaperClassEntry={(classId: string, entry: Omit<PaperClassEntry, 'id'>) => {
+              mutateDb((draft) => progress.addPaperClassEntry(draft, { classId, entry }));
+              playCompleteTone();
+              showToast(
+                lang === 'si'
+                  ? `${entry.paperName} සටහන් කළා (${entry.got}/${entry.total}).`
+                  : `Logged ${entry.paperName} (${entry.got}/${entry.total}).`
+              );
+            }}
+            onDeletePaperClassEntry={(classId: string, entryId: string) => {
+              mutateDb((draft) => progress.deletePaperClassEntry(draft, { classId, entryId }));
+              showToast(lang === 'si' ? 'ප්‍රශ්න පත්‍ර සටහන ඉවත් කළා.' : 'Removed paper entry.');
+            }}
             onUpdateTermTest={(term: 1 | 2 | 3 | 4 | 5 | 6, patch: Partial<TermTestRecord>) =>
-              mutateDb((draft) => {
-                const list = [...(draft.termTests || [])];
-                const idx = list.findIndex((t) => t.term === term);
-                if (idx >= 0) {
-                  list[idx] = { ...list[idx], ...patch };
-                } else {
-                  const grade = term <= 3 ? 12 : 13;
-                  const subTerm = ((term - 1) % 3) + 1;
-                  list.push({
-                    term,
-                    label: `Grade ${grade} · Term ${subTerm}`,
-                    customSubjects: [],
-                    ...patch,
-                  });
-                }
-                draft.termTests = list.sort((a, b) => a.term - b.term);
-              })
+              mutateDb((draft) => progress.updateTermTest(draft, { term, patch }))
             }
-            onUpdatePaperYears={(startYear, endYear) =>
-              mutateDb((draft) => {
-                draft.routineBlueprint ||= createDefaultBlueprint({
-                  level: draft.academicProfile?.educationLevel || 'al',
-                  streamId: draft.academicProfile?.streamId,
-                  subjects: draft.academicProfile?.subjects,
-                  customSubjects: draft.academicProfile?.customSubjects,
-                });
-                draft.routineBlueprint.paperYearStart = startYear;
-                draft.routineBlueprint.paperYearEnd = endYear;
-                showToast(
-                  lang === 'si'
-                    ? `ප්‍රශ්න පත්‍ර වර්ෂ පරාසය ${startYear}–${endYear} ලෙස යාවත්කාලීන කළා.`
-                    : `Updated past paper range to ${startYear}–${endYear}.`
-                );
-              })
-            }
+            onUpdatePaperYears={handleUpdatePaperYears}
           />
         )}
 
@@ -2919,17 +2297,7 @@ export default function App() {
             mutateDb={mutateDb}
             showToast={showToast}
             onQuickAddStudyBlock={handleQuickAddStudyBlock}
-            onTakeBreak={(min) =>
-              mutateDb((draft, p) => {
-                applyPlannerActions([{ do: 'break', minutes: min }], getTodayKey(), draft, p);
-                playStartTone();
-                showToast(
-                  lang === 'si'
-                    ? `මිනිත්තු ${min} ක සක්‍රීය විවේක කාල ගණකය ඇරඹුණි.`
-                    : `Started ${min}m active break countdown.`
-                );
-              })
-            }
+            onTakeBreak={handleTakeBreak}
             onRunPreset={handleRunSessionPreset}
             onUndoAutoPilot={handleUndoAutoPilot}
             paperHubGuardActive={paperHubGuard.active}
@@ -3029,20 +2397,10 @@ export default function App() {
             onSaveWorkspaceNow={handleSaveWorkspaceNow}
             onImportSeparateFile={handleImportSeparateFile}
             onUpdateAppearance={(patch) =>
-              mutateDb((draft) => {
-                draft.appearance = {
-                  ...resolveAppearance(draft.appearance),
-                  ...patch,
-                };
-              })
+              mutateDb((draft) => profile.updateAppearance(draft, { patch }))
             }
             onResetAppearance={() => {
-              mutateDb((draft) => {
-                draft.appearance = {
-                  ...DEFAULT_APPEARANCE,
-                  videoPlaylist: draft.appearance?.videoPlaylist || [],
-                };
-              });
+              mutateDb((draft) => profile.resetAppearance(draft));
               showToast(
                 lang === 'si'
                   ? 'පෙනුම Tantra Nous මුල් සැකසුම් වෙත යළි සකසන ලදී.'
@@ -3052,43 +2410,16 @@ export default function App() {
             onResetLogs={handleResetLogs}
             onResetPlans={handleResetPlans}
             onResetSeed={handleResetSeed}
-            onUpdateWorkspaceDefaults={(patch) =>
-              mutateDb((draft, p) => {
-                const d = ensureDayRecord(draft, selectedDate, p);
-                if (patch.soundMuted !== undefined) {
-                  draft.soundMuted = patch.soundMuted;
-                  applyGlobalMuteState(Boolean(patch.soundMuted));
-                }
-                if (patch.intensity !== undefined) {
-                  d.intensity = draft.intensity = patch.intensity;
-                  delete d.breakMin;
-                  delete draft.breakMin;
-                }
-                if (patch.focus !== undefined) {
-                  d.focus = draft.focus = patch.focus;
-                }
-                if (patch.breakMin !== undefined) {
-                  d.breakMin = draft.breakMin = patch.breakMin;
-                }
-                if (patch.sleepCutoffMin !== undefined) {
-                  d.cutoff = draft.sleepCutoffMin = patch.sleepCutoffMin;
-                }
-                if (getEffectiveIntensity(d, draft) === 'hard') {
-                  const newCap = getDayCapacityInfo(selectedDate, d, draft, p);
-                  const nextHc = Math.max(
-                    1,
-                    Math.min(newCap.maxFreeHours, d.hardcoreHours ?? draft.hardcoreHours ?? 8)
-                  );
-                  adjustScheduleForHardcoreHours(selectedDate, nextHc, draft, p);
-                } else {
-                  packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-                }
-              })
-            }
+            onUpdateWorkspaceDefaults={(patch) => {
+              if (patch.soundMuted !== undefined) {
+                applyGlobalMuteState(Boolean(patch.soundMuted));
+              }
+              mutateDb((draft, p) =>
+                profile.updateWorkspaceDefaults(draft, p, { date: selectedDate, patch })
+              );
+            }}
             onUpdateUserProfile={(profilePatch) => {
-              mutateDb((draft) => {
-                draft.userProfile = profilePatch || undefined;
-              });
+              mutateDb((draft) => profile.updateUserProfile(draft, { profile: profilePatch }));
               if (profilePatch?.displayName) {
                 bodyDoubling.setDefaultProfileName?.(profilePatch.displayName);
               }
@@ -3115,27 +2446,10 @@ export default function App() {
           hasCustomPlan={planMeta.hasCustomPlan}
           hasCustomSyllabus={planMeta.hasCustomSyllabus}
           onImportFiles={handleImportFilesBundle}
-          onSave={(profile, sleepCutoffMin, routineBlueprint, autosaveEnabled) => {
+          onSave={(profileArg, sleepCutoffMin, routineBlueprint, autosaveEnabled) => {
             const shouldOfferTour = !db.tourCompleted;
-            mutateDb((draft, p) => {
-              draft.academicProfile = profile;
-              draft.sleepCutoffMin = sleepCutoffMin;
-              draft.routineBlueprint = routineBlueprint;
-              draft.autosaveEnabled = autosaveEnabled;
-              regenerateUpcomingFromBlueprint(draft, p, getTodayKey());
-              const d = ensureDayRecord(draft, selectedDate, p);
-              d.cutoff = sleepCutoffMin;
-              if (getEffectiveIntensity(d, draft) === 'hard') {
-                const cap = getDayCapacityInfo(selectedDate, d, draft, p);
-                const nextHc = Math.max(
-                  1,
-                  Math.min(cap.maxFreeHours, d.hardcoreHours ?? draft.hardcoreHours ?? 8)
-                );
-                adjustScheduleForHardcoreHours(selectedDate, nextHc, draft, p);
-              } else {
-                packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-              }
-            });
+            const setupArgs = { date: selectedDate, profile: profileArg, sleepCutoffMin, routineBlueprint, autosaveEnabled };
+            mutateDb((draft, p) => profile.saveAcademicSetup(draft, p, setupArgs));
             if (!autosaveEnabled) {
               clearLocalAutosaveBackup();
             }
@@ -3143,13 +2457,13 @@ export default function App() {
             if (shouldOfferTour) {
               setShowFeatureTour(true);
             }
-            const subjNames = profile.subjects
+            const subjNames = profileArg.subjects
               .slice(0, 4)
               .map((s) => getSubjectDisplayName(s, db || undefined));
             showToast(
               lang === 'si'
-                ? `සැලසුම සෑදුවා: ${profile.streamOrProgram || 'පෞද්ගලික සැලසුම'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · ස්වයං-සුරැකුම අක්‍රීයයි'}.`
-                : `Plan generated: ${profile.streamOrProgram || 'Personal Plan'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · Manual save mode'}.`
+                ? `සැලසුම සෑදුවා: ${profileArg.streamOrProgram || 'පෞද්ගලික සැලසුම'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · ස්වයං-සුරැකුම අක්‍රීයයි'}.`
+                : `Plan generated: ${profileArg.streamOrProgram || 'Personal Plan'} (${subjNames.join(', ')})${autosaveEnabled ? '' : ' · Manual save mode'}.`
             );
           }}
           onClose={() => setShowAcademicSetup(false)}
@@ -3163,9 +2477,7 @@ export default function App() {
             onNavigateTab={(nextTab) => setTab(nextTab)}
             onComplete={() => {
               setShowFeatureTour(false);
-              mutateDb((draft) => {
-                draft.tourCompleted = true;
-              });
+              mutateDb((draft) => profile.completeTour(draft));
             }}
           />
         )}
@@ -3199,59 +2511,14 @@ export default function App() {
           plan={plan}
           selectedDate={selectedDate}
           onAdd={({ title, cat, unit, customSubject, durMin, startStr, pin }) => {
-            mutateDb((draft, p) => {
-              const isTodayTarget = selectedDate === getTodayKey();
-              const d = ensureDayRecord(draft, selectedDate, p);
-              const list = d[d.track] || [];
-              const liveNowMin = isTodayTarget ? getNowMinutes(selectedDate) : 360;
-              const parsedStart = startStr ? parseClockStr(startStr, selectedDate) : null;
-              const start = parsedStart ?? liveNowMin;
-              const shouldPin = parsedStart !== null ? pin : false;
-              const minOrder = list.reduce(
-                (mn, item) => (typeof item.order === 'number' ? Math.min(mn, item.order) : mn),
-                0
-              );
-              const newBlock = {
-                id: `${selectedDate}${d.track[0]}m_${Date.now().toString(36)}`,
-                start,
-                end: start + durMin,
-                orig: [start, start + durMin] as [number, number],
-                ideal: durMin,
-                cat: cat as CategoryId,
-                unit,
-                customSubject,
-                stage: null,
-                pin: shouldPin ? true : undefined,
-                order: shouldPin ? undefined : isTodayTarget ? minOrder - 1 : undefined,
-                floorMin: !shouldPin && isTodayTarget ? liveNowMin : undefined,
-                status: 'pending' as const,
-                elapsedSec: 0,
-                custom: true,
-                title,
-              };
-              list.push(newBlock);
-              if (getEffectiveIntensity(d, draft) === 'hard') {
-                const cap = getDayCapacityInfo(selectedDate, d, draft, p);
-                const nextScheduledMin = list
-                  .filter(
-                    (x) =>
-                      !isImmutableClass(x) &&
-                      x.status !== 'missed' &&
-                      x.status !== 'unscheduled'
-                  )
-                  .reduce((acc, x) => acc + Math.max(15, x.end - x.start), 0);
-                const neededHrs = Math.ceil(nextScheduledMin / 60);
-                if (neededHrs > (cap.hardcoreHours ?? 0)) {
-                  d.hardcoreHours = Math.min(cap.maxFreeHours, neededHrs);
-                }
-              }
-              packDaySchedule(selectedDate, draft, p, { pullFromNow: false });
-              showToast(
-                lang === 'si'
-                  ? `"${title}" එක් කළා (${formatMin12(newBlock.start, lang)}).`
-                  : `Added "${title}" (${formatMin12(newBlock.start, lang)}).`
-              );
-            });
+            let addedStart = 0;
+            const customArgs = { date: selectedDate, title, cat: cat as CategoryId, unit, customSubject, durMin, startStr, pin };
+            mutateDb((draft, p) => { addedStart = planning.addCustomBlock(draft, p, customArgs).start; });
+            showToast(
+              lang === 'si'
+                ? `"${title}" එක් කළා (${formatMin12(addedStart, lang)}).`
+                : `Added "${title}" (${formatMin12(addedStart, lang)}).`
+            );
           }}
           onClose={() => setShowAddModal(false)}
         />
@@ -3261,26 +2528,16 @@ export default function App() {
         <UnitMarksModal
           unit={marksUnit}
           db={db}
-          onSaveYear={(unitId, year, entry: UnitMarkYear) =>
-            mutateDb((draft) => {
-              draft.unitMarks ||= {};
-              draft.unitMarks[unitId] ||= {};
-              draft.unitMarks[unitId][year] = entry;
-              draft.units[unitId] = calcUnitStats(draft, unitId).mastered;
-              showToast(
-                lang === 'si'
-                  ? `${marksUnit.code} සඳහා ${year} ලකුණු සුරැකිණි.`
-                  : `Saved ${year} marks for ${marksUnit.code}.`
-              );
-            })
-          }
+          onSaveYear={(unitId, year, entry: UnitMarkYear) => {
+            mutateDb((draft) => curriculum.saveUnitMarksYear(draft, { unitId, year, entry }));
+            showToast(
+              lang === 'si'
+                ? `${marksUnit.code} සඳහා ${year} ලකුණු සුරැකිණි.`
+                : `Saved ${year} marks for ${marksUnit.code}.`
+            );
+          }}
           onDeleteYear={(unitId, year) =>
-            mutateDb((draft) => {
-              if (draft.unitMarks?.[unitId]) {
-                delete draft.unitMarks[unitId][year];
-                draft.units[unitId] = calcUnitStats(draft, unitId).mastered;
-              }
-            })
+            mutateDb((draft) => curriculum.deleteUnitMarksYear(draft, { unitId, year }))
           }
           onClose={() => setMarksUnit(null)}
         />
@@ -3292,74 +2549,28 @@ export default function App() {
         activeBreakBlock={activeBreakAnchor}
         isPaperRunning={isPaperRunning}
         onAction={(id, act) => handleBlockAction(id, act)}
-        onSkipBreak={(blockId) =>
-          mutateDb((draft, p) => {
-            let targetDayKey = getTodayKey();
-            for (const [dk, dRec] of Object.entries(draft.days || {})) {
-              const list = dRec[dRec.track || 'home'] || [];
-              if (list.some((x) => x.id === blockId)) {
-                targetDayKey = dk;
-                break;
-              }
-            }
-            const d = ensureDayRecord(draft, targetDayKey, p);
-            for (const item of [...(d.class || []), ...(d.home || [])]) {
-              if (item.id === blockId || item.brk || item.brkEndAt) {
-                delete item.brk;
-                delete item.brkStartAt;
-                delete item.brkEndAt;
-              }
-              if (item.cat === 'adaptive_buffer' && item.status === 'running') {
-                item.elapsedSec = getBlockLiveSec(item);
-                item.loggedMin = Math.max(1, Math.round(item.elapsedSec / 60));
-                item.status = 'completed';
-                item.completedAt = new Date().toISOString();
-                delete item.lastStartedAt;
-              }
-            }
-            packDaySchedule(targetDayKey, draft, p, { pullFromNow: targetDayKey === getTodayKey() });
-            showToast(
-              lang === 'si'
-                ? 'විවේකය අවසන් — ඊළඟ සැසි ඉදිරියට ගෙන ආවා.'
-                : 'Break ended — next blocks pulled forward.'
-            );
-          })
-        }
-        onExtendBreak={(blockId, extraMin) =>
-          mutateDb((draft, p) => {
-            let targetDayKey = getTodayKey();
-            for (const [dk, dRec] of Object.entries(draft.days || {})) {
-              const list = dRec[dRec.track || 'home'] || [];
-              if (list.some((x) => x.id === blockId)) {
-                targetDayKey = dk;
-                break;
-              }
-            }
-            const d = ensureDayRecord(draft, targetDayKey, p);
-            const blk = (d[d.track] || []).find((x) => x.id === blockId);
-            if (!blk) return;
-            const nowM = targetDayKey === getTodayKey() ? getNowMinutes(targetDayKey) : nowMinToday;
-            const curEndMs =
-              blk.brkEndAt && blk.brkEndAt > Date.now()
-                ? blk.brkEndAt
-                : Date.now() + getBreakRemainingSec(blk) * 1000;
-            const nextEndMs = curEndMs + extraMin * 60_000;
-            const curEndMin = blk.brk ? blk.brk[1] : nowM;
-            blk.brk = [blk.brk ? blk.brk[0] : nowM, curEndMin + extraMin];
-            blk.brkStartAt = blk.brkStartAt || Date.now();
-            blk.brkEndAt = nextEndMs;
-            if (blk.cat === 'adaptive_buffer') {
-              blk.ideal = Math.max(1, (blk.ideal || 10) + extraMin);
-              blk.end = blk.start + blk.ideal;
-            }
-            packDaySchedule(targetDayKey, draft, p, { pullFromNow: targetDayKey === getTodayKey() });
+        onSkipBreak={(blockId) => {
+          mutateDb((draft, p) =>
+            planning.skipBreak(draft, p, { date: todayKeyNow, blockId, searchAcrossDays: true })
+          );
+          showToast(
+            lang === 'si'
+              ? 'විවේකය අවසන් — ඊළඟ සැසි ඉදිරියට ගෙන ආවා.'
+              : 'Break ended — next blocks pulled forward.'
+          );
+        }}
+        onExtendBreak={(blockId, extraMin) => {
+          let extended = false;
+          const extendArgs = { blockId, extraMin, fallbackNowMin: nowMinToday };
+          mutateDb((draft, p) => { extended = planning.extendBreak(draft, p, extendArgs); });
+          if (extended) {
             showToast(
               lang === 'si'
                 ? `විවේකය මිනිත්තු +${extraMin} කින් දීර්ඝ කළා.`
                 : `Extended break by +${extraMin}m.`
             );
-          })
-        }
+          }
+        }}
         onOpenFocusOverlay={() => setShowFocusOverlay(true)}
       />
 
@@ -3527,42 +2738,9 @@ export default function App() {
           onRunPreset={handleRunSessionPreset}
           onOpenWizard={() => setWizardState({ open: true, flow: 'choose' })}
           onOpenAddBlock={() => setShowAddModal(true)}
-          onTakeBreak={(min) =>
-            mutateDb((draft, p) => {
-              applyPlannerActions([{ do: 'break', minutes: min }], getTodayKey(), draft, p);
-              playStartTone();
-              showToast(
-                lang === 'si'
-                  ? `මිනිත්තු ${min} ක සක්‍රීය විවේක කාල ගණකය ඇරඹුණි.`
-                  : `Started ${min}m active break countdown.`
-              );
-            })
-          }
-          onPackNow={() =>
-            mutateDb((draft, p) => {
-              const res = packDaySchedule(selectedDate, draft, p, { pullFromNow: selectedDate === getTodayKey() });
-              showToast(
-                lang === 'si'
-                  ? `හිස් වේලාවන්ට සැසි ${res.placed} ක් ඇසුරුවා.`
-                  : `Packed ${res.placed} block${res.placed === 1 ? '' : 's'} into free slots.`
-              );
-            })
-          }
-          onToggleTheme={() => {
-            const nextTheme: ThemeId = isCurrentDark
-              ? THEMES[lastLightTheme]?.isDark === false
-                ? lastLightTheme
-                : 'daylight'
-              : THEMES[lastDarkTheme]?.isDark
-                ? lastDarkTheme
-                : 'obsidian';
-            mutateDb((draft) => {
-              draft.appearance = {
-                ...resolveAppearance(draft.appearance),
-                themeId: nextTheme,
-              };
-            });
-          }}
+          onTakeBreak={handleTakeBreak}
+          onPackNow={handlePackNow}
+          onToggleTheme={toggleLightDark}
           onOpenSetup={() => setShowAcademicSetup(true)}
           onOpenSettings={() => setShowSettings(true)}
           onExportIcs={handleExportIcs}

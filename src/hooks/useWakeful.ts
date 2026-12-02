@@ -1,64 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import type { Language } from './i18n.ts';
-import { clamp } from './math.ts';
-import { readJSON, writeJSON } from './safeStorage.ts';
+import type {
+  WakefulCalibration,
+  WakefulController,
+  WakefulHistoryEntry,
+  WakefulHistoryFeatures,
+  WakefulLogItem,
+  WakefulMetrics,
+  WakefulRotationSetting,
+  WakefulSettings,
+  WakefulStageState,
+} from '../lib/controllerTypes.ts';
+import type { Language } from '../lib/i18n.ts';
+import { clamp } from '../lib/math.ts';
+import { readJSON, writeJSON } from '../lib/safeStorage.ts';
 
-export type WakefulRotationSetting = 'auto' | '0' | '90' | '270' | '180';
-export type WakefulStageState = 'idle' | 'awake' | 'warn' | 'alarm';
-
-export interface WakefulSettings {
-  sRot: WakefulRotationSetting;
-  cLearn: boolean;
-  cRead: boolean;
-  cReuse: boolean;
-  cLost: boolean;
-  sClose: number;
-  sThr: number;
-  sVol: number;
-}
-
-export interface WakefulCalibration {
-  ear: number;
-  t: number;
-}
-
-export interface WakefulHistoryFeatures {
-  lookDown: number;
-  moving: boolean;
-  closure: number;
-  closedSecs: number;
-  closed15s: number;
-  needSecs: number;
-  strictness: number;
-}
-
-export interface WakefulHistoryEntry {
-  id: string;
-  t: number;
-  reason: string;
-  rating: 1 | -1 | null;
-  feat: WakefulHistoryFeatures | null;
-}
-
-export interface WakefulLogItem {
-  id: string;
-  timeStr: string;
-  msg: string;
-  alertId?: string;
-}
-
-export interface WakefulMetrics {
-  headPosText: string;
-  closedSecs: number;
-  closeTargetSecs: number;
-  perclos: number | null;
-  lookDownPct: number | null;
-  moving: boolean | null;
-  closurePct: number | null;
-  isClosedNow: boolean;
-  lostSecs: number;
-}
+export type {
+  WakefulCalibration,
+  WakefulController,
+  WakefulHistoryEntry,
+  WakefulHistoryFeatures,
+  WakefulLogItem,
+  WakefulMetrics,
+  WakefulRotationSetting,
+  WakefulSettings,
+  WakefulStageState,
+};
 
 const DEFAULT_SETTINGS: WakefulSettings = {
   sRot: 'auto',
@@ -192,7 +159,7 @@ interface PackedFace {
   look: number | null;
 }
 
-export function useWakeful(lang: Language = 'en') {
+export function useWakeful(lang: Language = 'en'): WakefulController {
   const langRef = useRef<Language>(lang);
   langRef.current = lang;
 
@@ -1475,5 +1442,3 @@ export function useWakeful(lang: Language = 'en') {
     eraseSavedData,
   };
 }
-
-export type WakefulController = ReturnType<typeof useWakeful>;

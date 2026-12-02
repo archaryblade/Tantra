@@ -15,8 +15,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppSelect } from '../components/ui.tsx';
-import { useI18n } from '../lib/i18n.ts';
-import { scheduleBreakOrFreeTimeActivity } from '../lib/scheduler.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { focus, planning } from '../commands/index.ts';
 import { formatMin12 } from '../lib/time.ts';
 import type { DistractionItem } from '../types.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
@@ -1750,9 +1750,7 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       createdAt: Date.now(),
       resolved: false,
     };
-    ctx.mutateDb((draft) => {
-      draft.distractions = [item, ...(draft.distractions || [])];
-    });
+    ctx.mutateDb((draft) => focus.addDistraction(draft, { item }));
     setThought('');
     ctx.showToast(
       isSi
@@ -1890,18 +1888,8 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                             type="button"
                             onClick={() => {
                               let assigned: { start: number; end: number; slotKind: string } | null = null;
-                              ctx.mutateDb((draft, p) => {
-                                assigned = scheduleBreakOrFreeTimeActivity(
-                                  ctx.selectedDate,
-                                  draft,
-                                  p,
-                                  d.text,
-                                  planDurMin
-                                );
-                                draft.distractions = (draft.distractions || []).map((x) =>
-                                  x.id === d.id ? { ...x, resolved: true } : x
-                                );
-                              });
+                              const slotArgs = { date: ctx.selectedDate, distractionId: d.id, text: d.text, durMin: planDurMin };
+                              ctx.mutateDb((draft, p) => { assigned = planning.scheduleDistractionSlot(draft, p, slotArgs); });
                               if (assigned) {
                                 const startLbl = formatMin12((assigned as { start: number }).start);
                                 ctx.showToast(
@@ -1920,11 +1908,7 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                         <button
                           type="button"
                           onClick={() =>
-                            ctx.mutateDb((draft) => {
-                              draft.distractions = (draft.distractions || []).map((x) =>
-                                x.id === d.id ? { ...x, resolved: !x.resolved } : x
-                              );
-                            })
+                            ctx.mutateDb((draft) => focus.toggleDistractionResolved(draft, { id: d.id }))
                           }
                           className={`rounded-lg p-1.5 ${
                             d.resolved ? 'text-emerald-500' : 'text-slate-400 hover:text-emerald-500'
@@ -1936,9 +1920,7 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                           type="button"
                           title={t('common.delete')}
                           onClick={() =>
-                            ctx.mutateDb((draft) => {
-                              draft.distractions = (draft.distractions || []).filter((x) => x.id !== d.id);
-                            })
+                            ctx.mutateDb((draft) => focus.deleteDistraction(draft, { id: d.id }))
                           }
                           className="rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
                         >

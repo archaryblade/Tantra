@@ -19,7 +19,8 @@ import {
 } from '../lib/examPrep.ts';
 import { getSubjectDisplayName } from '../lib/studyEngine.ts';
 import { calcUnitStats, computeStats, getBlockEffectiveSec, isPaperBlock } from '../lib/xp.ts';
-import { getRankLabelI18n, getSubjectLabelI18n, useI18n, type Language } from '../lib/i18n.ts';
+import { getRankLabelI18n, getSubjectLabelI18n, type Language } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { AnimatedCircularProgressBar, MagicCard, NumberTicker } from './magicui.tsx';
 import { BlurText } from './reactbits.tsx';
 import { AppSelect } from './ui.tsx';
@@ -37,6 +38,7 @@ interface ProgressViewProps {
   onDeletePaperClassEntry: (classId: string, entryId: string) => void;
   onUpdateTermTest: (term: 1 | 2 | 3 | 4 | 5 | 6, patch: Partial<TermTestRecord>) => void;
   onUpdatePaperYears?: (startYear: number, endYear: number) => void;
+  onImportError?: (message: string) => void;
 }
 
 function getAlGrade(pct: number): string {
@@ -68,6 +70,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   onDeletePaperClassEntry,
   onUpdateTermTest,
   onUpdatePaperYears,
+  onImportError,
 }) => {
   const { lang, t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -274,8 +277,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
         onImportJson(parsed);
-      } catch {
-        // Invalid JSON handled silently
+      } catch (err) {
+        console.warn('[ProgressView] Failed to parse imported JSON file:', err);
+        onImportError?.(
+          lang === 'si'
+            ? 'වලංගු JSON ගොනුවක් කියවීමට නොහැකි විය.'
+            : 'Invalid JSON file — unable to import workspace data.'
+        );
       }
     };
     reader.readAsText(file);

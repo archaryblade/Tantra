@@ -164,3 +164,8 @@ release/
 # Local runtime workspace data & backups
 data/
 
+# AI Studio temporary artifacts & Playwright test output
+.aistudio/
+test-results/
+playwright-report/
+

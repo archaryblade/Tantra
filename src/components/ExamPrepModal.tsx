@@ -10,7 +10,8 @@ import {
   type ExamPrepRequest,
 } from '../lib/examPrep.ts';
 import { getSubjectDisplayName } from '../lib/studyEngine.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
 import { addDays, diffDays, getTodayKey } from '../lib/time.ts';
 import { AppSelect } from './ui.tsx';

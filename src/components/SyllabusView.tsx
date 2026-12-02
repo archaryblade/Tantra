@@ -5,7 +5,8 @@ import { getActiveExamSubjects, getAllActiveSubjects } from '../lib/examPrep.ts'
 import { getConfiguredPaperYears, getSubjectDisplayName, isTrainingEnabled } from '../lib/studyEngine.ts';
 import { calcUnitStats, getBlockEffectiveSec } from '../lib/xp.ts';
 import { buildSyllabusPrerequisiteGraph } from '../lib/trustAndGraph.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import {
   translateBlockTitle,
   translateExercise,

@@ -17,7 +17,8 @@ import type {
 } from '../../types.ts';
 import { DEFAULT_APPEARANCE } from '../../lib/themes.ts';
 import { getVisibleToolPlugins } from '../../tools/index.ts';
-import { type I18nKey, useI18n } from '../../lib/i18n.ts';
+import { type I18nKey } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSwitch } from '../ui.tsx';
 
 interface SettingsInteractionSectionProps {

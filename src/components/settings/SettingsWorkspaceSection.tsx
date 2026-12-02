@@ -21,7 +21,8 @@ import type {
   WorklogDB,
 } from '../../types.ts';
 import { getExperimentalToolPlugins } from '../../tools/index.ts';
-import { type I18nKey, getSubjectLabelI18n, useI18n } from '../../lib/i18n.ts';
+import { type I18nKey, getSubjectLabelI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSelect, AppSwitch } from '../ui.tsx';
 
 interface SettingsWorkspaceSectionProps {

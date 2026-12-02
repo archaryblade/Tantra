@@ -19,7 +19,7 @@ import {
 } from './studyEngine.ts';
 import { ensureDayRecord } from './migrate.ts';
 import { clamp } from './math.ts';
-import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate } from './time.ts';
+import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate, nowMs, nowDate } from './time.ts';
 import { getBlockLiveSec, getMinCompleteSec, isPaperBlock } from './xp.ts';
 
 const CAT_BASE_PRIORITY: Record<string, number> = {
@@ -702,7 +702,7 @@ export function adjustScheduleForHardcoreHours(
             ? 'physics_theory'
             : 'chem_theory';
 
-      const id = `${dayKey}${day.track[0]}hc_${Date.now().toString(36)}_${++seq}`;
+      const id = `${dayKey}${day.track[0]}hc_${nowMs().toString(36)}_${++seq}`;
       if (!usedIds.has(id)) {
         usedIds.add(id);
         list.push({
@@ -854,7 +854,7 @@ export function rolloverBlocksToTomorrow(
   for (const b of toMove) {
     nextList.push({
       ...b,
-      id: `${nextKey}${nextDay.track[0]}r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `${nextKey}${nextDay.track[0]}r_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       status: b.elapsedSec > 0 ? 'paused' : 'pending',
       custom: true,
     });
@@ -901,7 +901,7 @@ export function scheduleBreakOrFreeTimeActivity(
         freeBlk.start = assignedEnd;
         freeBlk.ideal = Math.max(5, freeBlk.end - freeBlk.start);
         list.push({
-          id: `${dayKey}${track[0]}dj_${Date.now().toString(36)}`,
+          id: `${dayKey}${track[0]}dj_${nowMs().toString(36)}`,
           start: assignedStart,
           end: assignedEnd,
           orig: [assignedStart, assignedEnd],
@@ -935,7 +935,7 @@ export function scheduleBreakOrFreeTimeActivity(
       const s = cursor;
       const e = s + durMin;
       list.push({
-        id: `${dayKey}${track[0]}dj_${Date.now().toString(36)}`,
+        id: `${dayKey}${track[0]}dj_${nowMs().toString(36)}`,
         start: s,
         end: e,
         orig: [s, e],
@@ -959,7 +959,7 @@ export function scheduleBreakOrFreeTimeActivity(
   const start = cursor;
   const end = start + durMin;
   list.push({
-    id: `${dayKey}${track[0]}dj_${Date.now().toString(36)}`,
+    id: `${dayKey}${track[0]}dj_${nowMs().toString(36)}`,
     start,
     end,
     orig: [start, end],
@@ -1002,7 +1002,7 @@ export function closePastDays(db: WorklogDB, plan: PlanConfig): boolean {
         if (b.cat === 'adaptive_buffer' || b.cat === 'free_time') {
           b.status = 'completed';
           b.loggedMin = Math.round(liveSec / 60);
-          b.completedAt = b.completedAt || new Date().toISOString();
+          b.completedAt = b.completedAt || nowDate().toISOString();
           delete b.needsTrade;
           delete b.brk;
           delete b.brkStartAt;
@@ -1010,7 +1010,7 @@ export function closePastDays(db: WorklogDB, plan: PlanConfig): boolean {
         } else if (liveSec >= clamp(getMinCompleteSec(b), 180, 900)) {
           b.status = 'completed';
           b.loggedMin = b.loggedMin ?? Math.max(1, Math.round(liveSec / 60));
-          b.completedAt = b.completedAt || new Date().toISOString();
+          b.completedAt = b.completedAt || nowDate().toISOString();
           if (b.unit && /_theory$/.test(b.cat)) {
             db.theoryUnits[b.unit] = true;
           }
@@ -1073,7 +1073,7 @@ export function endDayNow(
       if (b.cat === 'adaptive_buffer' || b.cat === 'free_time') {
         b.status = 'completed';
         b.loggedMin = Math.round(liveSec / 60);
-        b.completedAt = b.completedAt || new Date().toISOString();
+        b.completedAt = b.completedAt || nowDate().toISOString();
         delete b.needsTrade;
         delete b.brk;
         delete b.brkStartAt;
@@ -1081,7 +1081,7 @@ export function endDayNow(
       } else if (liveSec >= clamp(getMinCompleteSec(b), 180, 900)) {
         b.status = 'completed';
         b.loggedMin = b.loggedMin ?? Math.max(1, Math.round(liveSec / 60));
-        b.completedAt = b.completedAt || new Date().toISOString();
+        b.completedAt = b.completedAt || nowDate().toISOString();
         if (b.unit && /_theory$/.test(b.cat)) {
           db.theoryUnits[b.unit] = true;
         }
@@ -1090,7 +1090,7 @@ export function endDayNow(
         b.status = 'missed';
         b.expired = true;
         if (b.cat !== 'hobby') b.needsTrade = true;
-        b.skippedAt = b.skippedAt || Date.now();
+        b.skippedAt = b.skippedAt || nowMs();
         delete b.reason;
         if (b.cat !== 'hobby') missedCount++;
       }

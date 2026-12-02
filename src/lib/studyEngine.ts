@@ -17,9 +17,8 @@ import type {
 import type { Language } from './i18n.ts';
 import { clamp } from './math.ts';
 import { getBlockEffectiveSec, calcUnitStats } from './xp.ts';
-import { getTodayKey } from './time.ts';
-import type { StudyAudioToolsController } from './useStudyAudioTools.ts';
-import type { WakefulController } from './useWakeful.ts';
+import { getTodayKey, nowMs, nowDate } from './time.ts';
+import type { StudyAudioToolsController, WakefulController } from './controllerTypes.ts';
 
 // -----------------------------------------------------------------------------
 // Adaptive Presets, Training, Subject Metadata & Insights
@@ -301,7 +300,7 @@ export function getUpcomingDefaultSitting(todayKey = getTodayKey()): {
   examYear: number;
   targetExamDate: string;
 } {
-  const curYr = Number(todayKey.slice(0, 4)) || new Date().getFullYear();
+  const curYr = Number(todayKey.slice(0, 4)) || nowDate().getFullYear();
   const thisYrDate = getDefaultExamDateForYear(curYr);
   if (todayKey <= thisYrDate) {
     return { examYear: curYr, targetExamDate: thisYrDate };
@@ -648,7 +647,7 @@ export function computeZpdPriorityBoost(
   }
 
   // FSRS due backlog pressure for subject (or overall deck)
-  const now = Date.now();
+  const now = nowMs();
   const cards = (db.fsrsCards || []).filter((c) => {
     if (!subject) return true;
     return c.subject.toLowerCase().includes(subject.toLowerCase());
@@ -893,11 +892,11 @@ export function estimateCognitiveState(params: {
   now?: Date;
 }): LiveCognitiveState {
   const { wakeful, lastInputAtMs, keystrokesLastMin, minsSinceLastBreak, recentAccuracyPct } = params;
-  const now = params.now || new Date();
+  const now = params.now || nowDate();
   const minuteOfDay = now.getHours() * 60 + now.getMinutes();
 
   const sources: string[] = ['Borbely Circadian + 90m Ultradian'];
-  const hasRecentCadence = Date.now() - lastInputAtMs < 600_000 || keystrokesLastMin > 0;
+  const hasRecentCadence = nowMs() - lastInputAtMs < 600_000 || keystrokesLastMin > 0;
   if (hasRecentCadence) sources.push('Typing & input cadence');
   if (recentAccuracyPct !== null) sources.push('Practice accuracy');
   if (wakeful.watching) sources.push('Optional camera (~8% weight)');
@@ -936,7 +935,7 @@ export function estimateCognitiveState(params: {
   alertness = clamp(Math.round(alertness), 12, 100);
 
   // Focus score primarily from input cadence + accuracy (optional camera <= ~4 pt nudge)
-  const idleSec = Math.max(0, (Date.now() - lastInputAtMs) / 1000);
+  const idleSec = Math.max(0, (nowMs() - lastInputAtMs) / 1000);
   let focus = 80;
   if (idleSec < 30) focus += 9;
   else if (idleSec > 240) focus -= 14;

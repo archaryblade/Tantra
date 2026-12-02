@@ -16,7 +16,11 @@ app.setName(APP_NAME);
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('disable-dev-shm-usage');
   // FUSE AppImages are mounted nosuid and modern distros (e.g. Ubuntu 24.04 AppArmor) restrict unprivileged userns
-  if (process.env.APPIMAGE && !app.commandLine.hasSwitch('no-sandbox')) {
+  if (
+    process.env.APPIMAGE &&
+    process.env.TANTRA_SANDBOX !== '1' &&
+    !app.commandLine.hasSwitch('no-sandbox')
+  ) {
     app.commandLine.appendSwitch('no-sandbox');
   }
 }

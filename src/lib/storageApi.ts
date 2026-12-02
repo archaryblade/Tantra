@@ -6,7 +6,9 @@ import type {
   UnifiedUnit,
   WorklogDB,
 } from '../types.ts';
+import { nowMs } from './time.ts';
 import { sanitizeWorklogDB } from './migrate.ts';
+import { migrateToCurrent } from './schemaMigrations.ts';
 import {
   applyPortablePlanDataToDb,
   buildEffectivePlan,
@@ -333,7 +335,7 @@ export function mergeWorklogConflict(serverDb: WorklogDB, localDb: WorklogDB): W
         ? localDb.auditChain
         : serverDb.auditChain,
     rev: Number(serverDb.rev) || 1,
-    updated: Date.now(),
+    updated: nowMs(),
   };
 }
 
@@ -397,8 +399,11 @@ export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
     const serverUpdated = Number(serverData.db.updated) || 0;
     const backupUpdated = Number(localBackup?.updated) || 0;
 
+    const migratedServerDb = migrateToCurrent(serverData.db).raw;
+
     if (localBackup && backupUpdated > serverUpdated) {
-      const recovered = sanitizeWorklogDB(localBackup, serverData.plan, {
+      const migratedLocal = migrateToCurrent(localBackup).raw;
+      const recovered = sanitizeWorklogDB(migratedLocal, serverData.plan, {
         preserveRunningTimers: true,
       });
       recovered.rev = serverData.db.rev;
@@ -431,7 +436,7 @@ export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
       };
     }
 
-    const cleanServerDb = sanitizeWorklogDB(serverData.db, serverData.plan, {
+    const cleanServerDb = sanitizeWorklogDB(migratedServerDb, serverData.plan, {
       preserveRunningTimers: true,
     });
     if (!serverIsUntouchedBlank && isAutosaveActive(cleanServerDb)) {
@@ -465,7 +470,8 @@ export async function bootstrapWorkspace(): Promise<WorkspaceBootstrapResult> {
     backupRaw && Number(backupRaw.updated || 0) > Number(localRaw?.updated || 0)
       ? backupRaw
       : localRaw || createEmptyWorklogDb();
-  const db = sanitizeWorklogDB(chosen, plan, { preserveRunningTimers: true });
+  const migratedChosen = migrateToCurrent(chosen).raw;
+  const db = sanitizeWorklogDB(migratedChosen, plan, { preserveRunningTimers: true });
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, db);
   saveLocalBackupSync(db);
   return { db, plan, syllabusRaw, hasCustomPlan, hasCustomSyllabus, mode: 'browser' };
@@ -546,8 +552,10 @@ export async function persistWorkspaceDb(
         return { conflictStashed: true, serverRev };
       }
       // Server returned an error (401/403/404/500) — never silently diverge into browser-storage mode.
+      console.warn(`[storageApi] Server returned HTTP ${res.status} while persisting workspace.`);
       return null;
-    } catch {
+    } catch (err) {
+      console.warn('[storageApi] Failed to persist workspace to server:', err);
       return null;
     }
   }
@@ -555,7 +563,7 @@ export async function persistWorkspaceDb(
   const stamped: WorklogDB = {
     ...nextDb,
     rev: (nextDb.rev || 1) + 1,
-    updated: Date.now(),
+    updated: nowMs(),
   };
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, stamped);
   if (isAutosaveActive(stamped)) {
@@ -608,7 +616,7 @@ export async function resetWorkspaceToBlank(
     preserveRunningTimers: false,
   });
   blankDb.rev = 1;
-  blankDb.updated = Date.now();
+  blankDb.updated = nowMs();
   return {
     db: blankDb,
     plan: blankPlan,
@@ -646,9 +654,10 @@ export async function importWorkspaceDb(
     return null;
   }
 
-  const repaired = sanitizeWorklogDB(parsed.dbRaw, plan, { preserveRunningTimers: false });
+  const migratedUpload = migrateToCurrent(parsed.dbRaw).raw;
+  const repaired = sanitizeWorklogDB(migratedUpload, plan, { preserveRunningTimers: false });
   repaired.rev = (repaired.rev || 1) + 1;
-  repaired.updated = Date.now();
+  repaired.updated = nowMs();
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, repaired);
   saveLocalBackupSync(repaired);
   return repaired;
@@ -699,14 +708,15 @@ export async function importWorkspacePlanFile(
     };
   }
 
+  const migratedCur = migrateToCurrent(curDb).raw;
   writeLocalStorageJson(PREVIEW_PLAN_KEY, parsed.planRaw);
   const effective = loadBrowserEffectivePlan();
-  const mergedRaw = applyPortablePlanDataToDb(curDb, parsed);
+  const mergedRaw = applyPortablePlanDataToDb(migratedCur, parsed);
   const nextDb = sanitizeWorklogDB(mergedRaw, effective.plan, {
     preserveRunningTimers: false,
   });
   nextDb.rev = (curDb.rev || 1) + 1;
-  nextDb.updated = Date.now();
+  nextDb.updated = nowMs();
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, nextDb);
   saveLocalBackupSync(nextDb);
   return { ok: true, db: nextDb, ...effective };
@@ -757,16 +767,17 @@ export async function importWorkspaceSyllabusFile(
     };
   }
 
+  const migratedCur = migrateToCurrent(curDb).raw;
   writeLocalStorageJson(
     PREVIEW_SYLLABUS_KEY,
     parsed.directUnits ? { directUnits: parsed.directUnits } : parsed.syllabusRaw || {}
   );
   const effective = loadBrowserEffectivePlan();
-  const nextDb = sanitizeWorklogDB(curDb, effective.plan, {
+  const nextDb = sanitizeWorklogDB(migratedCur, effective.plan, {
     preserveRunningTimers: false,
   });
   nextDb.rev = (curDb.rev || 1) + 1;
-  nextDb.updated = Date.now();
+  nextDb.updated = nowMs();
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, nextDb);
   saveLocalBackupSync(nextDb);
   return { ok: true, db: nextDb, ...effective };
@@ -806,22 +817,26 @@ export async function importWorkspaceSetupFiles(
     throw new Error('Malformed server import response');
   }
 
-  if (bundle.planRaw) {
-    writeLocalStorageJson(PREVIEW_PLAN_KEY, bundle.planRaw);
+  const migratedCur = migrateToCurrent(curDb).raw;
+  const normalizedBundle = bundle.dataRaw
+    ? { ...bundle, dataRaw: migrateToCurrent(bundle.dataRaw).raw }
+    : bundle;
+  if (normalizedBundle.planRaw) {
+    writeLocalStorageJson(PREVIEW_PLAN_KEY, normalizedBundle.planRaw);
   }
-  if (bundle.directUnits && bundle.directUnits.length > 0) {
-    writeLocalStorageJson(PREVIEW_SYLLABUS_KEY, { directUnits: bundle.directUnits });
-  } else if (bundle.syllabusRaw) {
-    writeLocalStorageJson(PREVIEW_SYLLABUS_KEY, bundle.syllabusRaw);
+  if (normalizedBundle.directUnits && normalizedBundle.directUnits.length > 0) {
+    writeLocalStorageJson(PREVIEW_SYLLABUS_KEY, { directUnits: normalizedBundle.directUnits });
+  } else if (normalizedBundle.syllabusRaw) {
+    writeLocalStorageJson(PREVIEW_SYLLABUS_KEY, normalizedBundle.syllabusRaw);
   }
 
   const effective = loadBrowserEffectivePlan();
-  const baseSource = mergeBundleIntoDb(curDb, bundle, effective.plan);
+  const baseSource = mergeBundleIntoDb(migratedCur, normalizedBundle, effective.plan);
   const nextDb = sanitizeWorklogDB(baseSource, effective.plan, {
     preserveRunningTimers: false,
   });
   nextDb.rev = (curDb.rev || 1) + 1;
-  nextDb.updated = Date.now();
+  nextDb.updated = nowMs();
   writeLocalStorageDb(PREVIEW_STORAGE_KEY, nextDb);
   saveLocalBackupSync(nextDb);
   return {

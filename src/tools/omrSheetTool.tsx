@@ -15,10 +15,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppSelect } from '../components/ui.tsx';
+import { practice } from '../commands/index.ts';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
 import { fmtMinSec } from '../lib/format.ts';
 import { clamp } from '../lib/math.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { parseOmrAnswerKey, scoreOmrQuestions } from '../lib/omr.ts';
 import { consumePendingOmrPaper } from '../lib/paperHub.ts';
 import type {
   ConfidenceSample,
@@ -32,69 +35,7 @@ import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
 
-/**
- * Parses a sequential digit answer key string (e.g. "1352569...")
- * where each digit position corresponds to Q1, Q2, Q3, ...
- * Non-digit characters / whitespace are ignored.
- */
-export function parseOmrAnswerKey(
-  raw: string,
-  maxQ = 100,
-  choiceCount: 4 | 5 = 5
-): Map<number, number> {
-  const map = new Map<number, number>();
-  const digits = raw.replace(/\D+/g, '');
-  if (!digits) return map;
-
-  const limit = Math.min(maxQ, digits.length);
-  for (let i = 0; i < limit; i++) {
-    const n = Number(digits[i]);
-    if (Number.isInteger(n) && n >= 1 && n <= choiceCount) {
-      map.set(i + 1, n);
-    }
-  }
-  return map;
-}
-
-export function scoreOmrQuestions(
-  questions: OmrQuestionRecord[],
-  scheme: OmrMarkingScheme
-): {
-  score: number;
-  maxScore: number;
-  correctCount: number;
-  wrongCount: number;
-  blankCount: number;
-} {
-  let score = 0;
-  let correctCount = 0;
-  let wrongCount = 0;
-  let blankCount = 0;
-  let gradedCount = 0;
-
-  for (const q of questions) {
-    if (q.correctOption == null) continue;
-    gradedCount++;
-    if (q.selected == null) {
-      blankCount++;
-      score += scheme.blankMarks;
-    } else if (q.selected === q.correctOption) {
-      correctCount++;
-      score += scheme.correctMarks;
-    } else {
-      wrongCount++;
-      score += scheme.wrongMarks;
-    }
-  }
-
-  return {
-    score: Number(score.toFixed(2)),
-    maxScore: Number((gradedCount * scheme.correctMarks).toFixed(2)),
-    correctCount,
-    wrongCount,
-    blankCount,
-  };
-}
+export { parseOmrAnswerKey, scoreOmrQuestions };
 
 function makeBlankQuestions(count: number): OmrQuestionRecord[] {
   return Array.from({ length: count }, (_, idx) => ({
@@ -392,15 +333,9 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
       }
     }
 
-    ctx.mutateDb((draft) => {
-      draft.omrAttempts = [record, ...(draft.omrAttempts || [])].slice(0, 120);
-      if (newMistakes.length > 0) {
-        draft.mistakeNotebook = [...newMistakes, ...(draft.mistakeNotebook || [])].slice(0, 150);
-      }
-      if (newSamples.length > 0) {
-        draft.confidenceSamples = [...(draft.confidenceSamples || []), ...newSamples].slice(-300);
-      }
-    });
+    ctx.mutateDb((draft) =>
+      practice.recordOmrSubmission(draft, { record, newMistakes, newSamples })
+    );
 
     setTimerRunning(false);
     setSubmittedRecord(record);
@@ -440,9 +375,7 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
       state: 'new',
       dueAt: 0,
     }));
-    ctx.mutateDb((draft) => {
-      draft.fsrsCards = [...cards, ...(draft.fsrsCards || [])];
-    });
+    ctx.mutateDb((draft) => practice.prependFsrsCards(draft, { cards }));
     ctx.showToast(
       lang === 'si'
         ? `වැරදුණු ප්‍රශ්න වලින් මතක කාඩ්පත් ${cards.length} ක් සාදන ලදී.`

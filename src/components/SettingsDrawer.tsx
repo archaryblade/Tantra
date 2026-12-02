@@ -9,7 +9,7 @@ import type {
   UserProfile,
   WorklogDB,
 } from '../types.ts';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { SettingsWallpapersSection } from './settings/SettingsWallpapersSection.tsx';
 import { SettingsThemesPaletteSection } from './settings/SettingsThemesPaletteSection.tsx';
 import { SettingsInteractionSection } from './settings/SettingsInteractionSection.tsx';
@@ -169,6 +169,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       <motion.aside
         role="dialog"
         aria-modal="true"
+        data-testid="settings-drawer"
         initial={appearance.animations === 'reduced' ? false : { x: '100%' }}
         animate={{ x: 0 }}
         exit={appearance.animations === 'reduced' ? undefined : { x: '100%' }}

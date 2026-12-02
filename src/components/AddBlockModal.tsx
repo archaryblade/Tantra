@@ -9,7 +9,8 @@ import {
 } from '../lib/studyEngine.ts';
 import { AppDialog, AppSelect } from './ui.tsx';
 import { getActiveExamSubjects, getAllActiveSubjects } from '../lib/examPrep.ts';
-import { getCatLabelI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getCatLabelI18n, getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
 import { clamp } from '../lib/math.ts';
 import { formatClock24, getNowMinutes, getTodayKey } from '../lib/time.ts';

@@ -21,11 +21,13 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { playCompleteTone } from '../lib/useStudyAudioTools.ts';
+import { playCompleteTone } from '../hooks/useStudyAudioTools.ts';
+import { practice } from '../commands/index.ts';
 import { fmtDuration } from '../lib/format.ts';
 import { clamp } from '../lib/math.ts';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
-import { getSubjectLabelI18n, useI18n, type Language } from '../lib/i18n.ts';
+import { getSubjectLabelI18n, type Language } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import {
   LocalFolderSource,
   computeWeakTopicRanks,
@@ -457,9 +459,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       takenAt: Date.now(),
     };
 
-    ctx.mutateDb((draft) => {
-      draft.paperAttempts = [attempt, ...(draft.paperAttempts || [])].slice(0, 120);
-    });
+    ctx.mutateDb((draft) => practice.logPaperHubAttempt(draft, { attempt }));
     if (linkedBlock && activePaper) {
       ctx.onPausePaperHubSession?.(activePaper.id);
     }
@@ -487,9 +487,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       state: 'new',
       dueAt: 0,
     };
-    ctx.mutateDb((draft) => {
-      draft.fsrsCards = [card, ...(draft.fsrsCards || [])];
-    });
+    ctx.mutateDb((draft) => practice.prependFsrsCards(draft, { cards: [card] }));
     ctx.showToast(
       lang === 'si'
         ? `"${topic}" මතක කාඩ්පත එක් කළා.`
@@ -509,9 +507,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       reason: `Paper Hub lost marks on ${topic} (${promptSummary})`,
       createdAt: Date.now(),
     };
-    ctx.mutateDb((draft) => {
-      draft.mistakeNotebook = [entry, ...(draft.mistakeNotebook || [])].slice(0, 150);
-    });
+    ctx.mutateDb((draft) => practice.logPaperHubMistake(draft, { entry }));
     ctx.showToast(
       lang === 'si'
         ? `"${topic}" වැරදි පොතට එක් කළා.`

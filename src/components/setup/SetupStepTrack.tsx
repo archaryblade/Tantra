@@ -17,7 +17,8 @@ import {
   getUpcomingDefaultSitting,
 } from '../../lib/studyEngine.ts';
 import { formatMin12, getTodayKey } from '../../lib/time.ts';
-import { getSubjectLabelI18n, useI18n } from '../../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSelect } from '../ui.tsx';
 import {
   AL_STREAMS,

@@ -16,8 +16,10 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { MathText } from '../components/MathText.tsx';
 import { AppSelect } from '../components/ui.tsx';
+import { practice } from '../commands/index.ts';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import {
   SYMBOLIC_EQUATIONS,
   checkDimensionalConsistency,
@@ -652,16 +654,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   }, [activeEq, solveTarget, inputVals, selectedUnits, sigFigs]);
 
   const togglePin = (card: FormulaCard) => {
-    ctx.mutateDb((draft) => {
-      const list = [...(draft.formulaCards || [])];
-      const idx = list.findIndex((x) => x.id === card.id);
-      if (idx >= 0) {
-        list[idx] = { ...list[idx], pinned: !list[idx].pinned, updatedAt: Date.now() };
-      } else {
-        list.unshift({ ...card, pinned: !card.pinned, updatedAt: Date.now() });
-      }
-      draft.formulaCards = list;
-    });
+    ctx.mutateDb((draft) => practice.toggleFormulaPin(draft, { card }));
   };
 
   const addFormula = (e: React.FormEvent) => {
@@ -686,9 +679,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       custom: true,
       updatedAt: Date.now(),
     };
-    ctx.mutateDb((draft) => {
-      draft.formulaCards = [item, ...(draft.formulaCards || [])];
-    });
+    ctx.mutateDb((draft) => practice.addFormulaCard(draft, { card: item }));
     setTitle('');
     setFormula('');
     setNote('');
@@ -914,9 +905,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                         type="button"
                         title={t('common.delete')}
                         onClick={() =>
-                          ctx.mutateDb((draft) => {
-                            draft.formulaCards = (draft.formulaCards || []).filter((c) => c.id !== card.id);
-                          })
+                          ctx.mutateDb((draft) => practice.deleteFormulaCard(draft, { cardId: card.id }))
                         }
                         className="glass-subtle rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
                       >

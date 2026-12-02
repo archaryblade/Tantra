@@ -27,7 +27,7 @@ import {
   extractVideoFilesFromDrop,
   saveLocalVideoFiles,
 } from '../../lib/videoStore.ts';
-import { useI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 
 interface SettingsWallpapersSectionProps {
   appearance: UiAppearanceSettings;

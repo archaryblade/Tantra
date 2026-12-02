@@ -6,7 +6,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { clamp } from './math.ts';
-import { getTodayKey, diffDays, parseDateKey, getNowMinutes } from './time.ts';
+import { getTodayKey, diffDays, parseDateKey, getNowMinutes, nowMs as clockNowMs } from './time.ts';
 
 export const TRADE_COST = 1500;
 export const PENALTY_UNDO = 250;
@@ -59,7 +59,7 @@ export function getAllBlocks(db: WorklogDB): ScheduleBlock[] {
   ]);
 }
 
-export function getBlockLiveSec(b: ScheduleBlock, nowMs = Date.now()): number {
+export function getBlockLiveSec(b: ScheduleBlock, nowMs = clockNowMs()): number {
   const base = Math.max(0, b.elapsedSec || 0);
   if (b.status === 'running' && b.lastStartedAt) {
     return base + Math.max(0, Math.floor((nowMs - b.lastStartedAt) / 1000));
@@ -79,7 +79,7 @@ export function getMinCompleteSec(b: ScheduleBlock): number {
 
 export function getBreakRemainingSec(
   b: ScheduleBlock,
-  nowMs = Date.now(),
+  nowMs = clockNowMs(),
   blockDayKey?: string
 ): number {
   const todayKey = getTodayKey();
@@ -99,7 +99,7 @@ export function getBreakRemainingSec(
   return Math.max(0, Math.ceil((endMs - nowMs) / 1000));
 }
 
-export function getBlockEffectiveSec(b: ScheduleBlock, nowMs = Date.now()): number {
+export function getBlockEffectiveSec(b: ScheduleBlock, nowMs = clockNowMs()): number {
   const live = getBlockLiveSec(b, nowMs);
   const idealMin =
     b.ideal ||

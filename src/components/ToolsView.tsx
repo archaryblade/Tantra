@@ -11,16 +11,18 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { AnimationLevel, PlanConfig, ScheduleBlock, WorklogDB } from '../types.ts';
-import type { WakefulController } from '../lib/useWakeful.ts';
-import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
-import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
+import type { WakefulController } from '../hooks/useWakeful.ts';
+import type { StudyAudioToolsController } from '../hooks/useStudyAudioTools.ts';
+import type { BodyDoublingController } from '../hooks/useBodyDoubling.ts';
 import type { ParakeetVoiceController } from '../lib/parakeetVoiceEngine.ts';
 import {
   getSessionPresetsLocalized,
   type LiveCognitiveState,
   type SessionPresetId,
 } from '../lib/studyEngine.ts';
-import { useI18n, type I18nKey } from '../lib/i18n.ts';
+import { type I18nKey } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { profile } from '../commands/index.ts';
 import {
   getDefaultEnabledToolIds,
   getExperimentalToolPlugins,
@@ -197,10 +199,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       onClearRequestedDictionaryWord,
       onLookupDictionaryWord,
       onNavigateTool: (toolId: string) => {
-        mutateDb((draft) => {
-          const cur = resolveEnabledToolIds(draft);
-          if (!cur.includes(toolId)) draft.enabledTools = [...cur, toolId];
-        });
+        mutateDb((draft) =>
+          profile.enableTools(draft, { toolIds: [toolId], defaultToolIds: getDefaultEnabledToolIds() })
+        );
         setActiveToolId(toolId);
       },
     }),
@@ -241,9 +242,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       ? rawSavedIds.filter((id) => id !== pluginId)
       : Array.from(new Set([...rawSavedIds, pluginId]));
 
-    mutateDb((draft) => {
-      draft.enabledTools = nextIds;
-    });
+    mutateDb((draft) => profile.setEnabledTools(draft, { toolIds: nextIds }));
     if (!isCurrentlyEnabled) {
       setActiveToolId(pluginId);
       const toolLabel = plugin ? getToolTitle(plugin.id, plugin.name) : pluginId;
@@ -257,9 +256,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       ? db.enabledTools.filter((id) => getToolPlugin(id)?.experimental)
       : [];
     const nextIds = Array.from(new Set([...visibleIds, ...preservedHidden]));
-    mutateDb((draft) => {
-      draft.enabledTools = nextIds;
-    });
+    mutateDb((draft) => profile.setEnabledTools(draft, { toolIds: nextIds }));
     if (!activeToolId && visibleIds[0]) {
       setActiveToolId(visibleIds[0]);
     }
@@ -270,18 +267,14 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     const preservedHidden = !experimentalEnabled && Array.isArray(db.enabledTools)
       ? db.enabledTools.filter((id) => getToolPlugin(id)?.experimental)
       : [];
-    mutateDb((draft) => {
-      draft.enabledTools = preservedHidden;
-    });
+    mutateDb((draft) => profile.setEnabledTools(draft, { toolIds: preservedHidden }));
     setSplitMode(false);
     showToast(lang === 'si' ? 'සියලු මෙවලම් අක්‍රීය කළා.' : 'Disabled all tools.');
   };
 
   const resetDefaultPlugins = () => {
     const defaults = getDefaultEnabledToolIds();
-    mutateDb((draft) => {
-      draft.enabledTools = defaults;
-    });
+    mutateDb((draft) => profile.setEnabledTools(draft, { toolIds: defaults }));
     if (defaults[0]) {
       setActiveToolId(defaults[0]);
     }

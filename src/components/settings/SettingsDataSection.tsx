@@ -15,7 +15,7 @@ import {
   type EventLogCategory,
   type EventLogEntry,
 } from '../../lib/trustAndGraph.ts';
-import { useI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSelect } from '../ui.tsx';
 
 interface SettingsDataSectionProps {

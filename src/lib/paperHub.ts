@@ -1,5 +1,6 @@
 import type { OmrAttemptRecord, PaperAttemptRecord, WorklogDB } from '../types.ts';
 import { canonicalizeSubjectName } from './examPrep.ts';
+import { nowMs, nowDate } from './time.ts';
 
 export type PaperKind = 'full-paper' | 'marking-scheme' | 'paper-and-ms';
 export type PaperExamType = 'al' | 'provincial' | 'school' | 'mock';
@@ -173,7 +174,7 @@ export function inferPaperMetaFromFilename(
 
   // Year (1970..2039)
   const yearMatch = clean.match(/(?:19[7-9]\d|20[0-3]\d)/);
-  const year = yearMatch ? Number(yearMatch[0]) : new Date().getFullYear();
+  const year = yearMatch ? Number(yearMatch[0]) : nowDate().getFullYear();
 
   // Subject
   let rawSubj = 'General';
@@ -341,7 +342,7 @@ export async function cacheBlobBySha(sha256: string, blob: Blob): Promise<void> 
     sha256,
     mimeType: blob.type || 'application/pdf',
     data: buf,
-    cachedAt: Date.now(),
+    cachedAt: nowMs(),
   } satisfies CachedBlobPayload);
 }
 

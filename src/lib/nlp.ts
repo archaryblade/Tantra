@@ -23,7 +23,7 @@ import {
 } from './scheduler.ts';
 import { resolveUnitByText } from './planImport.ts';
 import type { Language } from './i18n.ts';
-import { addDays, formatMin12, getNowMinutes, getTodayKey, parseClockStr } from './time.ts';
+import { addDays, formatMin12, getNowMinutes, getTodayKey, nowMs as clockNowMs, parseClockStr } from './time.ts';
 import { TRADE_COST, getBlockLiveSec } from './xp.ts';
 
 function findTargetBlock(
@@ -372,7 +372,7 @@ export function applyPlannerActions(
         const breakDay = ensureDayRecord(db, breakDayKey, plan);
         const list = breakDay[breakDay.track] || [];
         const dur = clamp(Math.round(a.minutes || getEffectiveBreakMin(breakDay, db, plan)), 1, 180);
-        const nowMs = Date.now();
+        const nowMs = clockNowMs();
         const liveNowMin = getNowMinutes(breakDayKey);
         const endMs = nowMs + dur * 60_000;
         for (const dRec of Object.values(db.days || {})) {
@@ -469,7 +469,7 @@ export function applyPlannerActions(
           0
         );
         const blk: ScheduleBlock = {
-          id: `${dayKey}${day.track[0]}a_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          id: `${dayKey}${day.track[0]}a_${clockNowMs().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           start: startMin,
           end: startMin + dur,
           orig: [startMin, startMin + dur],
@@ -690,7 +690,7 @@ export function applyPlannerActions(
         const blk = findTargetBlock(list, a.id, a.title, { preferMovable: true });
         if (blk && !isImmutableClass(blk)) {
           blk.status = 'missed';
-          blk.skippedAt = Date.now();
+          blk.skippedAt = clockNowMs();
           blk.needsTrade = true;
           packDaySchedule(dayKey, db, plan, { pullFromNow: isToday });
           summary.push(

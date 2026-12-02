@@ -18,9 +18,11 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MathText } from '../components/MathText.tsx';
+import { practice, progress } from '../commands/index.ts';
 import { fmtMinSec } from '../lib/format.ts';
 import { canonicalizeSubjectName, getEducationScopeLabel } from '../lib/examPrep.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import {
   buildWeakTopicMockExam,
   filterExamSetsForProfile,
@@ -159,27 +161,16 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       }
 
       // Persist result + mistakes synchronously before signing audit entry
-      ctx.mutateDb((draft) => {
-        draft.mockExamResults = [result, ...(draft.mockExamResults || [])].slice(0, 100);
-        if (newConfSamples.length > 0) {
-          draft.confidenceSamples = [
-            ...(draft.confidenceSamples || []),
-            ...newConfSamples,
-          ].slice(-300);
-        }
-        if (missedEntries.length > 0) {
-          draft.mistakeNotebook = [...missedEntries, ...(draft.mistakeNotebook || [])].slice(0, 150);
-        }
-      });
+      ctx.mutateDb((draft) =>
+        practice.recordMockExamResult(draft, { result, newConfSamples, missedEntries })
+      );
 
       void appendSignedAuditEntry(
         ctx.db.auditChain,
         'mock_exam',
         `${currentSet.title}: ${result.score}/${result.total} (${result.pct}%)`
       ).then((nextChain) => {
-        ctx.mutateDb((draft) => {
-          draft.auditChain = nextChain;
-        });
+        ctx.mutateDb((draft) => progress.setAuditChain(draft, { chain: nextChain }));
       });
 
       setLatestReview({ result, set: currentSet, answers: curAnswers });
@@ -264,9 +255,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       return;
     }
     const newSet = res.set;
-    ctx.mutateDb((draft) => {
-      draft.mockExamSets = [newSet, ...(draft.mockExamSets || [])];
-    });
+    ctx.mutateDb((draft) => practice.addMockExamSet(draft, { set: newSet }));
     setSelectedSetId(newSet.id);
     setImportText('');
     setImportTitle('');
@@ -492,9 +481,9 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               type="button"
               onClick={() => {
                 const assembled = buildWeakTopicMockExam(ctx.db, 12, undefined, lang);
-                ctx.mutateDb((draft) => {
-                  draft.mockExamSets = [assembled, ...(draft.mockExamSets || [])].slice(0, 40);
-                });
+                ctx.mutateDb((draft) =>
+                  practice.addMockExamSet(draft, { set: assembled, maxCount: 40 })
+                );
                 setSelectedSetId(assembled.id);
                 startExam(assembled, true);
               }}
@@ -643,9 +632,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       title={t('common.delete')}
                       onClick={(e) => {
                         e.stopPropagation();
-                        ctx.mutateDb((draft) => {
-                          draft.mockExamSets = (draft.mockExamSets || []).filter((x) => x.id !== s.id);
-                        });
+                        ctx.mutateDb((draft) => practice.deleteMockExamSet(draft, { setId: s.id }));
                       }}
                       className="text-slate-400 hover:text-rose-500"
                     >
@@ -766,9 +753,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                           state: 'new',
                           dueAt: 0,
                         };
-                        ctx.mutateDb((draft) => {
-                          draft.fsrsCards = [card, ...(draft.fsrsCards || [])];
-                        });
+                        ctx.mutateDb((draft) => practice.prependFsrsCards(draft, { cards: [card] }));
                         ctx.showToast(
                           isSi
                             ? 'මඟහැරුණු ප්‍රශ්නය ස්මාර්ට් මතක කාඩ්පත් වෙත එක් කරන ලදී.'

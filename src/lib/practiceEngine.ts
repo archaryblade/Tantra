@@ -2,6 +2,7 @@ import { fsrs, generatorParameters, Rating, State, type Card as TsFsrsCard, type
 import type { ConfidenceSample, EducationLevelId, FsrsCard, MentalMathElo, MistakeEntry, MistakeErrorType } from '../types.ts';
 import { SYMBOLIC_EQUATIONS, formatSigFigs } from './mathEngine.ts';
 import { clamp } from './math.ts';
+import { nowMs as clockNowMs } from './time.ts';
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -1539,7 +1540,7 @@ function toTsFsrsGrade(rating: FsrsRating): Grade {
 export function scheduleFsrsCard(
   card: FsrsCard,
   rating: FsrsRating,
-  nowMs = Date.now()
+  nowMs = clockNowMs()
 ): FsrsCard {
   const elapsedDays = card.lastReviewedAt
     ? Math.max(0, (nowMs - card.lastReviewedAt) / MS_PER_DAY)
@@ -1591,7 +1592,7 @@ export function scheduleFsrsCard(
   };
 }
 
-export function computeFsrsDueRisk(cards: FsrsCard[], nowMs = Date.now()): {
+export function computeFsrsDueRisk(cards: FsrsCard[], nowMs = clockNowMs()): {
   dueCount: number;
   overdueCount: number;
   avgRetrievability: number;

@@ -1,5 +1,19 @@
 import type { TrackType, WorklogDB } from '../types.ts';
 
+let nowProvider: (() => number) | null = null;
+
+export function setNowProvider(fn: (() => number) | null): void {
+  nowProvider = fn;
+}
+
+export function nowMs(): number {
+  return nowProvider ? nowProvider() : Date.now();
+}
+
+export function nowDate(): Date {
+  return new Date(nowMs());
+}
+
 export function formatLocalDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -9,7 +23,7 @@ export function formatLocalDate(d: Date): string {
 
 export function getTodayKey(): string {
   // Study day resets at 4:00 AM local time to match up to 4:00 AM late-night sleep targets
-  return formatLocalDate(new Date(Date.now() - 4 * 3600 * 1000));
+  return formatLocalDate(new Date(nowMs() - 4 * 3600 * 1000));
 }
 
 export function parseDateKey(dayKey: string): Date {
@@ -32,7 +46,7 @@ export function diffDays(a: string, b: string): number {
 
 export function getNowMinutes(dayKey = getTodayKey()): number {
   const base = parseDateKey(dayKey).getTime();
-  return Math.max(0, Math.floor((Date.now() - base) / 60000));
+  return Math.max(0, Math.floor((nowMs() - base) / 60000));
 }
 
 export function formatMin12(min: number, lang: 'en' | 'si' = 'en'): string {
@@ -116,7 +130,8 @@ export function parseTemplateRangeList(times: string[]): Array<[number, number]>
 }
 
 export function formatDurationSec(sec: number, lang: 'en' | 'si' = 'en'): string {
-  const totalMin = Math.max(0, Math.round(sec / 60));
+  const safe = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+  const totalMin = Math.round(safe / 60);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (lang === 'si') return `${h}පැ ${String(m).padStart(2, '0')}මි`;
@@ -124,7 +139,7 @@ export function formatDurationSec(sec: number, lang: 'en' | 'si' = 'en'): string
 }
 
 export function formatHms(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
+  const s = Number.isFinite(sec) ? Math.max(0, Math.floor(sec)) : 0;
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const r = s % 60;

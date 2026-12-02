@@ -1,0 +1,112 @@
+import type {
+  AuditChainEntry,
+  PaperClassEntry,
+  PaperClassGroup,
+  PlanConfig,
+  TermTestRecord,
+  WorklogDB,
+} from '../types.ts';
+import { ensureDayRecord } from '../lib/migrate.ts';
+import { nowMs } from '../lib/time.ts';
+
+export function updateDayLog(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: {
+    date: string;
+    patch: {
+      questionsDone?: number;
+      extraFullPapers?: number;
+      notes?: string;
+      paperSections?: NonNullable<WorklogDB['days'][string]['paperSections']>;
+    };
+  }
+): void {
+  const d = ensureDayRecord(draft, args.date, plan);
+  if (args.patch.questionsDone !== undefined) d.questionsDone = args.patch.questionsDone;
+  if (args.patch.extraFullPapers !== undefined) d.extraFullPapers = args.patch.extraFullPapers;
+  if (args.patch.notes !== undefined) d.notes = args.patch.notes;
+  if (args.patch.paperSections !== undefined) d.paperSections = args.patch.paperSections;
+}
+
+export function addPaperClass(
+  draft: WorklogDB,
+  args: { group: Omit<PaperClassGroup, 'id' | 'entries'> }
+): void {
+  draft.paperClasses = [
+    ...(draft.paperClasses || []),
+    {
+      ...args.group,
+      id: `pc_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      entries: [],
+    },
+  ];
+}
+
+export function deletePaperClass(draft: WorklogDB, args: { classId: string }): void {
+  draft.paperClasses = (draft.paperClasses || []).filter((c) => c.id !== args.classId);
+}
+
+export function addPaperClassEntry(
+  draft: WorklogDB,
+  args: { classId: string; entry: Omit<PaperClassEntry, 'id'> }
+): void {
+  draft.paperClasses = (draft.paperClasses || []).map((c) =>
+    c.id === args.classId
+      ? {
+          ...c,
+          entries: [
+            {
+              ...args.entry,
+              id: `pce_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            },
+            ...(c.entries || []),
+          ],
+        }
+      : c
+  );
+}
+
+export function deletePaperClassEntry(
+  draft: WorklogDB,
+  args: { classId: string; entryId: string }
+): void {
+  draft.paperClasses = (draft.paperClasses || []).map((c) =>
+    c.id === args.classId
+      ? { ...c, entries: (c.entries || []).filter((e) => e.id !== args.entryId) }
+      : c
+  );
+}
+
+export function updateTermTest(
+  draft: WorklogDB,
+  args: { term: 1 | 2 | 3 | 4 | 5 | 6; patch: Partial<TermTestRecord> }
+): void {
+  const list = [...(draft.termTests || [])];
+  const idx = list.findIndex((t) => t.term === args.term);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...args.patch };
+  } else {
+    const grade = args.term <= 3 ? 12 : 13;
+    const subTerm = ((args.term - 1) % 3) + 1;
+    list.push({
+      term: args.term,
+      label: `Grade ${grade} · Term ${subTerm}`,
+      customSubjects: [],
+      ...args.patch,
+    });
+  }
+  draft.termTests = list.sort((a, b) => a.term - b.term);
+}
+
+export function setAuditChain(draft: WorklogDB, args: { chain: AuditChainEntry[] }): void {
+  draft.auditChain = args.chain;
+}
+
+export function applySignedAuditEntry(draft: WorklogDB, args: { signed: AuditChainEntry }): void {
+  draft.auditChain = (draft.auditChain || []).map((e) =>
+    e.idx === args.signed.idx && e.ts === args.signed.ts && e.hash === args.signed.hash
+      ? args.signed
+      : e
+  );
+}

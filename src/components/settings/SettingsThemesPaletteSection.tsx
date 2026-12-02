@@ -33,7 +33,7 @@ import {
   getThemeMetaI18n,
   parseW3cTokensJson,
 } from '../../lib/themes.ts';
-import { useI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 
 interface SettingsThemesPaletteSectionProps {
   appearance: UiAppearanceSettings;

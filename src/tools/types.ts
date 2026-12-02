@@ -1,8 +1,10 @@
 import type React from 'react';
 import type { AnimationLevel, PlanConfig, ScheduleBlock, WorklogDB } from '../types.ts';
-import type { WakefulController } from '../lib/useWakeful.ts';
-import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
-import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
+import type {
+  BodyDoublingController,
+  StudyAudioToolsController,
+  WakefulController,
+} from '../lib/controllerTypes.ts';
 import type { LiveCognitiveState } from '../lib/studyEngine.ts';
 import type { ParakeetVoiceController } from '../lib/parakeetVoiceEngine.ts';
 

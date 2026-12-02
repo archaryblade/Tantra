@@ -1,4 +1,5 @@
 import type { VideoWallpaperItem } from '../types.ts';
+import { nowMs } from './time.ts';
 
 const DB_NAME = 'learnos_live_wallpapers_v1';
 const STORE_NAME = 'videos';
@@ -60,7 +61,7 @@ export async function saveLocalVideoFiles(files: FileList | File[]): Promise<Vid
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const now = Date.now();
+    const now = nowMs();
     list.forEach((file, idx) => {
       const id = `lvid_${now.toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
       const record: StoredVideoRecord = {

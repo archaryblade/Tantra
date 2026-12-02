@@ -457,6 +457,7 @@ export const AccountBar: React.FC<AccountBarProps> = ({
         trigger={
           <button
             type="button"
+            data-testid="btn-account-menu"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white transition-colors whitespace-nowrap"
             title={isSi ? 'ගිණුම හා ඉක්මන් පාලන' : 'Account & Quick Controls'}
           >
@@ -662,6 +663,7 @@ export const AccountBar: React.FC<AccountBarProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                data-testid="btn-open-setup"
                 onClick={() => {
                   setOpen(false);
                   onOpenSetup();
@@ -696,6 +698,7 @@ export const AccountBar: React.FC<AccountBarProps> = ({
 
       <button
         type="button"
+        data-testid="btn-settings"
         onClick={onOpenSettings}
         className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white transition-colors"
         aria-label={settingsLabel}

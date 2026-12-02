@@ -25,7 +25,8 @@ import {
   Wifi,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { focus } from '../commands/index.ts';
 import {
   isSafeHttpUrl,
   mapClientPointToVideoNorm,
@@ -569,9 +570,7 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
       url,
       mode: newBookmarkMode,
     };
-    ctx.mutateDb((draft) => {
-      draft.portalBookmarks = [...(draft.portalBookmarks || []).slice(-23), item];
-    });
+    ctx.mutateDb((draft) => focus.addPortalBookmark(draft, { item }));
     setSelectedUrl(item.url);
     setMode(item.mode || 'capture');
     setNewLabel('');
@@ -579,9 +578,7 @@ export const ScreenPortalPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx })
   };
 
   const handleRemoveBookmark = (id: string) => {
-    ctx.mutateDb((draft) => {
-      draft.portalBookmarks = (draft.portalBookmarks || []).filter((b) => b.id !== id);
-    });
+    ctx.mutateDb((draft) => focus.removePortalBookmark(draft, { id }));
   };
 
   const getVideoEl = () => (mode === 'viewer' ? remoteVideoRef.current : localVideoRef.current);

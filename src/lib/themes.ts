@@ -10,6 +10,7 @@ import type {
   WallpaperId,
 } from '../types.ts';
 import { clamp } from './math.ts';
+import { nowMs } from './time.ts';
 
 export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
   themeId: 'obsidian',
@@ -648,7 +649,7 @@ function sanitizeCustomVisualTokens(
     typeof v === 'string' && v.trim() ? v.trim().slice(0, 180) : undefined;
   return {
     fileName: obj.fileName.trim().slice(0, 120),
-    uploadedAt: typeof obj.uploadedAt === 'number' ? obj.uploadedAt : Date.now(),
+    uploadedAt: typeof obj.uploadedAt === 'number' ? obj.uploadedAt : nowMs(),
     tokenCount: typeof obj.tokenCount === 'number' ? Math.max(0, Math.round(obj.tokenCount)) : 0,
     isDark: typeof obj.isDark === 'boolean' ? obj.isDark : undefined,
     bgCanvas: strOrUndef(obj.bgCanvas),
@@ -1127,7 +1128,7 @@ export function parseW3cTokensJson(
     ok: true,
     tokens: {
       fileName: fileName || 'custom.tokens.json',
-      uploadedAt: Date.now(),
+      uploadedAt: nowMs(),
       tokenCount: flat.size,
       isDark,
       bgCanvas,

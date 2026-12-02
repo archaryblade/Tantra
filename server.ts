@@ -19,12 +19,14 @@ import {
   type RawSyllabus,
 } from './src/lib/planImport.ts';
 import { sanitizeWorklogDB } from './src/lib/migrate.ts';
+import { FutureSchemaVersionError, migrateToCurrent } from './src/lib/schemaMigrations.ts';
 import {
   sanitizePortalInputEvent,
   type PortalPeerState,
   type PortalRole,
 } from './src/lib/portalProtocol.ts';
 import { searchCuratedStudyMusic } from './src/lib/youtube.ts';
+import { rotateDbBackups, writePreMigrationBackupSync } from './server/backups.ts';
 import type {
   ExamCampaign,
   PlanConfig,
@@ -34,33 +36,17 @@ import type {
   WorklogDB,
 } from './src/types.ts';
 
-if (process.env.LEARNOS_APP_DIR && !process.env.TANTRA_APP_DIR) {
-  console.warn('[deprecated] LEARNOS_APP_DIR is deprecated; use TANTRA_APP_DIR instead.');
-}
-if (process.env.LEARNOS_DATA_DIR && !process.env.TANTRA_DATA_DIR) {
-  console.warn('[deprecated] LEARNOS_DATA_DIR is deprecated; use TANTRA_DATA_DIR instead.');
-}
-if (process.env.LEARNOS_PORT && !process.env.TANTRA_PORT) {
-  console.warn('[deprecated] LEARNOS_PORT is deprecated; use TANTRA_PORT instead.');
-}
-
 const APP_DIR = process.env.TANTRA_APP_DIR
   ? path.resolve(process.env.TANTRA_APP_DIR)
-  : process.env.LEARNOS_APP_DIR
-    ? path.resolve(process.env.LEARNOS_APP_DIR)
-    : process.cwd();
+  : process.cwd();
 const DATA_DIR = process.env.TANTRA_DATA_DIR
   ? path.resolve(process.env.TANTRA_DATA_DIR)
-  : process.env.LEARNOS_DATA_DIR
-    ? path.resolve(process.env.LEARNOS_DATA_DIR)
-    : path.join(APP_DIR, 'data');
+  : path.join(APP_DIR, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const ARCHIVE_DIR = path.join(DATA_DIR, 'archive');
 const PLAN_CUSTOM_FILE = path.join(DATA_DIR, 'plan.json');
 const SYLLABUS_CUSTOM_FILE = path.join(DATA_DIR, 'syllabus.json');
-
-const MAX_ROTATING_BACKUPS = 20;
 
 class CorruptDbError extends Error {
   corruptBackupPath: string;
@@ -105,29 +91,7 @@ function writeJsonAtomicSync(filePath: string, payload: unknown): void {
 }
 
 async function rotateDbBackupBeforeOverwrite(): Promise<void> {
-  try {
-    if (!fs.existsSync(DB_FILE)) return;
-    await fs.promises.mkdir(BACKUPS_DIR, { recursive: true });
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`;
-    const backupFile = path.join(BACKUPS_DIR, `db-${stamp}.json`);
-    await fs.promises.copyFile(DB_FILE, backupFile);
-
-    const entries = (await fs.promises.readdir(BACKUPS_DIR))
-      .filter((name) => name.startsWith('db-') && name.endsWith('.json'))
-      .sort()
-      .reverse();
-    if (entries.length > MAX_ROTATING_BACKUPS) {
-      await Promise.all(
-        entries.slice(MAX_ROTATING_BACKUPS).map((oldName) =>
-          fs.promises.unlink(path.join(BACKUPS_DIR, oldName)).catch(() => undefined)
-        )
-      );
-    }
-  } catch (err) {
-    console.warn('[backup] failed to rotate db backup:', err);
-  }
+  await rotateDbBackups(DB_FILE, BACKUPS_DIR);
 }
 
 async function archiveAndPruneOldDaysIfEnabled(db: WorklogDB): Promise<void> {
@@ -261,15 +225,34 @@ function loadOrBootstrapDb(
   options: { bootstrapIfCorrupt?: boolean; persistIfMissing?: boolean } = {}
 ): WorklogDB {
   if (fs.existsSync(DB_FILE)) {
+    let parsed: unknown;
+    let parsedOk = false;
     try {
-      const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as Partial<WorklogDB>;
-      return sanitizeWorklogDB(parsed, plan, { preserveRunningTimers: true });
+      parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      parsedOk = true;
     } catch (err) {
       const corruptPath = preserveCorruptDbFile(err);
       if (!options.bootstrapIfCorrupt) {
         throw new CorruptDbError(corruptPath, err);
       }
       lastStartupCorruptBackupPath = corruptPath;
+    }
+
+    if (parsedOk) {
+      // Throw FutureSchemaVersionError BEFORE preserveCorruptDbFile so newer files stay untouched on disk.
+      const migrated = migrateToCurrent(parsed);
+      if (migrated.migratedFrom !== null) {
+        writePreMigrationBackupSync(DB_FILE, BACKUPS_DIR, migrated.migratedFrom);
+      }
+      try {
+        return sanitizeWorklogDB(migrated.raw, plan, { preserveRunningTimers: true });
+      } catch (err) {
+        const corruptPath = preserveCorruptDbFile(err);
+        if (!options.bootstrapIfCorrupt) {
+          throw new CorruptDbError(corruptPath, err);
+        }
+        lastStartupCorruptBackupPath = corruptPath;
+      }
     }
   }
   const sanitized = sanitizeWorklogDB(createEmptyWorklogDb(), plan, {
@@ -322,8 +305,60 @@ async function withTimeoutBudget<T>(promise: Promise<T>, maxMs: number, label: s
 }
 
 async function startServer() {
+  const portFlagIdx = process.argv.indexOf('--port');
+  const cliPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
+  const PORT =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : process.env.TANTRA_PORT
+        ? Number(process.env.TANTRA_PORT)
+        : process.env.PORT
+          ? Number(process.env.PORT)
+          : 3000;
+  const hostFlagIdx = process.argv.indexOf('--host');
+  const cliHost = hostFlagIdx >= 0 ? String(process.argv[hostFlagIdx + 1] || '').trim() : '';
+  const hasLanFlag = process.argv.includes('--lan');
+  const envAllowLan = process.env.TANTRA_ALLOW_LAN === '1';
+
+  let bindHost = '127.0.0.1';
+  if (cliHost) {
+    bindHost = cliHost;
+  } else if (hasLanFlag || envAllowLan) {
+    bindHost = '0.0.0.0';
+  }
+
+  const isLoopbackBind =
+    bindHost === '127.0.0.1' || bindHost === '::1' || bindHost === 'localhost';
+  const allowedLoopbackHosts = new Set([
+    `127.0.0.1:${PORT}`,
+    `localhost:${PORT}`,
+    `[::1]:${PORT}`,
+    ...(PORT === 80 ? ['127.0.0.1', 'localhost', '[::1]'] : []),
+  ]);
+
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
+
+  app.use((req, res, next) => {
+    const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+    if (isLoopbackBind && !allowedLoopbackHosts.has(hostHeader)) {
+      res.status(403).json({ error: 'Forbidden: invalid Host header in loopback mode' });
+      return;
+    }
+    if (req.method !== 'GET' && req.headers.origin) {
+      try {
+        const originHost = new URL(String(req.headers.origin)).host.toLowerCase();
+        if (!hostHeader || originHost !== hostHeader) {
+          res.status(403).json({ error: 'Forbidden: Origin host does not match Host header' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Forbidden: invalid Origin header' });
+        return;
+      }
+    }
+    next();
+  });
 
   const json1Mb = express.json({ limit: '1mb' });
   const json15Mb = express.json({ limit: '15mb' });
@@ -378,7 +413,15 @@ async function startServer() {
   });
 
   // Ensure initial blank db.json exists if missing (and preserve corrupt db.json safely on startup)
-  loadOrBootstrapDb(loadPlanAndSyllabus().plan, { bootstrapIfCorrupt: true });
+  try {
+    loadOrBootstrapDb(loadPlanAndSyllabus().plan, { bootstrapIfCorrupt: true });
+  } catch (err) {
+    if (err instanceof FutureSchemaVersionError) {
+      console.error(`[CRITICAL] ${err.message}`);
+    } else {
+      throw err;
+    }
+  }
 
   app.get('/api/bootstrap', (_req, res) => {
     try {
@@ -396,6 +439,10 @@ async function startServer() {
         ...(recoveryPath ? { corruptRecoveryPath: recoveryPath } : {}),
       });
     } catch (err) {
+      if (err instanceof FutureSchemaVersionError) {
+        res.status(500).json({ error: err.message });
+        return;
+      }
       if (err instanceof CorruptDbError) {
         res.status(500).json({ error: err.message, corruptBackupPath: err.corruptBackupPath });
         return;
@@ -411,6 +458,10 @@ async function startServer() {
       res.setHeader('Cache-Control', 'no-store');
       res.json(db);
     } catch (err) {
+      if (err instanceof FutureSchemaVersionError) {
+        res.status(500).json({ error: err.message });
+        return;
+      }
       if (err instanceof CorruptDbError) {
         res.status(500).json({ error: err.message, corruptBackupPath: err.corruptBackupPath });
         return;
@@ -435,7 +486,11 @@ async function startServer() {
           res.status(409).json({ rev: current.rev, db: current, error: 'stale' });
           return;
         }
-        const sanitizedIncoming = sanitizeWorklogDB(incoming, latestPlan, {
+        const migratedIncoming = migrateToCurrent(incoming);
+        if (migratedIncoming.migratedFrom !== null) {
+          writePreMigrationBackupSync(DB_FILE, BACKUPS_DIR, migratedIncoming.migratedFrom);
+        }
+        const sanitizedIncoming = sanitizeWorklogDB(migratedIncoming.raw, latestPlan, {
           preserveRunningTimers: true,
         });
         const nextDb: WorklogDB = {
@@ -447,6 +502,10 @@ async function startServer() {
         res.json({ rev: nextDb.rev, updated: nextDb.updated });
       });
     } catch (err) {
+      if (err instanceof FutureSchemaVersionError) {
+        res.status(500).json({ error: err.message });
+        return;
+      }
       if (err instanceof CorruptDbError) {
         res.status(500).json({ error: err.message, corruptBackupPath: err.corruptBackupPath });
         return;
@@ -481,8 +540,17 @@ async function startServer() {
       const mode = body.mode || 'upload';
 
       await runSerializedWrite(async () => {
-        const existingRev = readJsonFileSafe<Partial<WorklogDB>>(DB_FILE)?.rev;
+        const rawExistingDb = readJsonFileSafe<Partial<WorklogDB>>(DB_FILE);
+        const existingRev = rawExistingDb?.rev;
         const currentRev = Number(existingRev) || 1;
+        const loadMigratedExistingDb = (): Partial<WorklogDB> => {
+          if (!rawExistingDb) return createEmptyWorklogDb();
+          const resMig = migrateToCurrent(rawExistingDb);
+          if (resMig.migratedFrom !== null) {
+            writePreMigrationBackupSync(DB_FILE, BACKUPS_DIR, resMig.migratedFrom);
+          }
+          return resMig.raw;
+        };
 
         if (mode === 'reset_blank' || mode === 'reset_seed') {
           removeFileIfExists(PLAN_CUSTOM_FILE);
@@ -511,11 +579,11 @@ async function startServer() {
             res.status(400).json({ error: parsed.error });
             return;
           }
+          const curDb = loadMigratedExistingDb();
           await writeJsonAtomic(PLAN_CUSTOM_FILE, parsed.planRaw);
           invalidatePlanCache();
           const { plan: nextPlan, syllabusRaw, hasCustomPlan, hasCustomSyllabus } =
             loadPlanAndSyllabus();
-          const curDb = readJsonFileSafe<Partial<WorklogDB>>(DB_FILE) || createEmptyWorklogDb();
           const mergedRaw = applyPortablePlanDataToDb(curDb, parsed);
           const repaired = sanitizeWorklogDB(mergedRaw, nextPlan, {
             preserveRunningTimers: false,
@@ -539,6 +607,7 @@ async function startServer() {
             res.status(400).json({ error: parsed.error });
             return;
           }
+          const curDb = loadMigratedExistingDb();
           await writeJsonAtomic(
             SYLLABUS_CUSTOM_FILE,
             parsed.directUnits ? { directUnits: parsed.directUnits } : parsed.syllabusRaw || {}
@@ -546,7 +615,6 @@ async function startServer() {
           invalidatePlanCache();
           const { plan: nextPlan, syllabusRaw, hasCustomPlan, hasCustomSyllabus } =
             loadPlanAndSyllabus();
-          const curDb = readJsonFileSafe<Partial<WorklogDB>>(DB_FILE) || createEmptyWorklogDb();
           const repaired = sanitizeWorklogDB(curDb, nextPlan, {
             preserveRunningTimers: false,
           });
@@ -565,20 +633,21 @@ async function startServer() {
 
         if (mode === 'import_bundle' && body.bundle) {
           const b = body.bundle;
-          if (b.planRaw) {
-            await writeJsonAtomic(PLAN_CUSTOM_FILE, b.planRaw);
+          const existingDb = loadMigratedExistingDb();
+          const migratedDataRaw = b.dataRaw ? migrateToCurrent(b.dataRaw).raw : undefined;
+          const bundleNormalized = migratedDataRaw ? { ...b, dataRaw: migratedDataRaw } : b;
+          if (bundleNormalized.planRaw) {
+            await writeJsonAtomic(PLAN_CUSTOM_FILE, bundleNormalized.planRaw);
           }
-          if (b.directUnits && b.directUnits.length > 0) {
-            await writeJsonAtomic(SYLLABUS_CUSTOM_FILE, { directUnits: b.directUnits });
-          } else if (b.syllabusRaw) {
-            await writeJsonAtomic(SYLLABUS_CUSTOM_FILE, b.syllabusRaw);
+          if (bundleNormalized.directUnits && bundleNormalized.directUnits.length > 0) {
+            await writeJsonAtomic(SYLLABUS_CUSTOM_FILE, { directUnits: bundleNormalized.directUnits });
+          } else if (bundleNormalized.syllabusRaw) {
+            await writeJsonAtomic(SYLLABUS_CUSTOM_FILE, bundleNormalized.syllabusRaw);
           }
           invalidatePlanCache();
           const { plan: nextPlan, syllabusRaw, hasCustomPlan, hasCustomSyllabus } =
             loadPlanAndSyllabus();
-          const existingDb =
-            readJsonFileSafe<Partial<WorklogDB>>(DB_FILE) || createEmptyWorklogDb();
-          const baseSource = mergeBundleIntoDb(existingDb, b, nextPlan);
+          const baseSource = mergeBundleIntoDb(existingDb, bundleNormalized, nextPlan);
 
           const repaired = sanitizeWorklogDB(baseSource, nextPlan, {
             preserveRunningTimers: false,
@@ -602,9 +671,13 @@ async function startServer() {
           res.status(400).json({ error: parsedData.error });
           return;
         }
+        const migratedUpload = migrateToCurrent(parsedData.dbRaw);
+        if (migratedUpload.migratedFrom !== null) {
+          writePreMigrationBackupSync(DB_FILE, BACKUPS_DIR, migratedUpload.migratedFrom);
+        }
         const { plan: latestPlan, syllabusRaw, hasCustomPlan, hasCustomSyllabus } =
           loadPlanAndSyllabus();
-        const repaired = sanitizeWorklogDB(parsedData.dbRaw, latestPlan, {
+        const repaired = sanitizeWorklogDB(migratedUpload.raw, latestPlan, {
           preserveRunningTimers: false,
         });
         repaired.rev = currentRev + 1;
@@ -619,6 +692,10 @@ async function startServer() {
         });
       });
     } catch (err) {
+      if (err instanceof FutureSchemaVersionError) {
+        res.status(500).json({ error: err.message });
+        return;
+      }
       res.status(500).json({ error: String(err) });
     }
   });
@@ -1313,38 +1390,11 @@ async function startServer() {
     });
   });
 
-  const portFlagIdx = process.argv.indexOf('--port');
-  const cliPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
-  const PORT =
-    Number.isFinite(cliPort) && cliPort > 0
-      ? cliPort
-      : process.env.TANTRA_PORT
-        ? Number(process.env.TANTRA_PORT)
-        : process.env.LEARNOS_PORT
-          ? Number(process.env.LEARNOS_PORT)
-          : process.env.TANTRA_APP_DIR || process.env.LEARNOS_APP_DIR
-            ? Number(process.env.PORT || 3000)
-            : 3000;
-  const hostFlagIdx = process.argv.indexOf('--host');
-  const cliHost = hostFlagIdx >= 0 ? String(process.argv[hostFlagIdx + 1] || '').trim() : '';
-  const hasLanFlag = process.argv.includes('--lan');
-  const envLan = /^(1|true|yes)$/i.test(String(process.env.TANTRA_LAN || '').trim());
-  const envHost = String(process.env.TANTRA_HOST || '').trim();
-  const requestedHost = cliHost || envHost;
-
-  let bindHost = '127.0.0.1';
-  if (requestedHost === '127.0.0.1' || requestedHost === 'localhost') {
-    bindHost = '127.0.0.1';
-  } else if (hasLanFlag || envLan) {
-    bindHost = requestedHost || '0.0.0.0';
-  } else if (requestedHost) {
-    bindHost = requestedHost;
-  }
-
-  const isLoopbackBind = bindHost === '127.0.0.1' || bindHost === '::1' || bindHost === 'localhost';
   if (!isLoopbackBind) {
     console.warn(
-      `[SECURITY WARNING] Binding to "${bindHost}" exposes unauthenticated workspace routes (/db.json, /api/worklog, /api/import) on the network.`
+      `\n[SECURITY WARNING] Binding to "${bindHost}" exposes Tantra Nous on the network.\n` +
+        `  - Workspace routes (/db.json, /api/worklog, /api/import) have NO authentication.\n` +
+        `  - Anyone on the network can read, overwrite, or wipe your workspace.\n`
     );
   }
 

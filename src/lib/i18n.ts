@@ -1,4 +1,3 @@
-import { createContext, useContext } from 'react';
 import type { CategoryId } from '../types.ts';
 
 export type Language = 'en' | 'si';
@@ -1036,20 +1035,4 @@ export function getDayNameI18n(dow: number, lang: Language, short = false): stri
 export function getMonthNameI18n(monthIdx: number, lang: Language): string {
   const safe = ((monthIdx % 12) + 12) % 12;
   return translateWith(lang, `month.${safe}` as I18nKey);
-}
-
-export interface I18nContextValue {
-  lang: Language;
-  setLang: (next: Language) => void;
-  t: (key: I18nKey, vars?: TranslationVars) => string;
-}
-
-export const I18nContext = createContext<I18nContextValue>({
-  lang: 'en',
-  setLang: () => {},
-  t: (key, vars) => translateWith('en', key, vars),
-});
-
-export function useI18n(): I18nContextValue {
-  return useContext(I18nContext);
 }

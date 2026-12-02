@@ -20,7 +20,9 @@ import {
   getCanonicalSubjectOptions,
   getEducationScopeLabel,
 } from '../lib/examPrep.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { practice, progress } from '../commands/index.ts';
 import {
   computeCalibrationStats,
   detectMistakePattern,
@@ -317,43 +319,30 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     });
 
     // Record confidence sample + wrong-answer mistake synchronously before audit hash
-    ctx.mutateDb((draft) => {
-      draft.confidenceSamples = [
-        ...(draft.confidenceSamples || []),
-        {
-          id: `cs_${Date.now().toString(36)}`,
-          domain: 'practice' as const,
-          confidencePct: confidence,
-          correct: ok,
-          ts: Date.now(),
-        },
-      ].slice(-300);
-
-      if (!ok && mistake) {
-        const entry: MistakeEntry = {
-          id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
-          subject: canonicalizeSubjectName(problem.subject, ctx.db),
-          topic: problem.topic,
-          prompt: problem.promptLatex,
-          userAns: userAnsText,
-          expectedAns: expectedAnsText,
-          errorType: mistake.errorType,
-          reason: mistake.reason,
-          seed: problem.seed,
-          createdAt: Date.now(),
-        };
-        draft.mistakeNotebook = [entry, ...(draft.mistakeNotebook || [])].slice(0, 150);
-      }
-    });
+    const mistakeEntry: MistakeEntry | undefined =
+      !ok && mistake
+        ? {
+            id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
+            subject: canonicalizeSubjectName(problem.subject, ctx.db),
+            topic: problem.topic,
+            prompt: problem.promptLatex,
+            userAns: userAnsText,
+            expectedAns: expectedAnsText,
+            errorType: mistake.errorType,
+            reason: mistake.reason,
+            seed: problem.seed,
+            createdAt: Date.now(),
+          }
+        : undefined;
+    const attemptArgs = { confidencePct: confidence, correct: ok, mistakeEntry };
+    ctx.mutateDb((draft) => practice.recordPracticeAttempt(draft, attemptArgs));
 
     void appendSignedAuditEntry(
       ctx.db.auditChain,
       'practice',
       `${problem.subject} #${problem.seed}: ${ok ? 'Solved' : mistake?.errorType || 'Missed'}`
     ).then((nextChain) => {
-      ctx.mutateDb((draft) => {
-        draft.auditChain = nextChain;
-      });
+      ctx.mutateDb((draft) => progress.setAuditChain(draft, { chain: nextChain }));
     });
   };
 
@@ -386,26 +375,25 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     const delta = nextEloVal - oldElo;
     const nextMap = { ...elo, [skill]: nextEloVal };
 
-    ctx.mutateDb((draft) => {
-      draft.mentalMathElo = nextMap;
-      if (!ok) {
-        const mistake = detectMistakePattern(num, drill.expected, [], lang);
-        draft.mistakeNotebook = [
-          {
+    const drillMistake: MistakeEntry | undefined = !ok
+      ? (() => {
+          const m = detectMistakePattern(num, drill.expected, [], lang);
+          return {
             id: `mk_mm_${Date.now().toString(36)}`,
             subject: 'Maths',
             topic: `Mental Math (${skill})`,
             prompt: drill.promptLatex,
             userAns: drillInput.trim(),
             expectedAns: String(drill.expected),
-            errorType: mistake.errorType,
-            reason: mistake.reason,
+            errorType: m.errorType,
+            reason: m.reason,
             createdAt: Date.now(),
-          },
-          ...(draft.mistakeNotebook || []),
-        ].slice(0, 150);
-      }
-    });
+          };
+        })()
+      : undefined;
+    ctx.mutateDb((draft) =>
+      practice.recordMentalMathDrill(draft, { nextElo: nextMap, mistake: drillMistake })
+    );
     setDrillMsg({
       ok,
       text: isSi
@@ -447,24 +435,9 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       'fsrs_review',
       `FSRS ${updated.subject}: next in ${updated.scheduledDays}d`
     );
-    ctx.mutateDb((draft) => {
-      const list = [...(draft.fsrsCards || [])];
-      const idx = list.findIndex((c) => c.id === updated.id);
-      if (idx >= 0) list[idx] = updated;
-      else list.unshift(updated);
-      draft.fsrsCards = list;
-      draft.confidenceSamples = [
-        ...(draft.confidenceSamples || []),
-        {
-          id: `cs_fsrs_${Date.now().toString(36)}`,
-          domain: 'fsrs' as const,
-          confidencePct: rating >= 3 ? 85 : 50,
-          correct: rating >= 3,
-          ts: Date.now(),
-        },
-      ].slice(-300);
-      draft.auditChain = nextChain;
-    });
+    ctx.mutateDb((draft) =>
+      practice.rateFsrsCard(draft, { updatedCard: updated, rating, nextChain })
+    );
     setFlipped(false);
     ctx.showToast(
       updated.scheduledDays === 0
@@ -500,9 +473,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       state: 'new',
       dueAt: 0,
     };
-    ctx.mutateDb((draft) => {
-      draft.fsrsCards = [item, ...(draft.fsrsCards || [])];
-    });
+    ctx.mutateDb((draft) => practice.prependFsrsCards(draft, { cards: [item] }));
     setCardFront('');
     setCardBack('');
     setCardTags('');
@@ -1106,11 +1077,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               {mistakes.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    ctx.mutateDb((draft) => {
-                      draft.mistakeNotebook = [];
-                    })
-                  }
+                  onClick={() => ctx.mutateDb((draft) => practice.clearMistakeNotebook(draft))}
                   className="inline-flex items-center gap-1 text-xs text-rose-500 hover:underline"
                 >
                   <Trash2 className="h-3.5 w-3.5" />

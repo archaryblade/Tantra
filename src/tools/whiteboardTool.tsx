@@ -18,7 +18,8 @@ import {
 import { MathText } from '../components/MathText.tsx';
 import { AppSelect } from '../components/ui.tsx';
 import { BUILTIN_FSRS_CARDS, fsrsRetrievability } from '../lib/practiceEngine.ts';
-import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { clamp } from '../lib/math.ts';
 import { readJSON, writeJSON } from '../lib/safeStorage.ts';
 import type { FormulaCard, FsrsCard } from '../types.ts';

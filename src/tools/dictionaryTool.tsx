@@ -11,7 +11,8 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { practice } from '../commands/index.ts';
 import {
   QUICK_STUDY_WORDS,
   cleanDictionaryQuery,
@@ -67,14 +68,7 @@ const DictionaryToolPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   const toggleSaveWord = (word: string) => {
     const norm = word.trim().toLowerCase();
     if (!norm) return;
-    ctx.mutateDb((draft) => {
-      const cur = Array.isArray(draft.dictionarySavedWords) ? draft.dictionarySavedWords : [];
-      if (cur.includes(norm)) {
-        draft.dictionarySavedWords = cur.filter((w) => w !== norm);
-      } else {
-        draft.dictionarySavedWords = [norm, ...cur].slice(0, 200);
-      }
-    });
+    ctx.mutateDb((draft) => practice.toggleSavedDictionaryWord(draft, { word: norm }));
   };
 
   return (

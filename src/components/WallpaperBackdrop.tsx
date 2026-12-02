@@ -371,6 +371,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
   if (styleId === 'paper_white' || styleId === 'mono_ink' || styleId === 'neumorphic_calm') {
     return (
       <div
+        data-testid="wallpaper-backdrop"
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
         aria-hidden="true"
@@ -383,6 +384,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
   if (styleId === 'swiss_grid') {
     return (
       <div
+        data-testid="wallpaper-backdrop"
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-canvas)',
@@ -401,6 +403,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
   if (appearance.solidMode || appearance.wallpaperId === 'solid') {
     return (
       <div
+        data-testid="wallpaper-backdrop"
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
         aria-hidden="true"
@@ -423,6 +426,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
 
   return (
     <div
+      data-testid="wallpaper-backdrop"
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
       aria-hidden="true"

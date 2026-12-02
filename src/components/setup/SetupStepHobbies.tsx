@@ -8,7 +8,7 @@ import type {
 } from '../../types.ts';
 import { HOBBY_PRESETS } from '../../lib/studyEngine.ts';
 import { formatMin12 } from '../../lib/time.ts';
-import { useI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSelect } from '../ui.tsx';
 import {
   DAY_LETTERS_EN,

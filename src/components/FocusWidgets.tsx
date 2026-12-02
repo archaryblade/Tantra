@@ -15,14 +15,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { translateBlockTitle } from '../lib/scheduleI18n.ts';
 import { fmtMinSec } from '../lib/format.ts';
 import { clamp } from '../lib/math.ts';
 import { formatHms, formatMin12 } from '../lib/time.ts';
-import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
-import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
-import type { WakefulController } from '../lib/useWakeful.ts';
+import type { BodyDoublingController } from '../hooks/useBodyDoubling.ts';
+import type { StudyAudioToolsController } from '../hooks/useStudyAudioTools.ts';
+import type { WakefulController } from '../hooks/useWakeful.ts';
 import { getBlockLiveSec, getBreakRemainingSec, getMinCompleteSec } from '../lib/xp.ts';
 import type { ScheduleBlock } from '../types.ts';
 import { AnimatedCircularProgressBar, BorderBeam } from './magicui.tsx';

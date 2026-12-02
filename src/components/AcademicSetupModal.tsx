@@ -15,7 +15,7 @@ import {
 } from '../lib/studyEngine.ts';
 import type { SetupImportBundle } from '../lib/storageApi.ts';
 import { clamp } from '../lib/math.ts';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import {
   defaultStreamLabel,
   getPresetsKey,
@@ -267,6 +267,7 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
       aria-label={isSi ? 'පෞද්ගලික කාලසටහන් හා සැලසුම් නිර්මාපකය' : 'Personal Routine & Plan Designer'}
     >
       <motion.div
+        data-testid="academic-setup-modal"
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.2 }}

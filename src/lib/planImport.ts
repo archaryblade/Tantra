@@ -15,7 +15,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { clamp } from './math.ts';
-import { getTodayKey } from './time.ts';
+import { getTodayKey, nowMs } from './time.ts';
 import { isSafeAvatarDataUrl } from './avatar.ts';
 
 export const CM_TO_NIE_MAP: Record<string, string[]> = {
@@ -952,7 +952,7 @@ export function mergeBundleIntoDb(
           : inferredSubjects.length > 0
             ? inferredSubjects
             : ['Deep Work'],
-      updatedAt: Date.now(),
+      updatedAt: nowMs(),
     };
   }
 

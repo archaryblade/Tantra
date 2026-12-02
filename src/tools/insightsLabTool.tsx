@@ -10,7 +10,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
+import { focus } from '../commands/index.ts';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import {
   buildIcsCalendar,
@@ -117,11 +118,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           <button
             type="button"
-            onClick={() =>
-              ctx.mutateDb((draft) => {
-                draft.cognitiveAutoPilot = !draft.cognitiveAutoPilot;
-              })
-            }
+            onClick={() => ctx.mutateDb((draft) => focus.toggleCognitiveAutoPilot(draft))}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
               autoPilot
                 ? 'accent-btn'

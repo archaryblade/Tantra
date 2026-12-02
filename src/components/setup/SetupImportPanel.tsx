@@ -26,7 +26,7 @@ import {
   type SyllabusImportSummary,
 } from '../../lib/planImport.ts';
 import type { SetupImportBundle } from '../../lib/storageApi.ts';
-import { useI18n } from '../../lib/i18n.ts';
+import { useI18n } from '../../hooks/useI18n.ts';
 
 interface SetupImportPanelProps {
   hasCustomPlan?: boolean;

@@ -11,6 +11,11 @@ import {
 } from '../src/lib/mathEngine.ts';
 import { ensureDayRecord, hasAnyScheduleSource, resetTimelineFromDate, sanitizeWorklogDB } from '../src/lib/migrate.ts';
 import {
+  CURRENT_SCHEMA_VERSION,
+  FutureSchemaVersionError,
+  migrateToCurrent,
+} from '../src/lib/schemaMigrations.ts';
+import {
   applyPortablePlanDataToDb,
   buildEffectivePlan,
   createBlankPlanConfig,
@@ -93,7 +98,7 @@ import {
   updateMentalElo,
 } from '../src/lib/practiceEngine.ts';
 import { adjustScheduleForHardcoreHours, getDayCapacityInfo, packDaySchedule } from '../src/lib/scheduler.ts';
-import { getTodayKey } from '../src/lib/time.ts';
+import { formatDurationSec, formatHms, getTodayKey, setNowProvider } from '../src/lib/time.ts';
 import { fmtDuration, fmtMinSec } from '../src/lib/format.ts';
 import { clamp } from '../src/lib/math.ts';
 import { readJSON, writeJSON } from '../src/lib/safeStorage.ts';
@@ -105,9 +110,9 @@ import {
   verifySignedAuditProof,
 } from '../src/lib/trustAndGraph.ts';
 import { INTERFACE_STYLES, parseW3cTokensJson, resolveAppearance } from '../src/lib/themes.ts';
-import { MOODIST_CATEGORIES, MOODIST_SOUNDS } from '../src/lib/useStudyAudioTools.ts';
+import { MOODIST_CATEGORIES, MOODIST_SOUNDS } from '../src/hooks/useStudyAudioTools.ts';
 import { resolveEnabledToolIds } from '../src/tools/index.ts';
-import { parseOmrAnswerKey, scoreOmrQuestions } from '../src/tools/omrSheetTool.tsx';
+import { parseOmrAnswerKey, scoreOmrQuestions } from '../src/lib/omr.ts';
 import type { OmrQuestionRecord, PaperAttemptRecord, PlanConfig, ScheduleBlock } from '../src/types.ts';
 
 function loadReadOnlyPlan(): PlanConfig {
@@ -1136,6 +1141,12 @@ async function main() {
     assert.equal(fmtDuration(-10), '00:00');
     assert.equal(fmtDuration(59.8), '00:59');
     assert.equal(fmtDuration(3661.4), '1:01:01');
+    assert.equal(formatHms(-5), '00:00:00');
+    assert.equal(formatHms(Number.NaN), '00:00:00');
+    assert.equal(formatHms(3661.9), '01:01:01');
+    assert.equal(formatDurationSec(-120), '0h 00m');
+    assert.equal(formatDurationSec(Number.NaN), '0h 00m');
+    assert.equal(formatDurationSec(Number.POSITIVE_INFINITY, 'si'), '0පැ 00මි');
 
     // clamp bounds
     assert.equal(clamp(5, 0, 10), 5);
@@ -1172,6 +1183,93 @@ async function main() {
         (globalThis as Record<string, unknown>).window = prevWindow;
       }
     }
+  });
+
+  await test('18. Characterization tests: sanitizeWorklogDB, packDaySchedule, adjustScheduleForHardcoreHours & computeStats', () => {
+    const goldenPath = path.resolve(process.cwd(), 'scripts', 'golden', 'characterization.json');
+    const golden = JSON.parse(fs.readFileSync(goldenPath, 'utf8')) as {
+      fixedMs: number;
+      dayKey: string;
+      sanitized: unknown;
+      stats: unknown;
+      packResult: unknown;
+      packedDay: unknown;
+      hardcoreResult: unknown;
+      hardcoreDay: unknown;
+    };
+
+    setNowProvider(() => golden.fixedMs);
+    try {
+      const seed = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'seed-db.json'), 'utf8'));
+      const planRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'plan.json'), 'utf8'));
+      const sylRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'syllabus.json'), 'utf8'));
+      const plan = buildEffectivePlan(planRaw, sylRaw);
+
+      const norm = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+      const sanitized = sanitizeWorklogDB(seed, plan, { preserveRunningTimers: false });
+      assert.deepEqual(norm(sanitized), golden.sanitized);
+
+      const stats = computeStats(sanitized, plan);
+      assert.deepEqual(norm(stats), golden.stats);
+
+      const dbPack = structuredClone(sanitized);
+      const packResult = packDaySchedule(golden.dayKey, dbPack, plan, { pullFromNow: true });
+      assert.deepEqual(norm(packResult), golden.packResult);
+      assert.deepEqual(norm(dbPack.days[golden.dayKey]), golden.packedDay);
+
+      const dbHardcore = structuredClone(sanitized);
+      const hardcoreResult = adjustScheduleForHardcoreHours(golden.dayKey, 8, dbHardcore, plan);
+      assert.deepEqual(norm(hardcoreResult), golden.hardcoreResult);
+      assert.deepEqual(norm(dbHardcore.days[golden.dayKey]), golden.hardcoreDay);
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('19. Schema versioning: seed unchanged, v1->v2 sanitize match, migration step, and v99 rejection', () => {
+    const seed = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'seed-db.json'), 'utf8'));
+    const planRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'plan.json'), 'utf8'));
+    const sylRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'syllabus.json'), 'utf8'));
+    const plan = buildEffectivePlan(planRaw, sylRaw);
+
+    const migSeed = migrateToCurrent(seed);
+    assert.equal(migSeed.migratedFrom, null);
+    assert.deepEqual(migSeed.raw, seed);
+
+    const v1Copy = structuredClone(seed);
+    delete v1Copy.schemaVersion;
+    const migV1 = migrateToCurrent(v1Copy);
+    assert.equal(migV1.migratedFrom, null);
+    const sanDirect = sanitizeWorklogDB(seed, plan, { preserveRunningTimers: false });
+    const sanFromV1 = sanitizeWorklogDB(migV1.raw, plan, { preserveRunningTimers: false });
+    assert.equal(sanFromV1.schemaVersion, CURRENT_SCHEMA_VERSION);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify({ ...sanFromV1, updated: 0 })),
+      JSON.parse(JSON.stringify({ ...sanDirect, updated: 0 }))
+    );
+
+    const customMig = migrateToCurrent(
+      { ...v1Copy, schemaVersion: 1 },
+      [
+        {
+          from: 1,
+          to: 2,
+          run: (raw) => ({ ...raw, migratedTag: 'ok' }),
+        },
+      ]
+    );
+    assert.equal(customMig.migratedFrom, 1);
+    assert.equal(customMig.raw.schemaVersion, 2);
+    assert.equal((customMig.raw as Record<string, unknown>).migratedTag, 'ok');
+
+    const v99 = { ...seed, schemaVersion: 99, futureField: { nested: 1 } };
+    const snapshot = JSON.stringify(v99);
+    assert.throws(
+      () => migrateToCurrent(v99),
+      (err: unknown) => err instanceof FutureSchemaVersionError && err.foundVersion === 99
+    );
+    assert.equal(JSON.stringify(v99), snapshot);
   });
 
   console.log(`\nALL ${passed} TEST SUITES PASSED`);

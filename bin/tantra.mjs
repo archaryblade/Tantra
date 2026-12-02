@@ -46,7 +46,7 @@ function resolveProjectDir(explicitDir) {
     process.exit(1);
   }
 
-  const envDir = process.env.TANTRA_DIR || process.env.LEARNOS_DIR;
+  const envDir = process.env.TANTRA_DIR;
   if (envDir && isTantraProject(path.resolve(envDir))) {
     return path.resolve(envDir);
   }
@@ -132,6 +132,7 @@ Usage:
 
 Options for start/dev:
   --port, -p <number>       Port to run on (default: 3000)
+  --lan                     Bind 0.0.0.0 for LAN access (unauthenticated; default is 127.0.0.1)
   --bg, -d                  Run detached in the background and return immediately
   --open, -o                Open Tantra Nous in browser once ready
   --prod                    Run "npm run start" instead of "npm run dev"
@@ -154,6 +155,8 @@ function parseArgs(argv) {
       flags.open = true;
     } else if (arg === '--prod') {
       flags.prod = true;
+    } else if (arg === '--lan') {
+      flags.lan = true;
     } else if (arg === '--help' || arg === '-h') {
       flags.help = true;
     } else {
@@ -180,12 +183,14 @@ async function handleStart(flags) {
     ...process.env,
     PORT: String(port),
     ...(flags.prod ? { NODE_ENV: 'production' } : {}),
+    ...(flags.lan ? { TANTRA_ALLOW_LAN: '1' } : {}),
   };
+  const npmArgs = ['run', scriptName, ...(flags.lan ? ['--', '--lan'] : [])];
 
   if (flags.bg) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const outFd = fs.openSync(LOG_FILE, 'w');
-    const child = spawn(npmCmd, ['run', scriptName], {
+    const child = spawn(npmCmd, npmArgs, {
       cwd: projectDir,
       env,
       detached: true,
@@ -209,7 +214,7 @@ async function handleStart(flags) {
   }
 
   console.log(`Starting Tantra Nous in ${projectDir} -> npm run ${scriptName} (port ${port})`);
-  const child = spawn(npmCmd, ['run', scriptName], {
+  const child = spawn(npmCmd, npmArgs, {
     cwd: projectDir,
     env,
     stdio: 'inherit',

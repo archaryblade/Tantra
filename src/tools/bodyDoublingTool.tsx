@@ -39,14 +39,15 @@ import {
   type BodyDoublingMode,
   type EmoteStyle,
   type RoomPeerInfo,
-} from '../lib/useBodyDoubling.ts';
+} from '../hooks/useBodyDoubling.ts';
 import {
   CURATED_STUDY_MUSIC_TRACKS,
   YOUTUBE_MUSIC_SUGGESTION_CHIPS,
   parseYouTubeInput,
   searchCuratedStudyMusic,
 } from '../lib/youtube.ts';
-import { useI18n, getSubjectLabelI18n } from '../lib/i18n.ts';
+import { getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 
 interface MusicSearchItem {
   input: string;

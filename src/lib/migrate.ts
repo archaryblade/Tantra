@@ -25,14 +25,7 @@ import { clamp } from './math.ts';
 import { resolveUnitByText } from './planImport.ts';
 import { isSafeAvatarDataUrl } from './avatar.ts';
 import { isSafeHttpUrl } from './portalProtocol.ts';
-import {
-  addDays,
-  diffDays,
-  getTodayKey,
-  inferTrackForDate,
-  parseDateKey,
-  parseTemplateRangeList,
-} from './time.ts';
+import { addDays, diffDays, getTodayKey, inferTrackForDate, parseDateKey, parseTemplateRangeList, nowMs, nowDate } from './time.ts';
 import { getAllBlocks, getBlockEffectiveSec, calcUnitStats } from './xp.ts';
 
 export function createDefaultPaperClasses(): PaperClassGroup[] {
@@ -720,7 +713,7 @@ function sanitizeBlock(
   const preserveRunning = options.preserveRunningTimers !== false;
   if (copy.status === 'running') {
     const startedAt = copy.lastStartedAt;
-    const now = Date.now();
+    const now = nowMs();
     const validRecentStart =
       typeof startedAt === 'number' &&
       Number.isFinite(startedAt) &&
@@ -843,7 +836,7 @@ export function sanitizeWorklogDB(
     soundMuted: raw.soundMuted,
     appearance: raw.appearance,
     rev: Number(raw.rev) || 1,
-    updated: Number(raw.updated) || Date.now(),
+    updated: Number(raw.updated) || nowMs(),
     xpSpent: Number(raw.xpSpent) || 0,
     xpPenalty: Number(raw.xpPenalty) || 0,
     antiCheatLog: Array.isArray(raw.antiCheatLog) ? raw.antiCheatLog.slice(-60) : [],
@@ -1034,7 +1027,7 @@ export function sanitizeWorklogDB(
             note: typeof f.note === 'string' ? f.note.slice(0, 400) : undefined,
             pinned: Boolean(f.pinned),
             custom: f.custom !== false,
-            updatedAt: Number(f.updatedAt) || Date.now(),
+            updatedAt: Number(f.updatedAt) || nowMs(),
           }))
       : undefined,
     distractions: Array.isArray(raw.distractions)
@@ -1044,7 +1037,7 @@ export function sanitizeWorklogDB(
           .map((d, idx) => ({
             id: String(d.id || `dj_${idx}`),
             text: String(d.text).trim().slice(0, 240),
-            createdAt: Number(d.createdAt) || Date.now(),
+            createdAt: Number(d.createdAt) || nowMs(),
             resolved: Boolean(d.resolved),
           }))
       : undefined,
@@ -1085,7 +1078,7 @@ export function sanitizeWorklogDB(
             total: Math.max(1, Math.round(Number(r.total) || 1)),
             pct: clamp(Math.round(Number(r.pct) || 0), 0, 100),
             durationSec: Math.max(0, Math.round(Number(r.durationSec) || 0)),
-            takenAt: Number(r.takenAt) || Date.now(),
+            takenAt: Number(r.takenAt) || nowMs(),
             byTopic: Array.isArray(r.byTopic)
               ? r.byTopic.map((bt) => ({
                   topic: String(bt.topic || 'General'),
@@ -1109,7 +1102,7 @@ export function sanitizeWorklogDB(
             errorType: m.errorType || 'concept_gap',
             reason: String(m.reason || '').slice(0, 240),
             seed: typeof m.seed === 'number' ? m.seed : undefined,
-            createdAt: Number(m.createdAt) || Date.now(),
+            createdAt: Number(m.createdAt) || nowMs(),
           }))
       : undefined,
     fsrsCards: Array.isArray(raw.fsrsCards)
@@ -1129,7 +1122,7 @@ export function sanitizeWorklogDB(
             reps: Math.max(0, Math.round(Number(c.reps) || 0)),
             lapses: Math.max(0, Math.round(Number(c.lapses) || 0)),
             state: c.state || 'new',
-            dueAt: Number(c.dueAt) || Date.now(),
+            dueAt: Number(c.dueAt) || nowMs(),
             lastReviewedAt: typeof c.lastReviewedAt === 'number' ? c.lastReviewedAt : undefined,
           }))
       : undefined,
@@ -1150,7 +1143,7 @@ export function sanitizeWorklogDB(
             domain: s.domain || 'practice',
             confidencePct: clamp(Math.round(Number(s.confidencePct)), 0, 100),
             correct: Boolean(s.correct),
-            ts: Number(s.ts) || Date.now(),
+            ts: Number(s.ts) || nowMs(),
           }))
       : undefined,
     auditChain: Array.isArray(raw.auditChain)
@@ -1322,7 +1315,7 @@ export function sanitizeWorklogDB(
       delete stale.lastStartedAt;
       if (stale.cat === 'adaptive_buffer') {
         stale.status = 'completed';
-        stale.completedAt = new Date().toISOString();
+        stale.completedAt = nowDate().toISOString();
         delete stale.brk;
         delete stale.brkStartAt;
         delete stale.brkEndAt;

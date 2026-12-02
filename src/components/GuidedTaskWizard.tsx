@@ -32,7 +32,8 @@ import {
 } from '../lib/scheduler.ts';
 import { addDays, formatClock24, formatMin12, getNowMinutes, getTodayKey } from '../lib/time.ts';
 import { clamp } from '../lib/math.ts';
-import { getCatLabelI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { getCatLabelI18n, getSubjectLabelI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { translateBlockTitle, translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
 
 export type WizardFlow = 'choose' | 'exam_prep' | 'add' | 'tune' | 'manage';

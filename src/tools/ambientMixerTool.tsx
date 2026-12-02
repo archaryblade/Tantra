@@ -43,13 +43,14 @@ import {
   Waves,
   Wind,
 } from 'lucide-react';
+import { focus } from '../commands/index.ts';
 import { motion } from 'motion/react';
 import { AnimatedCircularProgressBar } from '../components/magicui.tsx';
 import { AppSelect } from '../components/ui.tsx';
 import { fmtMinSec } from '../lib/format.ts';
 import { clamp } from '../lib/math.ts';
 import { readJSON, writeJSON } from '../lib/safeStorage.ts';
-import { useI18n } from '../lib/i18n.ts';
+import { useI18n } from '../hooks/useI18n.ts';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import {
   BINAURAL_PRESETS,
@@ -58,7 +59,7 @@ import {
   computeSleepFadeMultiplier,
   type MoodistCategoryId,
   type MoodistSoundId,
-} from '../lib/useStudyAudioTools.ts';
+} from '../hooks/useStudyAudioTools.ts';
 import { getSpringForLevel } from '../lib/themes.ts';
 import type { NOf1Trial } from '../types.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
@@ -519,9 +520,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       note: trialNote.trim() || undefined,
       ts: Date.now(),
     };
-    ctx.mutateDb((draft) => {
-      draft.nOf1Trials = [entry, ...(draft.nOf1Trials || [])].slice(0, 120);
-    });
+    ctx.mutateDb((draft) => focus.addNOf1Trial(draft, { entry }));
     setTrialNote('');
     setTrialArm((a) => (a === 'binaural_40hz' ? 'control' : 'binaural_40hz'));
     ctx.showToast(
@@ -949,11 +948,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 {trials.length > 0 && (
                   <button
                     type="button"
-                    onClick={() =>
-                      ctx.mutateDb((draft) => {
-                        draft.nOf1Trials = [];
-                      })
-                    }
+                    onClick={() => ctx.mutateDb((draft) => focus.clearNOf1Trials(draft))}
                     title={isSi ? 'පරීක්ෂණ වාර්තාව මකන්න' : 'Clear N-of-1 trial log'}
                     className="glass-subtle rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
                   >

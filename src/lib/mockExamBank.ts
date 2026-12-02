@@ -2,6 +2,7 @@ import type { EducationLevelId, MockExamQuestion, MockExamSet, MockExamTopicScor
 import { matchesEducationScope } from './examPrep.ts';
 import { computeWeakTopicRanks } from './paperHub.ts';
 import { generateScalingProblem, generateWrongStepProblem } from './practiceEngine.ts';
+import { nowMs } from './time.ts';
 
 export interface BilingualMockQuestion {
   id: string;
@@ -1749,7 +1750,7 @@ export function filterExamSetsForProfile(sets: MockExamSet[], db: WorklogDB): Mo
 export function buildWeakTopicMockExam(
   db: WorklogDB,
   questionCount = 12,
-  seedBase = Date.now() % 100000,
+  seedBase = nowMs() % 100000,
   lang: 'en' | 'si' = 'en'
 ): MockExamSet {
   const ranks = computeWeakTopicRanks(db.paperAttempts || [], db.omrAttempts || []);
@@ -1876,7 +1877,7 @@ export function parseMockExamImport(
         correctIndex = Math.max(0, Math.min(options.length - 1, Math.round(correctIndex) || 0));
 
         questions.push({
-          id: String(q.id || `imp_${Date.now().toString(36)}_${i}`),
+          id: String(q.id || `imp_${nowMs().toString(36)}_${i}`),
           topic: String(q.topic || 'General').trim().slice(0, 80) || 'General',
           prompt: prompt.slice(0, 1000),
           options: options.map((o) => o.slice(0, 400)),
@@ -1891,7 +1892,7 @@ export function parseMockExamImport(
 
       return {
         set: {
-          id: `custom_set_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          id: `custom_set_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
           title: String(obj.title || fallbackTitle).trim().slice(0, 140) || fallbackTitle,
           subject: String(obj.subject || 'Custom').trim().slice(0, 60) || 'Custom',
           durationMin: Math.max(1, Math.min(240, Math.round(Number(obj.durationMin) || questions.length * 2))),
@@ -1929,7 +1930,7 @@ export function parseMockExamImport(
     correctIndex = Math.max(0, Math.min(options.length - 1, correctIndex));
 
     questions.push({
-      id: `csv_${Date.now().toString(36)}_${i}`,
+      id: `csv_${nowMs().toString(36)}_${i}`,
       topic,
       prompt,
       options,
@@ -1944,7 +1945,7 @@ export function parseMockExamImport(
 
   return {
     set: {
-      id: `custom_csv_${Date.now().toString(36)}`,
+      id: `custom_csv_${nowMs().toString(36)}`,
       title: fallbackTitle,
       subject: 'Imported CSV',
       durationMin: Math.max(5, Math.min(180, questions.length * 2)),
