@@ -164,7 +164,7 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
 
         {/* Feedback Learner Rating Bar */}
         <div className="glass-subtle mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="row-wrap">
             <span className="font-medium text-slate-700 dark:text-slate-300">
               {lang === 'si' ? 'අවසන් අනතුරු ඇඟවීම නිවැරදිද?' : 'Was the last alert right?'}
             </span>
@@ -268,7 +268,7 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
 
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="glass-subtle rounded-lg px-3 py-2">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="muted-2xs">
                   {lang === 'si' ? 'පහත බැලීම' : 'Looking down'}
                 </div>
                 <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
@@ -276,7 +276,7 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 </div>
               </div>
               <div className="glass-subtle rounded-lg px-3 py-2">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="muted-2xs">
                   {lang === 'si' ? 'ශරීර චලනය' : 'Body movement'}
                 </div>
                 <div className="mt-0.5 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -377,7 +377,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 checked={wakeful.settings.cLearn}
                 onChange={(e) => wakeful.updateSettings({ cLearn: e.target.checked })}
                 className="mt-0.5 h-3.5 w-3.5 rounded"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>
                 {lang === 'si'
@@ -391,7 +390,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 checked={wakeful.settings.cRead}
                 onChange={(e) => wakeful.updateSettings({ cRead: e.target.checked })}
                 className="mt-0.5 h-3.5 w-3.5 rounded"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>{t('sleep.readingSafe')}</span>
             </label>
@@ -401,7 +399,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 checked={wakeful.settings.cReuse}
                 onChange={(e) => wakeful.updateSettings({ cReuse: e.target.checked })}
                 className="mt-0.5 h-3.5 w-3.5 rounded"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>
                 {lang === 'si'
@@ -415,7 +412,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 checked={wakeful.settings.cLost}
                 onChange={(e) => wakeful.updateSettings({ cLost: e.target.checked })}
                 className="mt-0.5 h-3.5 w-3.5 rounded"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>{t('sleep.soundAlarmOnHidden')}</span>
             </label>
@@ -437,7 +433,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 value={wakeful.settings.sClose}
                 onChange={(e) => wakeful.updateSettings({ sClose: Number(e.target.value) })}
                 className="mt-1 w-full"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
             </div>
 
@@ -458,7 +453,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 value={wakeful.settings.sThr}
                 onChange={(e) => wakeful.updateSettings({ sThr: Number(e.target.value) })}
                 className="mt-1 w-full"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
             </div>
 
@@ -477,7 +471,6 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
                 value={wakeful.settings.sVol}
                 onChange={(e) => wakeful.updateSettings({ sVol: Number(e.target.value) })}
                 className="mt-1 w-full"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
             </div>
           </div>
@@ -487,12 +480,12 @@ const SleepDetectorPanel: React.FC<{ wakeful: WakefulController }> = ({ wakeful 
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {t('sleep.eventsLog')}
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="muted-xs">
             {lang === 'si'
               ? `ඇගයුම් ${wakeful.history.length} ක් උපාංගයේ සුරැකී ඇත.`
               : `Settings${wakeful.hasCalibration ? ', calibration' : ''}, ${wakeful.history.length} rated alert${wakeful.history.length === 1 ? '' : 's'}${wakeful.modelBytes > 0 ? `, & offline face model (${(wakeful.modelBytes / 1048576).toFixed(1)} MB)` : ''}.`}
           </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="row-wrap">
             <button
               type="button"
               onClick={wakeful.exportWakefulJson}

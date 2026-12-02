@@ -21,8 +21,10 @@ import {
   getUpcomingDefaultSitting,
   getWakeMinForTrack,
 } from './studyEngine.ts';
+import { clamp } from './math.ts';
 import { resolveUnitByText } from './planImport.ts';
 import { isSafeAvatarDataUrl } from './avatar.ts';
+import { isSafeHttpUrl } from './portalProtocol.ts';
 import {
   addDays,
   diffDays,
@@ -102,7 +104,7 @@ function buildDayFromBlueprint(
   const dow = parseDateKey(dayKey).getDay();
   const wakeMin = getWakeMinForTrack(track, db);
   const cutoffMin = Math.max(wakeMin + 180, db.sleepCutoffMin || 1380);
-  const brkGap = Math.max(5, Math.min(30, db.breakMin ?? 15));
+  const brkGap = clamp(db.breakMin ?? 15, 5, 30);
   const dayOff = Math.max(0, diffDays(plan.meta.start || getTodayKey(), dayKey));
   const insights = bp.autoAdaptEnabled ? computeAdaptiveInsights(db, plan) : null;
 
@@ -136,7 +138,7 @@ function buildDayFromBlueprint(
   for (const cls of bp.recurringClasses || []) {
     if (!cls.days?.includes(dow)) continue;
     const s = Math.max(wakeMin, cls.startMin);
-    const dur = Math.max(30, Math.min(600, cls.durationMin));
+    const dur = clamp(cls.durationMin, 30, 600);
     const e = s + dur;
     blocks.push({
       id: makeId('cls'),
@@ -161,7 +163,7 @@ function buildDayFromBlueprint(
   for (const ft of bp.freeTimes || []) {
     if (!ft.days?.includes(dow)) continue;
     const s = Math.max(wakeMin, ft.startMin);
-    const dur = Math.max(15, Math.min(360, ft.durationMin));
+    const dur = clamp(ft.durationMin, 15, 360);
     const e = s + dur;
     blocks.push({
       id: makeId('ft'),
@@ -185,10 +187,10 @@ function buildDayFromBlueprint(
   const bt = bp.bodyTraining;
   if (bt && bt.enabled && bt.style !== 'none' && bt.days?.includes(dow)) {
     const trainCat = getTrainingCategoryForStyle(bt.style);
-    const rawDur = Math.max(15, Math.min(150, bt.durationMin || 45));
+    const rawDur = clamp(bt.durationMin || 45, 15, 150);
     const mult = insights?.categoryMultipliers[trainCat] ?? 1;
     const dur = bp.autoAdaptEnabled
-      ? Math.max(20, Math.min(120, Math.round((rawDur * mult) / 5) * 5))
+      ? clamp(Math.round((rawDur * mult) / 5) * 5, 20, 120)
       : rawDur;
     const s = Math.max(wakeMin + 15, bt.preferredStartMin || 1020);
     blocks.push({
@@ -211,10 +213,10 @@ function buildDayFromBlueprint(
   // 5. Hobbies
   for (const hb of bp.hobbies || []) {
     if (!hb.days?.includes(dow)) continue;
-    const rawDur = Math.max(15, Math.min(180, hb.durationMin || 45));
+    const rawDur = clamp(hb.durationMin || 45, 15, 180);
     const mult = insights?.categoryMultipliers.hobby ?? 1;
     const dur = bp.autoAdaptEnabled
-      ? Math.max(15, Math.min(180, Math.round((rawDur * mult) / 5) * 5))
+      ? clamp(Math.round((rawDur * mult) / 5) * 5, 15, 180)
       : rawDur;
     const prefStart =
       hb.startMin ??
@@ -225,7 +227,7 @@ function buildDayFromBlueprint(
           : hb.preferredWindow === 'evening'
             ? 1140
             : wakeMin + 180);
-    const s = Math.max(wakeMin, Math.min(cutoffMin - dur, prefStart));
+    const s = clamp(prefStart, wakeMin, cutoffMin - dur);
     blocks.push({
       id: makeId('hb'),
       start: s,
@@ -320,7 +322,7 @@ function buildDayFromBlueprint(
 
     const mult = insights?.categoryMultipliers[cat] ?? 1;
     const dur = bp.autoAdaptEnabled
-      ? Math.max(30, Math.min(120, Math.round((baseBlockMin * mult) / 5) * 5))
+      ? clamp(Math.round((baseBlockMin * mult) / 5) * 5, 30, 120)
       : baseBlockMin;
 
     // Place initially into first non-overlapping slot from wakeMin
@@ -836,7 +838,7 @@ export function sanitizeWorklogDB(
     hardcoreHours: raw.hardcoreHours,
     sleepCutoffMin:
       typeof raw.sleepCutoffMin === 'number'
-        ? Math.max(1260, Math.min(1680, Math.round(raw.sleepCutoffMin)))
+        ? clamp(Math.round(raw.sleepCutoffMin), 1260, 1680)
         : 1380, // 11:00 PM preferred sleep guardrail (up to 4:00 AM)
     soundMuted: raw.soundMuted,
     appearance: raw.appearance,
@@ -947,32 +949,32 @@ export function sanitizeWorklogDB(
             Number(bp.examYear) ||
             Number(resolvedTargetDate.slice(0, 4)) ||
             upcoming.examYear;
-          const rawPaperStart = Math.max(1970, Math.min(2035, Number(bp.paperYearStart) || 2015));
-          const rawPaperEnd = Math.max(rawPaperStart, Math.min(2035, Number(bp.paperYearEnd) || 2026));
+          const rawPaperStart = clamp(Number(bp.paperYearStart) || 2015, 1970, 2035);
+          const rawPaperEnd = clamp(Number(bp.paperYearEnd) || 2026, rawPaperStart, 2035);
 
           return {
-            wakeUpClassMin: Math.max(240, Math.min(720, Number(bp.wakeUpClassMin) || 360)),
-            wakeUpHomeMin: Math.max(240, Math.min(720, Number(bp.wakeUpHomeMin) || 420)),
+            wakeUpClassMin: clamp(Number(bp.wakeUpClassMin) || 360, 240, 720),
+            wakeUpHomeMin: clamp(Number(bp.wakeUpHomeMin) || 420, 240, 720),
             goalTitle: String(bp.goalTitle || 'Personal Study Plan'),
             examYear: resolvedExamYear,
             targetExamDate: resolvedTargetDate,
             paperYearStart: rawPaperStart,
             paperYearEnd: rawPaperEnd,
-            paperGoal: Math.max(5, Math.min(500, Math.round(Number(bp.paperGoal) || 120))),
+            paperGoal: clamp(Math.round(Number(bp.paperGoal) || 120), 5, 500),
             studyBlockMin: bp.studyBlockMin === 45 || bp.studyBlockMin === 90 ? bp.studyBlockMin : 60,
             hasSchool: Boolean(bp.hasSchool),
             schoolLabel: String(bp.schoolLabel || 'School'),
             schoolDays: clampDays(bp.schoolDays),
-            schoolStartMin: Math.max(300, Math.min(900, Number(bp.schoolStartMin) || 450)),
-            schoolEndMin: Math.max(360, Math.min(1140, Number(bp.schoolEndMin) || 810)),
+            schoolStartMin: clamp(Number(bp.schoolStartMin) || 450, 300, 900),
+            schoolEndMin: clamp(Number(bp.schoolEndMin) || 810, 360, 1140),
             recurringClasses: Array.isArray(bp.recurringClasses)
               ? bp.recurringClasses.map((c, idx) => ({
                   id: String(c.id || `cls_${idx}`),
                   title: String(c.title || 'Class Session'),
                   subject: String(c.subject || 'General'),
                   days: clampDays(c.days),
-                  startMin: Math.max(240, Math.min(1440, Number(c.startMin) || 900)),
-                  durationMin: Math.max(30, Math.min(600, Number(c.durationMin) || 120)),
+                  startMin: clamp(Number(c.startMin) || 900, 240, 1440),
+                  durationMin: clamp(Number(c.durationMin) || 120, 30, 600),
                 }))
               : [],
             freeTimes: Array.isArray(bp.freeTimes)
@@ -980,8 +982,8 @@ export function sanitizeWorklogDB(
                   id: String(f.id || `ft_${idx}`),
                   label: String(f.label || 'Free Time'),
                   days: clampDays(f.days),
-                  startMin: Math.max(240, Math.min(1620, Number(f.startMin) || 1200)),
-                  durationMin: Math.max(15, Math.min(360, Number(f.durationMin) || 45)),
+                  startMin: clamp(Number(f.startMin) || 1200, 240, 1620),
+                  durationMin: clamp(Number(f.durationMin) || 45, 15, 360),
                 }))
               : [],
             hobbies: Array.isArray(bp.hobbies)
@@ -989,7 +991,7 @@ export function sanitizeWorklogDB(
                   id: String(h.id || `hb_${idx}`),
                   title: String(h.title || 'Hobby'),
                   days: clampDays(h.days),
-                  durationMin: Math.max(15, Math.min(240, Number(h.durationMin) || 45)),
+                  durationMin: clamp(Number(h.durationMin) || 45, 15, 240),
                   preferredWindow: winValid(h.preferredWindow),
                   startMin: typeof h.startMin === 'number' ? h.startMin : undefined,
                 }))
@@ -999,8 +1001,8 @@ export function sanitizeWorklogDB(
               style: btStyle,
               title: String(bp.bodyTraining?.title || TRAINING_PRESETS[btStyle].defaultTitle),
               days: clampDays(bp.bodyTraining?.days || TRAINING_PRESETS[btStyle].defaultDays),
-              durationMin: Math.max(0, Math.min(180, Number(bp.bodyTraining?.durationMin ?? TRAINING_PRESETS[btStyle].defaultDurationMin))),
-              preferredStartMin: Math.max(240, Math.min(1500, Number(bp.bodyTraining?.preferredStartMin ?? TRAINING_PRESETS[btStyle].defaultStartMin))),
+              durationMin: clamp(Number(bp.bodyTraining?.durationMin ?? TRAINING_PRESETS[btStyle].defaultDurationMin), 0, 180),
+              preferredStartMin: clamp(Number(bp.bodyTraining?.preferredStartMin ?? TRAINING_PRESETS[btStyle].defaultStartMin), 240, 1500),
               exercises: Array.isArray(bp.bodyTraining?.exercises)
                 ? bp.bodyTraining.exercises.map((ex) => ({
                     name: String(ex.name || ''),
@@ -1055,7 +1057,7 @@ export function sanitizeWorklogDB(
             title: String(s.title).slice(0, 140),
             subject: String(s.subject || 'General').slice(0, 60),
             educationLevels: Array.isArray(s.educationLevels) ? s.educationLevels : undefined,
-            durationMin: Math.max(1, Math.min(300, Math.round(Number(s.durationMin) || 20))),
+            durationMin: clamp(Math.round(Number(s.durationMin) || 20), 1, 300),
             custom: Boolean(s.custom),
             questions: s.questions
               .filter((q) => q && typeof q.prompt === 'string' && Array.isArray(q.options) && q.options.length >= 2)
@@ -1065,7 +1067,7 @@ export function sanitizeWorklogDB(
                 topic: String(q.topic || 'General').slice(0, 80),
                 prompt: String(q.prompt).slice(0, 1000),
                 options: q.options.slice(0, 8).map((o) => String(o).slice(0, 400)),
-                correctIndex: Math.max(0, Math.min(q.options.length - 1, Math.round(Number(q.correctIndex) || 0))),
+                correctIndex: clamp(Math.round(Number(q.correctIndex) || 0), 0, q.options.length - 1),
                 explanation: typeof q.explanation === 'string' ? q.explanation.slice(0, 600) : undefined,
               })),
           }))
@@ -1081,7 +1083,7 @@ export function sanitizeWorklogDB(
             subject: String(r.subject || 'General').slice(0, 60),
             score: Math.max(0, Math.round(Number(r.score) || 0)),
             total: Math.max(1, Math.round(Number(r.total) || 1)),
-            pct: Math.max(0, Math.min(100, Math.round(Number(r.pct) || 0))),
+            pct: clamp(Math.round(Number(r.pct) || 0), 0, 100),
             durationSec: Math.max(0, Math.round(Number(r.durationSec) || 0)),
             takenAt: Number(r.takenAt) || Date.now(),
             byTopic: Array.isArray(r.byTopic)
@@ -1121,7 +1123,7 @@ export function sanitizeWorklogDB(
             front: String(c.front).slice(0, 500),
             back: String(c.back).slice(0, 500),
             stability: Math.max(0.1, Number(c.stability) || 0.4),
-            difficulty: Math.max(1, Math.min(10, Number(c.difficulty) || 5)),
+            difficulty: clamp(Number(c.difficulty) || 5, 1, 10),
             elapsedDays: Math.max(0, Number(c.elapsedDays) || 0),
             scheduledDays: Math.max(0, Number(c.scheduledDays) || 0),
             reps: Math.max(0, Math.round(Number(c.reps) || 0)),
@@ -1133,10 +1135,10 @@ export function sanitizeWorklogDB(
       : undefined,
     mentalMathElo: raw.mentalMathElo
       ? {
-          arithmetic: Math.max(600, Math.min(2600, Math.round(Number(raw.mentalMathElo.arithmetic) || 1200))),
-          squares: Math.max(600, Math.min(2600, Math.round(Number(raw.mentalMathElo.squares) || 1200))),
-          logs: Math.max(600, Math.min(2600, Math.round(Number(raw.mentalMathElo.logs) || 1200))),
-          units: Math.max(600, Math.min(2600, Math.round(Number(raw.mentalMathElo.units) || 1200))),
+          arithmetic: clamp(Math.round(Number(raw.mentalMathElo.arithmetic) || 1200), 600, 2600),
+          squares: clamp(Math.round(Number(raw.mentalMathElo.squares) || 1200), 600, 2600),
+          logs: clamp(Math.round(Number(raw.mentalMathElo.logs) || 1200), 600, 2600),
+          units: clamp(Math.round(Number(raw.mentalMathElo.units) || 1200), 600, 2600),
         }
       : undefined,
     confidenceSamples: Array.isArray(raw.confidenceSamples)
@@ -1146,7 +1148,7 @@ export function sanitizeWorklogDB(
           .map((s, idx) => ({
             id: String(s.id || `cf_${idx}`),
             domain: s.domain || 'practice',
-            confidencePct: Math.max(0, Math.min(100, Math.round(Number(s.confidencePct)))),
+            confidencePct: clamp(Math.round(Number(s.confidencePct)), 0, 100),
             correct: Boolean(s.correct),
             ts: Number(s.ts) || Date.now(),
           }))
@@ -1170,6 +1172,51 @@ export function sanitizeWorklogDB(
     schemaVersion: 2,
     tourCompleted: Boolean(raw.tourCompleted),
     ...(typeof raw.autosaveEnabled === 'boolean' ? { autosaveEnabled: raw.autosaveEnabled } : {}),
+    ...(typeof raw.experimentalFeaturesEnabled === 'boolean'
+      ? { experimentalFeaturesEnabled: raw.experimentalFeaturesEnabled }
+      : {}),
+    ...(Array.isArray(raw.portalBookmarks)
+      ? {
+          portalBookmarks: raw.portalBookmarks
+            .filter((b) => b && typeof b.id === 'string' && typeof b.label === 'string' && isSafeHttpUrl(b.url))
+            .slice(0, 24)
+            .map((b) => ({
+              id: b.id.slice(0, 48),
+              label: b.label.trim().slice(0, 48) || 'App',
+              url: b.url.trim(),
+              mode: (b.mode === 'embed' ? 'embed' : 'capture') as 'capture' | 'embed',
+            })),
+        }
+      : {}),
+    ...(Array.isArray(raw.dictionarySavedWords)
+      ? {
+          dictionarySavedWords: Array.from(
+            new Set(
+              raw.dictionarySavedWords
+                .filter((w): w is string => typeof w === 'string')
+                .map((w) => w.trim().toLowerCase().slice(0, 64))
+                .filter((w) => /^[a-z][a-z\s'-]{0,63}$/.test(w))
+            )
+          ).slice(0, 200),
+        }
+      : {}),
+    ...(raw.parakeetVoiceConfig && typeof raw.parakeetVoiceConfig === 'object'
+      ? {
+          parakeetVoiceConfig: {
+            variant: (raw.parakeetVoiceConfig.variant === 'webgpu-hybrid'
+              ? 'webgpu-hybrid'
+              : 'wasm-int8') as 'wasm-int8' | 'webgpu-hybrid',
+            inputMode: (raw.parakeetVoiceConfig.inputMode === 'hold' ? 'hold' : 'toggle') as
+              | 'toggle'
+              | 'hold',
+            autoCopy: Boolean(raw.parakeetVoiceConfig.autoCopy),
+            ...(typeof raw.parakeetVoiceConfig.deviceId === 'string' &&
+            raw.parakeetVoiceConfig.deviceId.trim()
+              ? { deviceId: raw.parakeetVoiceConfig.deviceId.trim().slice(0, 128) }
+              : {}),
+          },
+        }
+      : {}),
     userProfile: raw.userProfile && typeof raw.userProfile === 'object'
       ? (() => {
           const displayName =

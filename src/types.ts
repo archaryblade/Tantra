@@ -391,6 +391,8 @@ export interface MenuBarConfig {
   showSound: boolean;
   showThemeToggle: boolean;
   showAccount: boolean;
+  showVoiceInput?: boolean;
+  showDictionary?: boolean;
 }
 
 export type CursorStyleId = 'system' | 'snap' | 'pointer' | 'target' | 'ring';
@@ -728,6 +730,20 @@ export interface WorklogDB {
   sleepCutoffMin?: number;
   soundMuted?: boolean;
   autosaveEnabled?: boolean;
+  experimentalFeaturesEnabled?: boolean;
+  portalBookmarks?: Array<{
+    id: string;
+    label: string;
+    url: string;
+    mode?: 'capture' | 'embed';
+  }>;
+  dictionarySavedWords?: string[];
+  parakeetVoiceConfig?: {
+    variant: 'wasm-int8' | 'webgpu-hybrid';
+    inputMode: 'toggle' | 'hold';
+    autoCopy: boolean;
+    deviceId?: string;
+  };
   appearance?: UiAppearanceSettings;
   rev: number;
   updated: number;

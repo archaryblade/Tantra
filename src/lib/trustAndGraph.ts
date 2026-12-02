@@ -1,5 +1,6 @@
 import type { AuditChainEntry, PlanConfig, UnifiedUnit, WorklogDB } from '../types.ts';
 import { addDays, parseDateKey } from './time.ts';
+import { readJSON, writeJSON } from './safeStorage.ts';
 
 const KEYPAIR_STORAGE_KEY = 'learnos_audit_keypair_v1';
 
@@ -66,16 +67,9 @@ export async function getOrCreateSigningIdentity(): Promise<StoredKeypairRecord 
     const subtle = getSubtle();
     if (!subtle) return null;
 
-    try {
-      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEYPAIR_STORAGE_KEY) : null;
-      if (raw) {
-        const parsed = JSON.parse(raw) as StoredKeypairRecord;
-        if (parsed?.publicJwk && parsed?.privateJwk && parsed?.pubKeyB64 && (parsed.alg === 'Ed25519' || parsed.alg === 'ECDSA-P256')) {
-          return parsed;
-        }
-      }
-    } catch {
-      // fall through and regenerate
+    const parsed = readJSON<StoredKeypairRecord | null>(KEYPAIR_STORAGE_KEY, null);
+    if (parsed?.publicJwk && parsed?.privateJwk && parsed?.pubKeyB64 && (parsed.alg === 'Ed25519' || parsed.alg === 'ECDSA-P256')) {
+      return parsed;
     }
 
     let alg: StoredKeypairRecord['alg'] = 'Ed25519';
@@ -96,13 +90,7 @@ export async function getOrCreateSigningIdentity(): Promise<StoredKeypairRecord 
       privateJwk,
       pubKeyB64: bytesToB64(spki),
     };
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(KEYPAIR_STORAGE_KEY, JSON.stringify(rec));
-      }
-    } catch {
-      // ignore storage quota errors
-    }
+    writeJSON(KEYPAIR_STORAGE_KEY, rec);
     return rec;
   })();
   return cachedIdentityPromise;
@@ -537,33 +525,21 @@ const EVENT_LOG_STORAGE_KEY = 'learnos_event_log_v1';
 const EVENT_LOG_MAX_ENTRIES = 500;
 
 function loadInitialEventLogEntries(): EventLogEntry[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(EVENT_LOG_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (e): e is EventLogEntry =>
-          Boolean(e && typeof e === 'object' && typeof e.message === 'string' && typeof e.ts === 'number')
-      )
-      .slice(0, EVENT_LOG_MAX_ENTRIES);
-  } catch {
-    return [];
-  }
+  const parsed = readJSON<unknown>(EVENT_LOG_STORAGE_KEY, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(
+      (e): e is EventLogEntry =>
+        Boolean(e && typeof e === 'object' && typeof e.message === 'string' && typeof e.ts === 'number')
+    )
+    .slice(0, EVENT_LOG_MAX_ENTRIES);
 }
 
 let memoryEventEntries: EventLogEntry[] = loadInitialEventLogEntries();
 const eventListeners = new Set<() => void>();
 
 function saveEventEntries(entries: EventLogEntry[]) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(EVENT_LOG_STORAGE_KEY, JSON.stringify(entries));
-  } catch {
-    // ignore storage quota errors
-  }
+  writeJSON(EVENT_LOG_STORAGE_KEY, entries);
 }
 
 function notifyEventListeners() {

@@ -79,6 +79,7 @@ import {
   useStudyAudioTools,
 } from './lib/useStudyAudioTools.ts';
 import { addDays, formatMin12, getNowMinutes, getTodayKey, parseClockStr } from './lib/time.ts';
+import { clamp } from './lib/math.ts';
 import {
   FOCUS_GRACE_SEC,
   FOCUS_PAPER_SWITCH_PENALTY,
@@ -127,18 +128,20 @@ import { ToolsView } from './components/ToolsView.tsx';
 import { CommandPaletteModal } from './components/CommandPaletteModal.tsx';
 import { FeatureTourModal } from './components/FeatureTourModal.tsx';
 import { AccountBar } from './components/ui.tsx';
+import { DictionaryMenuBarApplet, VoiceInputMenuBarApplet } from './components/MenuBarApplets.tsx';
 import { Dock, DockIcon } from './components/magicui.tsx';
 import { ClickSpark } from './components/reactbits.tsx';
 import { CursorOverlay } from './components/CursorOverlay.tsx';
 import { useWakeful } from './lib/useWakeful.ts';
 import { useBodyDoubling } from './lib/useBodyDoubling.ts';
+import { useParakeetVoice } from './lib/parakeetVoiceEngine.ts';
 import {
   appendAuditChainEntry,
   buildIcsCalendar,
   pushEventLog,
   signAuditEntry,
 } from './lib/trustAndGraph.ts';
-import { TOOL_PLUGINS, resolveEnabledToolIds } from './tools/index.ts';
+import { getToolPlugin, getVisibleToolPlugins, resolveEnabledToolIds } from './tools/index.ts';
 import { I18nContext, translateWith, type I18nKey, type Language, type TranslationVars } from './lib/i18n.ts';
 
 type TabKey = 'planner' | 'syllabus' | 'progress' | 'tools';
@@ -164,7 +167,7 @@ function parseRouteFromHash(): { tab: TabKey; toolId: string | null; isStudyRoom
 }
 
 function cloneDb(db: WorklogDB): WorklogDB {
-  return JSON.parse(JSON.stringify(db)) as WorklogDB;
+  return structuredClone(db);
 }
 
 export default function App() {
@@ -488,6 +491,24 @@ export default function App() {
     [persistDb]
   );
 
+  const handleToggleExperimentalFeatures = useCallback(
+    (enabled: boolean) => {
+      mutateDb((draft) => {
+        draft.experimentalFeaturesEnabled = enabled;
+      });
+      showToast(
+        enabled
+          ? lang === 'si'
+            ? 'පර්යේෂණාත්මක විශේෂාංග සක්‍රීය කරන ලදී — Whiteboard, Extra සහ App & AI Portal දැන් විවෘතයි.'
+            : 'Experimental features enabled — Whiteboard, Extra, and App & AI Portal are now available in Tools.'
+          : lang === 'si'
+            ? 'පර්යේෂණාත්මක විශේෂාංග අක්‍රීය කරන ලදී.'
+            : 'Experimental features disabled.'
+      );
+    },
+    [lang, mutateDb, showToast]
+  );
+
   const i18nVal = useMemo(
     () => ({
       lang,
@@ -571,16 +592,45 @@ export default function App() {
 
   const handleOpenTool = useCallback(
     (toolId: string) => {
+      const plugin = getToolPlugin(toolId);
       mutateDb((draft) => {
-        const curEnabled = resolveEnabledToolIds(draft);
-        if (!curEnabled.includes(toolId)) {
-          draft.enabledTools = [...curEnabled, toolId];
+        if (plugin?.experimental && !draft.experimentalFeaturesEnabled) {
+          draft.experimentalFeaturesEnabled = true;
+        }
+        const rawCur = Array.isArray(draft.enabledTools) ? draft.enabledTools : resolveEnabledToolIds(draft);
+        if (!rawCur.includes(toolId)) {
+          draft.enabledTools = [...rawCur, toolId];
         }
       });
       setRequestedToolId(toolId);
       setTab('tools');
     },
     [mutateDb]
+  );
+
+  const [requestedDictionaryWord, setRequestedDictionaryWord] = useState<string | null>(null);
+  const handleParakeetConfigChange = useCallback(
+    (nextCfg: NonNullable<WorklogDB['parakeetVoiceConfig']>) => {
+      mutateDb((draft) => {
+        draft.parakeetVoiceConfig = nextCfg;
+      });
+    },
+    [mutateDb]
+  );
+  const parakeetVoice = useParakeetVoice({
+    initialConfig: db?.parakeetVoiceConfig,
+    onConfigChange: handleParakeetConfigChange,
+    onToast: showToast,
+  });
+
+  const handleOpenDictionaryWord = useCallback(
+    (word?: string) => {
+      if (word && word.trim()) {
+        setRequestedDictionaryWord(word.trim());
+      }
+      handleOpenTool('dictionary');
+    },
+    [handleOpenTool]
   );
 
   const handleRunSessionPreset = useCallback(
@@ -813,7 +863,17 @@ export default function App() {
         setDb(draft);
         applyGlobalMuteState(Boolean(draft.soundMuted));
         setSelectedDate(today);
-        if (!draft.academicProfile?.setupCompleted) {
+        if (window.location.hash?.startsWith('#portal=')) {
+          draft.experimentalFeaturesEnabled = true;
+          const baseTools = Array.isArray(draft.enabledTools)
+            ? draft.enabledTools
+            : resolveEnabledToolIds(draft);
+          if (!baseTools.includes('screen_portal')) {
+            draft.enabledTools = [...baseTools, 'screen_portal'];
+          }
+          setRequestedToolId('screen_portal');
+          setTab('tools');
+        } else if (!draft.academicProfile?.setupCompleted) {
           setShowAcademicSetup(true);
         } else if (!draft.tourCompleted) {
           setShowFeatureTour(true);
@@ -1381,7 +1441,7 @@ export default function App() {
         if (!b.startedAtMs) {
           b.startedAtMs = Date.now();
           if (targetIsToday && !isImmutableClass(b)) {
-            b.startLatencyMin = Math.max(-30, Math.min(240, targetNowMin - b.start));
+            b.startLatencyMin = clamp(targetNowMin - b.start, -30, 240);
           }
         }
         b.status = 'running';
@@ -1583,7 +1643,7 @@ export default function App() {
       if (!db || !plan) return;
       const targetDate = selectedDateRef.current || getTodayKey();
       const isTodayTarget = targetDate === getTodayKey();
-      const dur = Math.max(15, Math.min(360, Math.round(payload.durationMin || 60)));
+      const dur = clamp(Math.round(payload.durationMin || 60), 15, 360);
       const subj = payload.subject.toLowerCase();
       const mappedCat: CategoryId =
         subj === 'maths' || subj === 'combined_maths'
@@ -2161,6 +2221,8 @@ export default function App() {
                       audioTools.chimeActive ||
                       audioTools.sleepTimerTotalMin > 0 ||
                       bodyDoubling.inRoom ||
+                      parakeetVoice.phase === 'listening' ||
+                      parakeetVoice.phase === 'transcribing' ||
                       paperHubGuard.active ||
                       activePaperBlock?.status === 'running');
                   return (
@@ -2268,6 +2330,37 @@ export default function App() {
               </button>
             )}
 
+            {menuBarCfg.showVoiceInput !== false && (
+              <VoiceInputMenuBarApplet
+                lang={lang}
+                voice={parakeetVoice}
+                onOpenVoiceTool={() => handleOpenTool('voice_input')}
+                onLookupWord={(word) => handleOpenDictionaryWord(word)}
+                onToast={showToast}
+              />
+            )}
+
+            {menuBarCfg.showDictionary !== false && (
+              <DictionaryMenuBarApplet
+                lang={lang}
+                savedWords={db.dictionarySavedWords || []}
+                globalMuted={Boolean(db.soundMuted)}
+                onToggleSaveWord={(word) => {
+                  const norm = word.trim().toLowerCase();
+                  if (!norm) return;
+                  mutateDb((draft) => {
+                    const cur = Array.isArray(draft.dictionarySavedWords)
+                      ? draft.dictionarySavedWords
+                      : [];
+                    draft.dictionarySavedWords = cur.includes(norm)
+                      ? cur.filter((w) => w !== norm)
+                      : [norm, ...cur].slice(0, 200);
+                  });
+                }}
+                onOpenDictionaryTool={(word) => handleOpenDictionaryWord(word)}
+              />
+            )}
+
             {menuBarCfg.showSound && (
               <button
                 type="button"
@@ -2325,6 +2418,8 @@ export default function App() {
             {(menuBarCfg.showAccount ||
               menuBarCfg.showEndDay ||
               menuBarCfg.showSearch ||
+              menuBarCfg.showVoiceInput !== false ||
+              menuBarCfg.showDictionary !== false ||
               menuBarCfg.showLanguage ||
               menuBarCfg.showClock) && (
               <span className="mx-0.5 h-3.5 w-px bg-slate-300/60 dark:bg-white/12" aria-hidden="true" />
@@ -2843,6 +2938,13 @@ export default function App() {
             onStartPaperHubSession={handleStartPaperHubSession}
             onPausePaperHubSession={handlePausePaperHubSession}
             onDonePaperHubSession={handleDonePaperHubSession}
+            onOpenExperimentalSettings={() => {
+              setShowSettings(true);
+            }}
+            parakeetVoice={parakeetVoice}
+            requestedDictionaryWord={requestedDictionaryWord}
+            onClearRequestedDictionaryWord={() => setRequestedDictionaryWord(null)}
+            onLookupDictionaryWord={handleOpenDictionaryWord}
           />
         )}
 
@@ -2873,7 +2975,7 @@ export default function App() {
                 {wakeful.alertReason || t('sleep.statusAlert')}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="row-wrap">
               <button
                 type="button"
                 onClick={wakeful.silenceAlarm}
@@ -2923,6 +3025,7 @@ export default function App() {
             hasUnsavedChanges={hasUnsavedChanges}
             isSavingWorkspace={isManualSaving}
             onToggleAutosave={handleToggleAutosave}
+            onToggleExperimentalFeatures={handleToggleExperimentalFeatures}
             onSaveWorkspaceNow={handleSaveWorkspaceNow}
             onImportSeparateFile={handleImportSeparateFile}
             onUpdateAppearance={(patch) =>
@@ -3274,15 +3377,16 @@ export default function App() {
         !showCommandPalette &&
         !showAcademicSetup &&
         (() => {
+          const visibleDockCatalog = getVisibleToolPlugins(db);
           const dockTools =
             dockCfg.scope === 'all'
-              ? TOOL_PLUGINS
+              ? visibleDockCatalog
               : dockCfg.scope === 'pinned'
-                ? TOOL_PLUGINS.filter((p) => (dockCfg.pinnedToolIds || []).includes(p.id))
-                : TOOL_PLUGINS.filter((p) => enabledToolIds.includes(p.id));
+                ? visibleDockCatalog.filter((p) => (dockCfg.pinnedToolIds || []).includes(p.id))
+                : visibleDockCatalog.filter((p) => enabledToolIds.includes(p.id));
           const resolvedTools =
             dockCfg.scope === 'pinned' && (dockCfg.pinnedToolIds || []).length === 0
-              ? TOOL_PLUGINS.slice(0, 4)
+              ? visibleDockCatalog.slice(0, 4)
               : dockTools;
           const baseSize = dockCfg.iconSize ?? 36;
           const magSize =

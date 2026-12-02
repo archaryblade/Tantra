@@ -18,6 +18,7 @@ import {
   getWakeMinForTrack,
 } from './studyEngine.ts';
 import { ensureDayRecord } from './migrate.ts';
+import { clamp } from './math.ts';
 import { addDays, diffDays, formatMin12, getNowMinutes, getTodayKey, inferTrackForDate } from './time.ts';
 import { getBlockLiveSec, getMinCompleteSec, isPaperBlock } from './xp.ts';
 
@@ -67,7 +68,7 @@ export function getEffectiveBreakMin(
 ): number {
   const custom = day?.breakMin ?? db.breakMin;
   if (custom !== undefined && custom !== null && Number.isFinite(custom)) {
-    return Math.max(3, Math.min(60, Math.round(custom)));
+    return clamp(Math.round(custom), 3, 60);
   }
   const mode = getEffectiveIntensity(day, db);
   return plan.scheduler.modeBreaks[mode] ?? (mode === 'light' ? 25 : mode === 'hard' ? 5 : 15);
@@ -172,9 +173,10 @@ export function getDayCapacityInfo(
 
   // Reserve ~10% for breaks between blocks
   const remainingStudyRoomMin = Math.floor(remainingWallMin * 0.9);
-  const maxFreeHours = Math.max(
+  const maxFreeHours = clamp(
+    Math.floor((doneOrRunningFlexMin + remainingStudyRoomMin) / 60),
     1,
-    Math.min(20, Math.floor((doneOrRunningFlexMin + remainingStudyRoomMin) / 60))
+    20
   );
 
   const scheduledFlexMin = blocks
@@ -192,7 +194,7 @@ export function getDayCapacityInfo(
   const rawHc = day?.hardcoreHours ?? db.hardcoreHours ?? null;
   const hardcoreHours =
     intensity === 'hard' && rawHc !== null
-      ? Math.max(1, Math.min(maxFreeHours, Math.round(rawHc)))
+      ? clamp(Math.round(rawHc), 1, maxFreeHours)
       : intensity === 'hard'
         ? Math.min(maxFreeHours, track === 'class' ? 5 : 9)
         : null;
@@ -371,14 +373,14 @@ export function packDaySchedule(
         b.cat !== 'free_time'
       ) {
         if (!b.baseIdeal) b.baseIdeal = ideal;
-        ideal = Math.max(20, Math.min(120, Math.round((b.baseIdeal * insights.categoryMultipliers[b.cat]) / 5) * 5));
+        ideal = clamp(Math.round((b.baseIdeal * insights.categoryMultipliers[b.cat]) / 5) * 5, 20, 120);
         b.ideal = ideal;
       }
       const cf = plan.scheduler.cats[b.cat] || { rigid: b.cat === 'hobby' };
       const isRigid = b.fixed ?? cf.rigid ?? (cf.minFrac === undefined);
       const minDur = isRigid
         ? ideal
-        : Math.min(ideal, Math.max(15, Math.round((ideal * (cf.minFrac ?? 0.6)) / 5) * 5));
+        : clamp(Math.round((ideal * (cf.minFrac ?? 0.6)) / 5) * 5, 15, ideal);
       const prio = scoreBlockPriority(
         b,
         intensity,
@@ -515,7 +517,7 @@ export function adjustScheduleForHardcoreHours(
     db.intensity = 'hard';
   }
   const cap = getDayCapacityInfo(dayKey, day, db, plan);
-  const clampedHours = Math.max(1, Math.min(cap.maxFreeHours, Math.round(hours)));
+  const clampedHours = clamp(Math.round(hours), 1, cap.maxFreeHours);
   day.hardcoreHours = clampedHours;
   if (dayKey === getTodayKey()) {
     db.hardcoreHours = clampedHours;
@@ -686,8 +688,8 @@ export function adjustScheduleForHardcoreHours(
           : undefined;
       const isPaperCycle = !u || seq % 3 === 2;
       const dur = isPaperCycle
-        ? Math.min(120, Math.max(45, remainingNeed))
-        : Math.min(90, Math.max(40, remainingNeed));
+        ? clamp(remainingNeed, 45, 120)
+        : clamp(remainingNeed, 40, 90);
       const cat: CategoryId = isPaperCycle
         ? activeCampaign?.subject === 'physics'
           ? 'physics_practice'
@@ -874,7 +876,7 @@ export function scheduleBreakOrFreeTimeActivity(
   rawTitle: string,
   rawDurMin = 15
 ): { start: number; end: number; slotKind: 'existing_free' | 'gap_break' } {
-  const durMin = Math.max(5, Math.min(60, Math.round(rawDurMin || 15)));
+  const durMin = clamp(Math.round(rawDurMin || 15), 5, 60);
   const day = ensureDayRecord(db, dayKey, plan);
   const track = day.track || inferTrackForDate(dayKey, db);
   day[track] ||= [];
@@ -1005,7 +1007,7 @@ export function closePastDays(db: WorklogDB, plan: PlanConfig): boolean {
           delete b.brk;
           delete b.brkStartAt;
           delete b.brkEndAt;
-        } else if (liveSec >= Math.max(180, Math.min(900, getMinCompleteSec(b)))) {
+        } else if (liveSec >= clamp(getMinCompleteSec(b), 180, 900)) {
           b.status = 'completed';
           b.loggedMin = b.loggedMin ?? Math.max(1, Math.round(liveSec / 60));
           b.completedAt = b.completedAt || new Date().toISOString();
@@ -1076,7 +1078,7 @@ export function endDayNow(
         delete b.brk;
         delete b.brkStartAt;
         delete b.brkEndAt;
-      } else if (liveSec >= Math.max(180, Math.min(900, getMinCompleteSec(b)))) {
+      } else if (liveSec >= clamp(getMinCompleteSec(b), 180, 900)) {
         b.status = 'completed';
         b.loggedMin = b.loggedMin ?? Math.max(1, Math.round(liveSec / 60));
         b.completedAt = b.completedAt || new Date().toISOString();
@@ -1173,7 +1175,7 @@ export function reorderBlockToSlot(
   // Reorder inside the full visual timeline list
   const visual = [...list];
   visual.splice(fromIdx, 1);
-  const clampedTarget = Math.max(0, Math.min(visual.length, targetFullIndex));
+  const clampedTarget = clamp(targetFullIndex, 0, visual.length);
   visual.splice(clampedTarget, 0, dragged);
 
   // Unpin the dragged block and reactivate if it came out of overflow

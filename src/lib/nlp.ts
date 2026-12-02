@@ -9,6 +9,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { buildExamPrepCampaign } from './examPrep.ts';
+import { clamp } from './math.ts';
 import { ensureDayRecord } from './migrate.ts';
 import {
   adjustScheduleForHardcoreHours,
@@ -134,7 +135,7 @@ export function parseLocalCommand(
     else if (weeksMatch) targetDate = addDays(today, Math.max(1, Number(weeksMatch[1]) * 7));
 
     const pctMatch = tl.match(/(\d{1,3})\s*%/);
-    const complexityPct = pctMatch ? Math.max(10, Math.min(100, Number(pctMatch[1]))) : 35;
+    const complexityPct = pctMatch ? clamp(Number(pctMatch[1]), 10, 100) : 35;
 
     const papersMatch = tl.match(/(\d+)\s*(?:a\/l\s*)?(?:past\s*)?(?:full\s*)?papers?/);
     const targetPapers = papersMatch ? Number(papersMatch[1]) : 5;
@@ -182,7 +183,7 @@ export function parseLocalCommand(
       cat: `${u.subject === 'chemistry' ? 'chem' : u.subject}_theory` as CategoryId,
       unit: u.id,
       title: `Rapid Theory Sweep: ${u.title}`,
-      minutes: Math.min(90, Math.max(30, u.allocMin || 45)),
+      minutes: clamp(u.allocMin || 45, 30, 90),
     }));
   }
 
@@ -357,7 +358,7 @@ export function applyPlannerActions(
       }
 
       case 'breaklen': {
-        const len = Math.max(3, Math.min(60, Math.round(a.minutes || 15)));
+        const len = clamp(Math.round(a.minutes || 15), 3, 60);
         day.breakMin = db.breakMin = len;
         packDaySchedule(dayKey, db, plan, { pullFromNow: isToday });
         summary.push(
@@ -370,7 +371,7 @@ export function applyPlannerActions(
         const breakDayKey = getTodayKey();
         const breakDay = ensureDayRecord(db, breakDayKey, plan);
         const list = breakDay[breakDay.track] || [];
-        const dur = Math.max(1, Math.min(180, Math.round(a.minutes || getEffectiveBreakMin(breakDay, db, plan))));
+        const dur = clamp(Math.round(a.minutes || getEffectiveBreakMin(breakDay, db, plan)), 1, 180);
         const nowMs = Date.now();
         const liveNowMin = getNowMinutes(breakDayKey);
         const endMs = nowMs + dur * 60_000;
@@ -432,7 +433,7 @@ export function applyPlannerActions(
       case 'cutoff': {
         const parsed = a.cutoff ? parseClockStr(a.cutoff, dayKey) : null;
         if (parsed !== null) {
-          day.cutoff = db.sleepCutoffMin = Math.max(1080, Math.min(1680, parsed));
+          day.cutoff = db.sleepCutoffMin = clamp(parsed, 1080, 1680);
           packDaySchedule(dayKey, db, plan, { pullFromNow: isToday });
           summary.push(
             isSi
@@ -456,8 +457,8 @@ export function applyPlannerActions(
         const cat: CategoryId = hasValidCat ? a.cat! : inferCategory(a.title || '');
         const dur =
           cat === 'class_session'
-            ? Math.max(60, Math.min(600, Math.round((a.minutes || 120) / 30) * 30))
-            : Math.max(15, Math.min(360, Math.round(a.minutes || 60)));
+            ? clamp(Math.round((a.minutes || 120) / 30) * 30, 60, 600)
+            : clamp(Math.round(a.minutes || 60), 15, 360);
         const resolved = resolveUnitByText(plan.units, a.unit, a.title);
         const liveNowMin = isToday ? getNowMinutes(dayKey) : 360;
         const parsedStart = a.start ? parseClockStr(a.start, dayKey) : null;
@@ -663,8 +664,8 @@ export function applyPlannerActions(
         if (blk && !isImmutableClass(blk) && a.minutes) {
           const dur =
             blk.cat === 'class_session'
-              ? Math.max(60, Math.min(600, Math.round(a.minutes / 30) * 30))
-              : Math.max(15, Math.min(360, Math.round(a.minutes)));
+              ? clamp(Math.round(a.minutes / 30) * 30, 60, 600)
+              : clamp(Math.round(a.minutes), 15, 360);
           blk.ideal = dur;
           blk.end = blk.start + dur;
           packDaySchedule(dayKey, db, plan, { pullFromNow: false });

@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { AppSelect } from '../components/ui.tsx';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
+import { fmtMinSec } from '../lib/format.ts';
+import { clamp } from '../lib/math.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { consumePendingOmrPaper } from '../lib/paperHub.ts';
 import type {
@@ -109,11 +111,6 @@ function makeBlankQuestions(count: number): OmrQuestionRecord[] {
   }));
 }
 
-function fmtSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 export interface OmrSheetWorkspaceProps {
   ctx: ToolPluginContext;
@@ -184,7 +181,7 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
   }, [ctx.db, initialPaperId]);
 
   const applyQuestionCount = (count: number) => {
-    const clamped = Math.max(1, Math.min(100, Math.round(count) || 1));
+    const clamped = clamp(Math.round(count) || 1, 1, 100);
     setQuestionCount(clamped);
     setQuestionCountDraft(String(clamped));
     setQuestions((prev) => {
@@ -475,8 +472,8 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
     <div ref={sheetRef} tabIndex={-1} className="space-y-3 outline-none">
       {/* Header & Controls */}
       <section className="glass-panel rounded-2xl p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="row-between">
+          <div className="section-heading">
             <ClipboardCheck className="accent-text h-4 w-4 shrink-0" />
             <span>{t('omr.title')}</span>
             <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -488,7 +485,7 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
               <>
                 <span className="glass-subtle inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-bold tabular-nums">
                   <Clock className="h-3.5 w-3.5 accent-text" />
-                  {fmtSec(totalSec)}
+                  {fmtMinSec(totalSec)}
                 </span>
                 <button
                   type="button"
@@ -663,7 +660,7 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
 
       {/* Active Question Inspector (Topic, Flag, Confidence, Time) */}
       <section className="glass-panel rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="row-wrap">
           <span className="font-mono font-bold text-sm accent-text">
             {lang === 'si' ? `ප්‍රශ්නය ${activeQ}` : `Q${activeQ}`}
           </span>
@@ -730,12 +727,12 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
       {/* Post-Submit Analytics */}
       {submittedRecord && (
         <section className="glass-panel rounded-2xl p-4 space-y-3 border border-emerald-500/30">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="row-between">
             <div>
               <div className="text-xs text-slate-400">
                 {lang === 'si'
-                  ? `ගතවූ කාලය ${fmtSec(submittedRecord.durationSec)} · ලකුණු ක්‍රමය: +${scheme.correctMarks} / ${scheme.wrongMarks} / ${scheme.blankMarks}`
-                  : `Completed in ${fmtSec(submittedRecord.durationSec)} · Marking: +${scheme.correctMarks} / ${scheme.wrongMarks} / ${scheme.blankMarks}`}
+                  ? `ගතවූ කාලය ${fmtMinSec(submittedRecord.durationSec)} · ලකුණු ක්‍රමය: +${scheme.correctMarks} / ${scheme.wrongMarks} / ${scheme.blankMarks}`
+                  : `Completed in ${fmtMinSec(submittedRecord.durationSec)} · Marking: +${scheme.correctMarks} / ${scheme.wrongMarks} / ${scheme.blankMarks}`}
               </div>
               <h4 className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
                 {t('common.score')}: {submittedRecord.score} / {submittedRecord.maxScore} ·{' '}
@@ -769,7 +766,7 @@ export const OmrSheetWorkspace: React.FC<OmrSheetWorkspaceProps> = ({
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-[10px] text-slate-400">
-                    {t('common.duration')}: {fmtSec(tb.timeSec)}
+                    {t('common.duration')}: {fmtMinSec(tb.timeSec)}
                   </div>
                 </div>
               ))}

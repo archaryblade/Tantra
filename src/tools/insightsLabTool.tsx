@@ -77,10 +77,10 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   return (
     <div className="space-y-5">
       {/* Live Cognitive State Estimator & Closed-Loop Auto-Pilot */}
-      <section className="glass-panel rounded-2xl p-5 space-y-4">
+      <section className="glass-panel panel-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="section-heading">
               <Cpu className="accent-text h-4 w-4 shrink-0" />
               <span>{t('insights.title')}</span>
             </div>
@@ -160,7 +160,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </strong>{' '}
             <span className="text-slate-700 dark:text-slate-200">{cog.recommendation}</span>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="muted-2xs">
             {cog.confidenceReason}
           </div>
         </div>
@@ -180,7 +180,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {dec.actionTitle} {dec.undone ? (isSi ? '· ආපසු හරවන ලදී' : '· Undone') : ''}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="muted-2xs">
                       {new Date(dec.ts).toLocaleTimeString()} · {dec.reason}
                     </div>
                   </div>
@@ -204,7 +204,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       {/* Behavioral Modeling Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-6">
-          <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h4 className="section-heading">
             <Clock className="accent-text h-4 w-4 shrink-0" />
             <span>{isSi ? 'රිද්මය, ආරම්භක ප්‍රමාදය හා කාල ඇස්තමේන්තු' : 'Rhythm, Latency & Planning-Fallacy'}</span>
           </h4>
@@ -282,7 +282,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {/* Chronotype Curve */}
         <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h4 className="section-heading">
               <Activity className="accent-text h-4 w-4 shrink-0" />
               <span>{isSi ? 'පෞද්ගලික ජෛව රිද්ම වක්‍රය' : 'Personal Chronotype Curve'}</span>
             </h4>
@@ -340,8 +340,8 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
       {/* Cryptographically Signed Hash-Chained Audit Log */}
       <section className="glass-panel rounded-2xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="row-between">
+          <div className="section-heading">
             {auditVerdict.empty ? (
               <ShieldCheck className="h-4 w-4 text-slate-400" />
             ) : auditVerdict.valid && fullSigStats.invalidSigAtIdx === null ? (
@@ -365,7 +365,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="row-between">
             <button
               type="button"
               onClick={() => {
@@ -428,7 +428,7 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         </div>
 
         {(ctx.db.auditChain || []).length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="muted-xs">
             {isSi
               ? 'හිස්ය (සටහන් 0). සම්පූර්ණ කළ සැසි, පුහුණු පරීක්ෂණ, මතක සමාලෝචන සහ අනුකරණ විභාග මෙහි රහස් අත්සනින් සුරැකේ.'
               : 'Empty (0 entries). Completed blocks, practice checks, FSRS reviews, and mock exams append Ed25519/ECDSA-signed chained entries here.'}

@@ -15,6 +15,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import type { Language } from './i18n.ts';
+import { clamp } from './math.ts';
 import { getBlockEffectiveSec, calcUnitStats } from './xp.ts';
 import { getTodayKey } from './time.ts';
 import type { StudyAudioToolsController } from './useStudyAudioTools.ts';
@@ -289,7 +290,7 @@ export function getSubjectDisplayName(idOrName: string, db?: WorklogDB): string 
 }
 
 export function getDefaultExamDateForYear(year: number): string {
-  const safeYear = Math.max(2024, Math.min(2040, Math.round(year) || 2027));
+  const safeYear = clamp(Math.round(year) || 2027, 2024, 2040);
   const aug1 = new Date(Date.UTC(safeYear, 7, 1));
   const dow = aug1.getUTCDay();
   const firstMonDay = dow === 1 ? 1 : dow === 0 ? 2 : 9 - dow;
@@ -312,8 +313,8 @@ export function getUpcomingDefaultSitting(todayKey = getTodayKey()): {
 export function getConfiguredPaperYears(db?: WorklogDB): number[] {
   const rawStart = Number(db?.routineBlueprint?.paperYearStart) || 2015;
   const rawEnd = Number(db?.routineBlueprint?.paperYearEnd) || 2026;
-  const lo = Math.max(1970, Math.min(2035, Math.min(rawStart, rawEnd)));
-  const hi = Math.max(lo, Math.min(2035, Math.max(rawStart, rawEnd)));
+  const lo = clamp(Math.min(rawStart, rawEnd), 1970, 2035);
+  const hi = clamp(Math.max(rawStart, rawEnd), lo, 2035);
   const years: number[] = [];
   for (let y = hi; y >= lo; y--) {
     years.push(y);
@@ -341,8 +342,8 @@ export function createDefaultBlueprint(opts: {
   const resolvedDate =
     opts.targetExamDate ||
     (opts.examYear ? getDefaultExamDateForYear(opts.examYear) : upcoming.targetExamDate);
-  const paperStart = Math.max(1970, Math.min(2035, opts.paperYearStart ?? 2015));
-  const paperEnd = Math.max(paperStart, Math.min(2035, opts.paperYearEnd ?? 2026));
+  const paperStart = clamp(opts.paperYearStart ?? 2015, 1970, 2035);
+  const paperEnd = clamp(opts.paperYearEnd ?? 2026, paperStart, 2035);
 
   const defaultGoal =
     opts.goalTitle ||
@@ -441,7 +442,7 @@ export function computeAdaptiveInsights(
         const ideal = b.baseIdeal || b.ideal || Math.max(15, b.end - b.start);
         const effMin = getBlockEffectiveSec(b) / 60;
         if (ideal >= 15 && effMin >= 5) {
-          const r = Math.max(0.65, Math.min(1.5, effMin / ideal));
+          const r = clamp(effMin / ideal, 0.65, 1.5);
           entry.ratioSum += r;
           entry.ratioCount++;
         }
@@ -481,7 +482,7 @@ export function computeAdaptiveInsights(
     }
     if (st.ratioCount >= 2) {
       const avgRatio = st.ratioSum / st.ratioCount;
-      const mult = Math.max(0.75, Math.min(1.35, 0.5 + 0.5 * avgRatio));
+      const mult = clamp(0.5 + 0.5 * avgRatio, 0.75, 1.35);
       categoryMultipliers[cat] = Number(mult.toFixed(2));
     }
   }
@@ -587,7 +588,7 @@ export function computeCircadianUltradianFactor(
   // Homeostatic Process S decay after ~50 continuous study minutes without recovery
   const processS = Math.max(0.78, 1 - Math.max(0, minsSinceBreak - 50) * 0.0032);
 
-  return Number(Math.max(0.72, Math.min(1.22, circadian * ultradian * processS)).toFixed(3));
+  return Number(clamp(circadian * ultradian * processS, 0.72, 1.22).toFixed(3));
 }
 
 function getStudySubjectFamily(cat: CategoryId | string): string {
@@ -926,13 +927,13 @@ export function estimateCognitiveState(params: {
 
   // Optional Sleep Detector camera signal (~8% subtle adjustment unless active doze alert)
   if (wakeful.watching) {
-    const camMod = Math.max(-7, Math.min(4, (wakeful.metrics.moving ? 4 : 0) - (wakeful.metrics.perclos ?? 0) * 8 - wakeful.metrics.closedSecs * 1.5));
+    const camMod = clamp((wakeful.metrics.moving ? 4 : 0) - (wakeful.metrics.perclos ?? 0) * 8 - wakeful.metrics.closedSecs * 1.5, -7, 4);
     alertness += camMod;
     if (wakeful.alerting) {
       alertness = Math.min(alertness, 44);
     }
   }
-  alertness = Math.max(12, Math.min(100, Math.round(alertness)));
+  alertness = clamp(Math.round(alertness), 12, 100);
 
   // Focus score primarily from input cadence + accuracy (optional camera <= ~4 pt nudge)
   const idleSec = Math.max(0, (Date.now() - lastInputAtMs) / 1000);
@@ -944,13 +945,13 @@ export function estimateCognitiveState(params: {
   if (recentAccuracyPct !== null) {
     focus = Math.round(focus * 0.72 + recentAccuracyPct * 0.28);
   }
-  focus = Math.max(15, Math.min(100, focus));
+  focus = clamp(focus, 15, 100);
 
   // Cognitive load from session stretch + accuracy strain
   let load = 34 + Math.min(42, Math.round(minsSinceLastBreak * 0.6));
   if (recentAccuracyPct !== null && recentAccuracyPct < 55) load += 16;
   if (alertness < 45) load += 12;
-  load = Math.max(10, Math.min(100, load));
+  load = clamp(load, 10, 100);
 
   let verdict: LiveCognitiveState['verdict'] = 'Steady';
   let recommendation = 'Good steady state — stay on current study block.';
@@ -1024,7 +1025,7 @@ export function computeBehavioralAnalytics(db: WorklogDB, plan: PlanConfig): Beh
   const SHRINK_K = 4;
   const CALIBRATION_MIN_SAMPLES = 5;
   const subjectMultipliers = Array.from(subjStats.entries()).map(([subject, v]) => {
-    const rawMultiplier = Number(Math.max(0.5, Math.min(2.5, v.actual / Math.max(1, v.est))).toFixed(2));
+    const rawMultiplier = Number(clamp(v.actual / Math.max(1, v.est), 0.5, 2.5).toFixed(2));
     const alpha = v.count / (v.count + SHRINK_K);
     const shrunkMultiplier = Number((1 + alpha * (rawMultiplier - 1)).toFixed(2));
     return {
@@ -1047,7 +1048,7 @@ export function computeBehavioralAnalytics(db: WorklogDB, plan: PlanConfig): Beh
   const medianWork = sortedLens.length
     ? sortedLens[Math.floor(sortedLens.length * 0.65)]
     : 55;
-  const optimalCycleWorkMin = Math.max(25, Math.min(95, Math.round(medianWork / 5) * 5));
+  const optimalCycleWorkMin = clamp(Math.round(medianWork / 5) * 5, 25, 95);
   const optimalCycleBreakMin = optimalCycleWorkMin >= 70 ? 18 : optimalCycleWorkMin >= 45 ? 12 : 7;
 
   const chronotypeBins = Array.from({ length: 16 }, (_, idx) => idx + 6).map((hr) => {

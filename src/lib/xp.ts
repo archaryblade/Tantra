@@ -5,6 +5,7 @@ import type {
   ScheduleBlock,
   WorklogDB,
 } from '../types.ts';
+import { clamp } from './math.ts';
 import { getTodayKey, diffDays, parseDateKey, getNowMinutes } from './time.ts';
 
 export const TRADE_COST = 1500;
@@ -246,7 +247,7 @@ export function getLevelModifiers(level: number): {
   penaltyMult: number;
   isAlAPlusReady: boolean;
 } {
-  const lv = Math.max(1, Math.min(MAX_LEVEL, Math.round(level)));
+  const lv = clamp(Math.round(level), 1, MAX_LEVEL);
   const xpGainMult = Number(Math.max(0.43, 1 - (lv - 1) * 0.03).toFixed(2));
   const penaltyMult = Number((1 + (lv - 1) * 0.12).toFixed(2));
   return {
@@ -297,16 +298,13 @@ export function resolveLevelFromXp(xp: number): {
       level = i + 1;
     }
   }
-  level = Math.max(1, Math.min(MAX_LEVEL, level));
+  level = clamp(level, 1, MAX_LEVEL);
   const prevLvlXp = LEVEL_THRESHOLDS[level - 1];
   const nextLvlXp = level >= MAX_LEVEL ? LEVEL_THRESHOLDS[MAX_LEVEL - 1] : LEVEL_THRESHOLDS[level];
   const lvlPct =
     level >= MAX_LEVEL
       ? 100
-      : Math.min(
-          100,
-          Math.max(0, Math.round(((safeXp - prevLvlXp) / Math.max(1, nextLvlXp - prevLvlXp)) * 100))
-        );
+      : clamp(Math.round(((safeXp - prevLvlXp) / Math.max(1, nextLvlXp - prevLvlXp)) * 100), 0, 100);
   const rank = LEVEL_RANKS[level - 1] || LEVEL_RANKS[0];
   return { level, prevLvlXp, nextLvlXp, lvlPct, rank };
 }

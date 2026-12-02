@@ -532,7 +532,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   return (
     <div className="space-y-4">
       <section className="glass-panel rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="row-between">
           <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <Brain className="accent-text h-4 w-4 shrink-0" />
             <span>{isSi ? 'පුහුණු හා ස්මාර්ට් මතක විද්‍යාගාරය' : 'Practice & FSRS Lab'}</span>
@@ -571,8 +571,8 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
       {tab === 'parametric' && (
         <div className="space-y-4">
-          <section className="glass-panel rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="glass-panel panel-card">
+            <div className="row-between">
               <div className="glass-subtle inline-flex flex-wrap gap-1 rounded-xl p-1 text-xs">
                 {['All', ...canonicalSubjects].map((sub) => (
                   <button
@@ -771,7 +771,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="glass-panel rounded-2xl p-4 space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="muted-xs">
                 {isSi ? 'පුහුණු අඛණ්ඩතාව' : 'Practice Streak'}
               </div>
               <div className="font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
@@ -779,7 +779,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </div>
             </div>
             <div className="glass-panel rounded-2xl p-4 space-y-1">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="muted-xs">
                 {isSi ? 'අද නිරවද්‍යතාව' : "Today's Accuracy"}
               </div>
               <div className="font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
@@ -792,7 +792,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
             <div className="glass-panel flex items-center justify-between gap-2 rounded-2xl p-4">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="muted-xs">
                   {isSi ? 'මීළඟ මතක කාඩ්පත' : 'Next Due FSRS'}
                 </div>
                 <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
@@ -816,7 +816,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       )}
 
       {tab === 'mental' && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <section className="glass-panel panel-card">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {(
               [
@@ -852,7 +852,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             <div className="text-2xl font-bold text-slate-900 dark:text-white">
               <MathText text={drill.promptLatex} />
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="muted-xs">
               <MathText text={drill.hint} />
             </div>
             <form onSubmit={submitDrill} className="mx-auto flex max-w-xs items-center gap-2 pt-2">
@@ -883,8 +883,8 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       )}
 
       {tab === 'fsrs' && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="glass-panel panel-card">
+          <div className="row-between">
             <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
               {isSi
                 ? `ස්මාර්ට් මතක පද්ධතිය · නියමිත ${dueCards.length} / මුළු කාඩ්පත් ${fsrsDeck.length}`
@@ -1048,7 +1048,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-12">
           <section className="glass-panel rounded-2xl p-5 space-y-3 @3xl:col-span-5">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h4 className="section-heading">
                 <Calculator className="accent-text h-4 w-4 shrink-0" />
                 <span>{isSi ? 'විශ්වාසනීයත්ව ක්‍රමාංකනය' : 'Confidence Calibration'}</span>
               </h4>
@@ -1060,7 +1060,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     : 'No data'}
               </span>
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{calibStats.verdict}</div>
+            <div className="muted-xs">{calibStats.verdict}</div>
 
             <div className="glass-subtle rounded-xl p-3">
               <svg viewBox="0 0 220 130" className="w-full h-36 overflow-visible">
@@ -1120,7 +1120,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
 
             {mistakes.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="muted-xs">
                 {isSi
                   ? 'ගැටලු, පරිමාණ, දාම, ප්‍රස්තාර, රසායන හා මනෝ ගණිතයේ වැරදි පිළිතුරු මෙහි ස්වයංක්‍රීයව වර්ගීකරණය වේ.'
                   : 'Wrong answers across Problems, Scaling, Chained, Graphs, Chemistry, and Mental Math are auto-classified here.'}
@@ -1131,7 +1131,7 @@ const PracticeLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   const tag = MISTAKE_LABELS[m.errorType];
                   return (
                     <div key={m.id} className="glass-subtle rounded-xl p-3 text-xs space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="row-between">
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
                           {getSubjectLabelI18n(m.subject, lang, m.subject)} · {m.topic} {m.seed ? `#${m.seed}` : ''}
                         </span>

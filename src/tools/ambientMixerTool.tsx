@@ -46,6 +46,9 @@ import {
 import { motion } from 'motion/react';
 import { AnimatedCircularProgressBar } from '../components/magicui.tsx';
 import { AppSelect } from '../components/ui.tsx';
+import { fmtMinSec } from '../lib/format.ts';
+import { clamp } from '../lib/math.ts';
+import { readJSON, writeJSON } from '../lib/safeStorage.ts';
 import { useI18n } from '../lib/i18n.ts';
 import { computeBehavioralAnalytics } from '../lib/studyEngine.ts';
 import {
@@ -60,12 +63,6 @@ import { getSpringForLevel } from '../lib/themes.ts';
 import type { NOf1Trial } from '../types.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
-function fmtMinSec(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 const SOUND_ICONS: Record<MoodistSoundId, React.ComponentType<{ className?: string }>> = {
   rain: CloudDrizzle,
@@ -110,25 +107,6 @@ const FAVS_STORAGE_KEY = 'tantra_moodist_favorites_v1';
 const PRESETS_STORAGE_KEY = 'tantra_moodist_presets_v1';
 const NOTEPAD_STORAGE_KEY = 'tantra_moodist_notepad_v1';
 const TODOS_STORAGE_KEY = 'tantra_moodist_todos_v1';
-
-function readStorageJson<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStorageJson<T>(key: string, val: T): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    // ignore storage errors
-  }
-}
 
 type StudioTab = 'mixer' | 'breathing' | 'timers' | 'notes';
 type CategoryFilter = MoodistCategoryId | 'all' | 'favorites';
@@ -251,10 +229,10 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
   // Persisted Favorites, Presets, Notepad, To-Do
   const [favorites, setFavorites] = useState<MoodistSoundId[]>(() =>
-    readStorageJson<MoodistSoundId[]>(FAVS_STORAGE_KEY, ['rain', 'cafe', 'brown_noise'])
+    readJSON<MoodistSoundId[]>(FAVS_STORAGE_KEY, ['rain', 'cafe', 'brown_noise'])
   );
   const [customPresets, setCustomPresets] = useState<CustomMixPreset[]>(() =>
-    readStorageJson<CustomMixPreset[]>(PRESETS_STORAGE_KEY, [])
+    readJSON<CustomMixPreset[]>(PRESETS_STORAGE_KEY, [])
   );
   const [newPresetName, setNewPresetName] = useState('');
   const [showPresetForm, setShowPresetForm] = useState(false);
@@ -265,7 +243,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     typeof window !== 'undefined' ? window.localStorage.getItem(NOTEPAD_STORAGE_KEY) || '' : ''
   );
   const [todos, setTodos] = useState<MoodistTodoItem[]>(() =>
-    readStorageJson<MoodistTodoItem[]>(TODOS_STORAGE_KEY, [])
+    readJSON<MoodistTodoItem[]>(TODOS_STORAGE_KEY, [])
   );
   const [newTodoText, setNewTodoText] = useState('');
 
@@ -292,11 +270,11 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   const [trialNote, setTrialNote] = useState('');
 
   useEffect(() => {
-    writeStorageJson(FAVS_STORAGE_KEY, favorites);
+    writeJSON(FAVS_STORAGE_KEY, favorites);
   }, [favorites]);
 
   useEffect(() => {
-    writeStorageJson(PRESETS_STORAGE_KEY, customPresets);
+    writeJSON(PRESETS_STORAGE_KEY, customPresets);
   }, [customPresets]);
 
   useEffect(() => {
@@ -310,7 +288,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   }, [notepadText]);
 
   useEffect(() => {
-    writeStorageJson(TODOS_STORAGE_KEY, todos);
+    writeJSON(TODOS_STORAGE_KEY, todos);
   }, [todos]);
 
   // Breathing timer tick
@@ -451,7 +429,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       const cleanMix: Partial<Record<MoodistSoundId, number>> = {};
       Object.entries(parsed).forEach(([k, v]) => {
         if (validIds.has(k) && typeof v === 'number' && Number.isFinite(v)) {
-          cleanMix[k as MoodistSoundId] = Math.max(0, Math.min(100, Math.round(v)));
+          cleanMix[k as MoodistSoundId] = clamp(Math.round(v), 0, 100);
         }
       });
       if (Object.keys(cleanMix).length === 0) {
@@ -536,7 +514,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     const entry: NOf1Trial = {
       id: `n1_${Date.now().toString(36)}`,
       arm: trialArm,
-      scorePct: Math.max(0, Math.min(100, Math.round(trialScore))),
+      scorePct: clamp(Math.round(trialScore), 0, 100),
       durationMin: analytics.optimalCycleWorkMin,
       note: trialNote.trim() || undefined,
       ts: Date.now(),
@@ -563,7 +541,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               <Headphones className="accent-text h-4 w-4 shrink-0" />
               <span>{t('ambient.title')}</span>
             </h3>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="muted-xs mt-0.5">
               {t('ambient.subtitle')}
             </p>
           </div>
@@ -604,7 +582,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {/* Share & Import Mix JSON Panel */}
         {showImportShare && (
           <div className="glass-subtle rounded-xl p-3 space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <span className="font-semibold text-slate-800 dark:text-slate-100">
                 {isSi ? 'මිශ්‍රණ කේතය බෙදාගන්න හෝ ආයාත කරන්න' : 'Share or Import Sound Mix JSON'}
               </span>
@@ -617,7 +595,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 {isSi ? 'වත්මන් මිශ්‍රණය පිටපත් කරන්න' : 'Copy Current Mix'}
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="row-wrap">
               <input
                 type="text"
                 value={mixImportCode}
@@ -844,7 +822,6 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       aria-label={label}
                       onChange={(e) => audioTools.setSoundVolume(sound.id, Number(e.target.value))}
                       className="mt-2.5 w-full"
-                      style={{ accentColor: 'var(--accent-primary)' }}
                     />
                   </div>
                 );
@@ -883,7 +860,6 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   value={audioTools.masterVol}
                   onChange={(e) => audioTools.setMasterVol(Number(e.target.value))}
                   className="w-full"
-                  style={{ accentColor: 'var(--accent-primary)' }}
                 />
               </div>
 
@@ -895,7 +871,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       {isSi ? 'ද්වි-කර්ණ හා අවධාන තරංග' : 'Binaural & Isochronic Waves'}
                     </span>
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="muted-2xs">
                     {isSi ? 'හිස් ආවරණ සමඟ සුදුසුයි' : 'Headphones recommended'}
                   </span>
                 </div>
@@ -944,10 +920,10 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
           </section>
 
           {/* N-of-1 Self-Experiment for Binaural Claims */}
-          <section className="glass-panel rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section className="glass-panel panel-card">
+            <div className="row-between">
               <div className="min-w-0">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <FlaskConical className="accent-text h-4 w-4 shrink-0" />
                   <span>
                     {isSi
@@ -955,13 +931,13 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       : 'N-of-1 Focus Experiment (Binaural vs Control)'}
                   </span>
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-0.5">
                   {isSi
                     ? 'හර්ට්ස් 40 තරංග ශබ්ද ඔබගේ මතකයට සහ නිරවද්‍යතාවයට උපකාරී වේදැයි අහඹු සැසි හරහා පරීක්ෂා කරන්න.'
                     : 'Test whether 40Hz binaural audio actually improves your recall accuracy across randomized blocks.'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="row-wrap">
                 <button
                   type="button"
                   onClick={startRandomizedArm}
@@ -1088,7 +1064,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 <Wind className="accent-text h-4 w-4 shrink-0" />
                 <span>{isSi ? 'මඟපෙන්වන හුස්ම ව්‍යායාමය' : 'Guided Breathing Exercise'}</span>
               </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="muted-xs mt-0.5">
                 {isSi
                   ? 'අධ්‍යයනයට පෙර හෝ විවේකයේදී ස්නායු පද්ධතිය සන්සුන් කරගන්න.'
                   : 'Calm your nervous system between sprints with timed visual respiratory pacing.'}
@@ -1185,11 +1161,11 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
           <section className="glass-panel rounded-2xl p-5 space-y-4 lg:col-span-5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <Timer className="accent-text h-4 w-4 shrink-0" />
                   <span>{isSi ? 'අවධාන පොමොඩෝරෝ' : 'Focus Pomodoro'}</span>
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-0.5">
                   {isSi
                     ? 'අවසන් වූ විට සන්සුන් සීනු නාදයක් සමඟ ස්වාධීන කාල ගණකය.'
                     : 'Standalone ambient Pomodoro that rings harmonic bells on finish.'}
@@ -1247,7 +1223,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
             <div className="grid grid-cols-3 gap-2 text-xs">
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="muted-2xs">
                   {isSi ? 'අවධාන මිනි' : 'Focus (m)'}
                 </span>
                 <input
@@ -1256,7 +1232,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   max={120}
                   value={pomoFocusMin}
                   onChange={(e) => {
-                    const v = Math.max(5, Math.min(120, Number(e.target.value) || 25));
+                    const v = clamp(Number(e.target.value) || 25, 5, 120);
                     setPomoFocusMin(v);
                     if (pomoMode === 'focus' && !pomoRunning) setPomoSecLeft(v * 60);
                   }}
@@ -1264,7 +1240,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="muted-2xs">
                   {isSi ? 'කෙටි මිනි' : 'Short (m)'}
                 </span>
                 <input
@@ -1273,7 +1249,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   max={30}
                   value={pomoShortMin}
                   onChange={(e) => {
-                    const v = Math.max(1, Math.min(30, Number(e.target.value) || 5));
+                    const v = clamp(Number(e.target.value) || 5, 1, 30);
                     setPomoShortMin(v);
                     if (pomoMode === 'short' && !pomoRunning) setPomoSecLeft(v * 60);
                   }}
@@ -1281,7 +1257,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="muted-2xs">
                   {isSi ? 'දිගු මිනි' : 'Long (m)'}
                 </span>
                 <input
@@ -1290,7 +1266,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   max={60}
                   value={pomoLongMin}
                   onChange={(e) => {
-                    const v = Math.max(5, Math.min(60, Number(e.target.value) || 15));
+                    const v = clamp(Number(e.target.value) || 15, 5, 60);
                     setPomoLongMin(v);
                     if (pomoMode === 'long' && !pomoRunning) setPomoSecLeft(v * 60);
                   }}
@@ -1321,14 +1297,14 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* Right 7 cols: Sleep Fade Timer + Interval Chime Bell */}
           <div className="space-y-5 lg:col-span-7">
-            <section className="glass-panel rounded-2xl p-5 space-y-4">
+            <section className="glass-panel panel-card">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="section-heading">
                     <Moon className="accent-text h-4 w-4 shrink-0" />
                     <span>{isSi ? 'නින්දේ නිහඬ කාල ගණකය' : 'Fade-Out Sleep Timer'}</span>
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="muted-xs mt-0.5">
                     {isSi
                       ? 'කෙටි නින්ද සඳහා ශබ්දය ක්‍රමයෙන් අඩු කර නිහඬ කරයි.'
                       : 'Gradually tapers volume down to silence for power naps.'}
@@ -1381,14 +1357,14 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </div>
             </section>
 
-            <section className="glass-panel rounded-2xl p-5 space-y-4">
+            <section className="glass-panel panel-card">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="section-heading">
                     <Bell className="accent-text h-4 w-4 shrink-0" />
                     <span>{isSi ? 'කාල අන්තර සීනුව' : 'Interval Chime Bell'}</span>
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="muted-xs mt-0.5">
                     {isSi
                       ? 'වේගය පවත්වා ගැනීමට සෑම කාල අන්තරයකදීම මෘදු සීනුව නාද වේ.'
                       : 'Rings a calm harmonic bell every interval to keep sprint pacing sharp.'}
@@ -1485,9 +1461,9 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Notepad */}
           <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <FileText className="accent-text h-4 w-4 shrink-0" />
                   <span>{isSi ? 'අධ්‍යයන සටහන් පෑඩය' : 'Focus Scratchpad'}</span>
                 </h3>
@@ -1540,7 +1516,7 @@ const AmbientMixerPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
           <section className="glass-panel rounded-2xl p-5 space-y-4 lg:col-span-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <ListTodo className="accent-text h-4 w-4 shrink-0" />
                   <span>{isSi ? 'සැසි කාර්ය ලැයිස්තුව' : 'Session To-Do Checklist'}</span>
                 </h3>

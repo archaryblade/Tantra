@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MathText } from '../components/MathText.tsx';
+import { fmtMinSec } from '../lib/format.ts';
 import { canonicalizeSubjectName, getEducationScopeLabel } from '../lib/examPrep.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import {
@@ -33,12 +34,6 @@ import { getSpringForLevel } from '../lib/themes.ts';
 import { appendSignedAuditEntry } from '../lib/trustAndGraph.ts';
 import type { ConfidenceSample, FsrsCard, MistakeEntry, MockExamResult, MockExamSet } from '../types.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
-
-function fmtSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 const SAMPLE_JSON_TEMPLATE = {
   title: 'Custom Organic Chemistry Drill',
@@ -327,7 +322,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               }`}
             >
               <Clock className="h-4 w-4" />
-              {fmtSec(timeLeftSec)}
+              {fmtMinSec(timeLeftSec)}
             </span>
             <button
               type="button"
@@ -354,7 +349,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             <div className="rounded-2xl border border-white/10 bg-white/5 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="accent-text font-semibold">{q.topic}</span>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="row-wrap">
                   <div className="inline-flex items-center gap-1 rounded-lg bg-white/10 p-0.5 text-[11px]">
                     <span className="px-1.5 text-slate-400">
                       {isSi ? 'විශ්වාසය:' : 'Conf:'}
@@ -481,7 +476,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
   return (
     <div className="space-y-5">
-      <section className="glass-panel rounded-2xl p-5 space-y-4">
+      <section className="glass-panel panel-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
             <ClipboardCheck className="accent-text h-4 w-4 shrink-0" />
@@ -492,7 +487,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="row-wrap">
             <button
               type="button"
               onClick={() => {
@@ -574,7 +569,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="row-wrap">
                 <input
                   type="text"
                   placeholder={isSi ? 'විභාග කට්ටලයේ නම' : 'Exam set title'}
@@ -681,13 +676,13 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       </section>
 
       {latestReview && localizedReviewSet && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <section className="glass-panel panel-card">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/60 pb-3 dark:border-white/10">
             <div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="muted-xs">
                 {isSi
-                  ? `සම්පූර්ණ කළ කාලය: ${fmtSec(latestReview.result.durationSec)}`
-                  : `Completed in ${fmtSec(latestReview.result.durationSec)}`}
+                  ? `සම්පූර්ණ කළ කාලය: ${fmtMinSec(latestReview.result.durationSec)}`
+                  : `Completed in ${fmtMinSec(latestReview.result.durationSec)}`}
               </div>
               <h4 className="text-base font-bold text-slate-900 dark:text-white">
                 {localizedReviewSet.title} — {latestReview.result.score}/{latestReview.result.total} (
@@ -748,7 +743,7 @@ const MockExamPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     </span>
                   </div>
                   {q.explanation && (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="muted-2xs">
                       <MathText text={q.explanation} />
                     </div>
                   )}

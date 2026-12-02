@@ -64,14 +64,10 @@ import {
   verifySignedAuditProof,
   type TimeInterval,
 } from '../lib/trustAndGraph.ts';
+import { fmtMinSec } from '../lib/format.ts';
+import { clamp } from '../lib/math.ts';
 import { formatMin12 } from '../lib/time.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
-
-function fmtSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 function parseIntervalLines(text: string): TimeInterval[] {
   const out: TimeInterval[] = [];
@@ -165,7 +161,7 @@ const AudioPeerCard: React.FC<{
         analyser.getByteFrequencyData(data);
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
-        const norm = Math.min(1, Math.max(0, sum / data.length / 128));
+        const norm = clamp(sum / data.length / 128, 0, 1);
         const now = performance.now();
         if (now - lastPush > 80) {
           lastPush = now;
@@ -461,7 +457,7 @@ function diffClockMinutesRoom(startHHMM: string, endHHMM: string): number {
   if (![sh, sm, eh, em].every(Number.isFinite)) return 50;
   let diff = eh * 60 + em - (sh * 60 + sm);
   if (diff <= 0) diff += 1440;
-  return Math.max(1, Math.min(360, diff));
+  return clamp(diff, 1, 360);
 }
 
 const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
@@ -792,7 +788,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 <label className="text-[11px] text-slate-600 dark:text-slate-300">
                   {lang === 'si' ? 'සෘජු ජාල සේවාදායක' : 'STUN Servers'}
                 </label>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="row-wrap">
                   <button
                     type="button"
                     onClick={() =>
@@ -921,7 +917,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
           className="overflow-hidden"
         >
           <div className="glass-subtle rounded-xl border border-slate-300/60 p-3.5 space-y-2.5 dark:border-white/15">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                 <ShieldCheck className="h-4 w-4 text-emerald-500" />
                 <span>
@@ -963,7 +959,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               }
               className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-[11px] text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <button
                 type="button"
                 disabled={!partnerProofInput.trim()}
@@ -995,7 +991,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-12">
           {/* Join or Create Room */}
           <section className="glass-panel min-w-0 rounded-2xl p-5 space-y-4 @3xl:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
                 <Users className="accent-text h-4 w-4 shrink-0" />
                 <span>{t('room.title')}</span>
@@ -1265,7 +1261,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* Compact Serverless Capabilities Overview */}
           <section className="glass-panel min-w-0 rounded-2xl p-5 space-y-3 @3xl:col-span-4">
-            <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h4 className="section-heading">
               <Radio className="accent-text h-4 w-4" />
               <span>{lang === 'si' ? 'සෘජු සම්බන්ධතා විශේෂාංග' : 'Zero-Server Discovery'}</span>
             </h4>
@@ -1360,7 +1356,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     : `${auditVerdict.length} ${auditVerdict.valid ? 'verified' : 'check'}`}
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="row-wrap">
               <span className="font-mono text-base font-bold text-slate-900 dark:text-white break-all">
                 {bd.effectiveRoomId || bd.roomCode}
               </span>
@@ -1404,14 +1400,14 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   {lang === 'si' ? 'රහස්‍ය' : 'E2EE'}
                 </span>
               )}
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="muted-xs">
                 · {t('room.peersOnline', { count: bd.peers.length + 1 })}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="row-wrap">
           <div className="glass-subtle inline-flex rounded-xl p-1 text-xs">
             {(['silent', 'call'] as BodyDoublingMode[]).map((m) => (
               <button
@@ -1722,8 +1718,8 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
 
             <div className="relative flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-3 dark:border-white/10">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="row-wrap">
+                <span className="muted-xs">
                   {lang === 'si' ? 'හැඟීම්' : 'Emotes'}
                 </span>
                 <div className="glass-subtle inline-flex rounded-lg p-0.5 text-[10px]">
@@ -1852,10 +1848,10 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   )}
                 </div>
                 <div className="font-mono text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
-                  {fmtSec(bd.timer.remainingSec)}
+                  {fmtMinSec(bd.timer.remainingSec)}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="row-wrap">
                 {selfIsAdmin && (
                   <button
                     type="button"
@@ -1903,7 +1899,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="row-wrap">
               <div className="glass-subtle inline-flex flex-wrap gap-1 rounded-xl p-1 text-xs">
                 {[15, 25, 45, 60, 90, 120, 180].map((mins) => (
                   <button
@@ -1938,7 +1934,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const mins = Math.max(1, Math.min(360, Math.round(Number(customTimerMin) || 25)));
+                  const mins = clamp(Math.round(Number(customTimerMin) || 25), 1, 360);
                   const s = frameStartClock || nowClockHHMM();
                   const endStr = addMinutesClock(s, mins);
                   setCustomTimerMin(String(mins));
@@ -1964,7 +1960,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                   aria-label={t('common.duration')}
                   className="w-16 rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs tabular-nums text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                 />
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">{t('common.min')}</span>
+                <span className="muted-2xs">{t('common.min')}</span>
                 <button
                   type="submit"
                   disabled={bd.hostTimerLocked && !selfIsAdmin}
@@ -2036,8 +2032,8 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* Audio-Only Music Search & Synced Player (Zero Video Stage) */}
           <section className="glass-panel rounded-2xl p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="row-between">
+              <div className="section-heading">
                 <Music2 className="accent-text h-4 w-4 shrink-0" />
                 <span>{t('room.musicTitle')}</span>
               </div>
@@ -2099,7 +2095,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 e.preventDefault();
                 void runMusicSearch(ytSearchQuery);
               }}
-              className="flex flex-wrap items-center gap-2"
+              className="row-wrap"
             >
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -2139,7 +2135,7 @@ const BodyDoublingPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
 
             {ytSearchNote && (
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">{ytSearchNote}</div>
+              <div className="muted-2xs">{ytSearchNote}</div>
             )}
 
             {ytSearchResults.length > 0 && (

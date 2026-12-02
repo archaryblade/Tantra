@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { WorklogDB } from '../types.ts';
 import { useI18n } from '../lib/i18n.ts';
-import { TOOL_PLUGINS, resolveEnabledToolIds } from '../tools/index.ts';
+import { getVisibleToolPlugins, resolveEnabledToolIds } from '../tools/index.ts';
 import { BUILTIN_FORMULAS } from '../tools/formulaSheetTool.tsx';
 import { getSessionPresetsLocalized, type SessionPresetId } from '../lib/studyEngine.ts';
 import { AppDialog } from './ui.tsx';
@@ -101,7 +101,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       });
     }
 
-    for (const plugin of TOOL_PLUGINS) {
+    const visibleTools = getVisibleToolPlugins(db);
+    for (const plugin of visibleTools) {
       const enabled = enabledIds.has(plugin.id);
       const tTitleKey = `tool.${plugin.id}.title` as Parameters<typeof t>[0];
       const tShortKey = `tool.${plugin.id}.short` as Parameters<typeof t>[0];
@@ -426,8 +427,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           </span>
           <span className="font-mono">
             {isSi
-              ? `මෙවලම් ${TOOL_PLUGINS.length} ක් සූදානම්`
-              : `${TOOL_PLUGINS.length} plugins registered`}
+              ? `මෙවලම් ${getVisibleToolPlugins(db).length} ක් සූදානම්`
+              : `${getVisibleToolPlugins(db).length} plugins registered`}
           </span>
         </div>
       </Cmdk>

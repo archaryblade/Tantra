@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Columns2,
+  FlaskConical,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -13,6 +14,7 @@ import type { AnimationLevel, PlanConfig, ScheduleBlock, WorklogDB } from '../ty
 import type { WakefulController } from '../lib/useWakeful.ts';
 import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
 import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
+import type { ParakeetVoiceController } from '../lib/parakeetVoiceEngine.ts';
 import {
   getSessionPresetsLocalized,
   type LiveCognitiveState,
@@ -20,9 +22,12 @@ import {
 } from '../lib/studyEngine.ts';
 import { useI18n, type I18nKey } from '../lib/i18n.ts';
 import {
-  TOOL_PLUGINS,
   getDefaultEnabledToolIds,
+  getExperimentalToolPlugins,
+  getStandardToolPlugins,
   getToolPlugin,
+  getVisibleToolPlugins,
+  isExperimentalEnabled,
   resolveEnabledToolIds,
   type ToolPluginContext,
 } from '../tools/index.ts';
@@ -59,6 +64,11 @@ interface ToolsViewProps {
   }) => void;
   onPausePaperHubSession?: (paperId: string) => void;
   onDonePaperHubSession?: (paperId: string) => boolean;
+  onOpenExperimentalSettings?: () => void;
+  parakeetVoice?: ParakeetVoiceController;
+  requestedDictionaryWord?: string | null;
+  onClearRequestedDictionaryWord?: () => void;
+  onLookupDictionaryWord?: (word: string) => void;
 }
 
 
@@ -87,12 +97,29 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   onStartPaperHubSession,
   onPausePaperHubSession,
   onDonePaperHubSession,
+  onOpenExperimentalSettings,
+  parakeetVoice,
+  requestedDictionaryWord,
+  onClearRequestedDictionaryWord,
+  onLookupDictionaryWord,
 }) => {
   const { lang, t } = useI18n();
+  const experimentalEnabled = isExperimentalEnabled(db);
+  const standardPlugins = useMemo(() => getStandardToolPlugins(), []);
+  const experimentalPlugins = useMemo(() => getExperimentalToolPlugins(), []);
+  const visiblePlugins = useMemo(() => getVisibleToolPlugins(db), [db]);
   const enabledToolIds = useMemo(() => resolveEnabledToolIds(db), [db]);
   const enabledPlugins = useMemo(
-    () => TOOL_PLUGINS.filter((p) => enabledToolIds.includes(p.id)),
-    [enabledToolIds]
+    () => visiblePlugins.filter((p) => enabledToolIds.includes(p.id)),
+    [visiblePlugins, enabledToolIds]
+  );
+  const enabledStandardPlugins = useMemo(
+    () => enabledPlugins.filter((p) => !p.experimental),
+    [enabledPlugins]
+  );
+  const enabledExperimentalPlugins = useMemo(
+    () => enabledPlugins.filter((p) => Boolean(p.experimental)),
+    [enabledPlugins]
   );
 
   const [activeToolId, setActiveToolId] = useState<string>(
@@ -165,6 +192,10 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       onStartPaperHubSession,
       onPausePaperHubSession,
       onDonePaperHubSession,
+      parakeetVoice,
+      requestedDictionaryWord,
+      onClearRequestedDictionaryWord,
+      onLookupDictionaryWord,
       onNavigateTool: (toolId: string) => {
         mutateDb((draft) => {
           const cur = resolveEnabledToolIds(draft);
@@ -182,7 +213,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       db,
       globalMuted,
       mutateDb,
+      onClearRequestedDictionaryWord,
       onDonePaperHubSession,
+      onLookupDictionaryWord,
       onPausePaperHubSession,
       onQuickAddStudyBlock,
       onSetPaperHubGuardActive,
@@ -190,7 +223,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       onTakeBreak,
       onUndoAutoPilot,
       paperHubGuardActive,
+      parakeetVoice,
       plan,
+      requestedDictionaryWord,
       selectedDate,
       showToast,
       wakeful,
@@ -198,36 +233,45 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   );
 
   const togglePlugin = (pluginId: string) => {
-    const isCurrentlyEnabled = enabledToolIds.includes(pluginId);
+    const plugin = getToolPlugin(pluginId);
+    if (plugin?.experimental && !experimentalEnabled) return;
+    const rawSavedIds = Array.isArray(db.enabledTools) ? db.enabledTools : getDefaultEnabledToolIds();
+    const isCurrentlyEnabled = rawSavedIds.includes(pluginId);
     const nextIds = isCurrentlyEnabled
-      ? enabledToolIds.filter((id) => id !== pluginId)
-      : [...enabledToolIds, pluginId];
+      ? rawSavedIds.filter((id) => id !== pluginId)
+      : Array.from(new Set([...rawSavedIds, pluginId]));
 
     mutateDb((draft) => {
       draft.enabledTools = nextIds;
     });
     if (!isCurrentlyEnabled) {
       setActiveToolId(pluginId);
-      const plugin = getToolPlugin(pluginId);
       const toolLabel = plugin ? getToolTitle(plugin.id, plugin.name) : pluginId;
       showToast(lang === 'si' ? `එක් කරන ලදී: ${toolLabel}` : `Added: ${toolLabel}`);
     }
   };
 
   const selectAllPlugins = () => {
-    const allIds = TOOL_PLUGINS.map((p) => p.id);
+    const visibleIds = visiblePlugins.map((p) => p.id);
+    const preservedHidden = !experimentalEnabled && Array.isArray(db.enabledTools)
+      ? db.enabledTools.filter((id) => getToolPlugin(id)?.experimental)
+      : [];
+    const nextIds = Array.from(new Set([...visibleIds, ...preservedHidden]));
     mutateDb((draft) => {
-      draft.enabledTools = allIds;
+      draft.enabledTools = nextIds;
     });
-    if (!activeToolId && allIds[0]) {
-      setActiveToolId(allIds[0]);
+    if (!activeToolId && visibleIds[0]) {
+      setActiveToolId(visibleIds[0]);
     }
     showToast(lang === 'si' ? 'සියලු මෙවලම් සක්‍රීය කළා.' : 'Enabled all tools.');
   };
 
   const deselectAllPlugins = () => {
+    const preservedHidden = !experimentalEnabled && Array.isArray(db.enabledTools)
+      ? db.enabledTools.filter((id) => getToolPlugin(id)?.experimental)
+      : [];
     mutateDb((draft) => {
-      draft.enabledTools = [];
+      draft.enabledTools = preservedHidden;
     });
     setSplitMode(false);
     showToast(lang === 'si' ? 'සියලු මෙවලම් අක්‍රීය කළා.' : 'Disabled all tools.');
@@ -308,7 +352,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
             >
               {showManageTools ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
               <span>
-                {t('nav.tools')} ({enabledPlugins.length}/{TOOL_PLUGINS.length})
+                {t('nav.tools')} ({enabledPlugins.length}/{visiblePlugins.length})
               </span>
             </button>
           </div>
@@ -332,7 +376,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                   <button
                     type="button"
                     onClick={selectAllPlugins}
-                    disabled={enabledToolIds.length === TOOL_PLUGINS.length}
+                    disabled={enabledToolIds.length === visiblePlugins.length}
                     className="glass-subtle rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:brightness-110 disabled:opacity-40 dark:text-slate-200 whitespace-nowrap"
                   >
                     {lang === 'si' ? 'සියල්ල තෝරන්න' : 'Select All'}
@@ -363,7 +407,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {TOOL_PLUGINS.map((plugin) => {
+                {standardPlugins.map((plugin) => {
                   const Icon = plugin.icon;
                   const isAdded = enabledToolIds.includes(plugin.id);
                   const pluginTitle = getToolTitle(plugin.id, plugin.name);
@@ -401,6 +445,78 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                   );
                 })}
               </div>
+
+              {experimentalEnabled ? (
+                <div className="mt-3 border-t border-slate-200/50 pt-3 dark:border-white/10">
+                  <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-300">
+                    <FlaskConical className="h-3.5 w-3.5" />
+                    <span>{lang === 'si' ? 'පර්යේෂණාත්මක මෙවලම්' : 'Experimental Tools'}</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {experimentalPlugins.map((plugin) => {
+                      const Icon = plugin.icon;
+                      const isAdded = enabledToolIds.includes(plugin.id);
+                      const pluginTitle = getToolTitle(plugin.id, plugin.name);
+                      const pluginSub = getToolSubtitle(plugin.id, plugin.subtitle);
+                      return (
+                        <button
+                          key={plugin.id}
+                          type="button"
+                          onClick={() => togglePlugin(plugin.id)}
+                          className={`flex items-center justify-between gap-2.5 rounded-xl p-3 text-left transition-all ${
+                            isAdded
+                              ? 'bg-[var(--accent-soft)] text-slate-900 dark:text-white'
+                              : 'glass-subtle opacity-85 hover:opacity-100'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Icon className={`h-4 w-4 shrink-0 ${isAdded ? 'accent-text' : 'text-slate-400'}`} />
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                {pluginTitle}
+                              </div>
+                              <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                {pluginSub}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
+                              isAdded ? 'accent-btn' : 'border border-slate-300/70 dark:border-white/20'
+                            }`}
+                          >
+                            {isAdded && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/50 pt-2.5 text-[11px] text-slate-500 dark:border-white/10 dark:text-slate-400">
+                  <div>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {experimentalPlugins.map((p) => getToolTitle(p.id, p.name)).join(' · ')}
+                    </span>
+                    {' — '}
+                    <span>
+                      {lang === 'si'
+                        ? 'පර්යේෂණාත්මක විකල්ප වල දිස්වේ'
+                        : 'Appears in experimental options'}
+                    </span>
+                  </div>
+                  {onOpenExperimentalSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenExperimentalSettings}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold accent-text hover:underline"
+                    >
+                      <FlaskConical className="h-3 w-3" />
+                      <span>{lang === 'si' ? 'සැකසුම් වලින් සක්‍රීය කරන්න' : 'Open Settings'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -442,11 +558,15 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                 {lang === 'si' ? 'සක්‍රීය මෙවලම් නැත.' : 'No tools enabled.'}
               </div>
             )}
-            {enabledPlugins.map((plugin) => {
+            {[...enabledStandardPlugins, ...enabledExperimentalPlugins].map((plugin, idx) => {
               const Icon = plugin.icon;
               const selected = activePlugin?.id === plugin.id;
               const status = plugin.getStatus(pluginCtx);
               const pluginTitle = getToolTitle(plugin.id, plugin.name);
+              const showExperimentalDivider =
+                !sidebarCollapsed &&
+                Boolean(plugin.experimental) &&
+                idx === enabledStandardPlugins.length;
 
               const stopAction: (() => void) | null =
                 plugin.id === 'sleep_detector' && wakeful.active
@@ -495,108 +615,145 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                   (Boolean(paperHubGuardActive) || Boolean(activePaperBlock?.paperHubId)));
 
               return (
-                <div
-                  key={plugin.id}
-                  className={`relative flex h-10 shrink-0 items-center rounded-xl transition-all duration-200 ${
-                    sidebarCollapsed ? 'mx-auto w-10 justify-center' : 'w-full justify-between gap-1 px-1.5'
-                  } ${
-                    selected
-                      ? 'bg-[var(--accent-soft)] text-slate-900 dark:text-white'
-                      : 'text-slate-600 hover:bg-slate-200/40 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white'
-                  }`}
-                >
-                  {selected && (
-                    <motion.span
-                      layoutId={isReduced ? undefined : 'tools-active-indicator'}
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      aria-hidden="true"
-                      className="hidden md:block absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent-primary)]"
-                    />
+                <React.Fragment key={plugin.id}>
+                  {showExperimentalDivider && (
+                    <div className="hidden md:flex items-center gap-1.5 px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600/90 dark:text-amber-300/90">
+                      <FlaskConical className="h-3 w-3 shrink-0" />
+                      <span>{lang === 'si' ? 'පර්යේෂණාත්මක' : 'Experimental'}</span>
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    title={pluginTitle}
-                    onClick={() => setActiveToolId(plugin.id)}
-                    className={`flex h-full min-w-0 flex-1 items-center gap-2.5 text-left ${
-                      sidebarCollapsed ? 'justify-center px-0' : 'px-1.5'
+                  <div
+                    className={`relative flex h-10 shrink-0 items-center rounded-xl transition-all duration-200 ${
+                      sidebarCollapsed ? 'mx-auto w-10 justify-center' : 'w-full justify-between gap-1 px-1.5'
+                    } ${
+                      selected
+                        ? 'bg-[var(--accent-soft)] text-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:bg-slate-200/40 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white'
                     }`}
                   >
-                    <span className="relative flex items-center">
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          selected ? 'accent-text' : 'text-slate-400'
-                        }`}
+                    {selected && (
+                      <motion.span
+                        layoutId={isReduced ? undefined : 'tools-active-indicator'}
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        aria-hidden="true"
+                        className="hidden md:block absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent-primary)]"
                       />
-                      {isPluginActive && sidebarCollapsed && (
-                        stopAction ? (
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            title={t('nav.stopTool', { tool: pluginTitle })}
-                            aria-label={t('nav.stopTool', { tool: pluginTitle })}
+                    )}
+                    <button
+                      type="button"
+                      title={pluginTitle}
+                      onClick={() => setActiveToolId(plugin.id)}
+                      className={`flex h-full min-w-0 flex-1 items-center gap-2.5 text-left ${
+                        sidebarCollapsed ? 'justify-center px-0' : 'px-1.5'
+                      }`}
+                    >
+                      <span className="relative flex items-center">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            selected ? 'accent-text' : 'text-slate-400'
+                          }`}
+                        />
+                        {isPluginActive && sidebarCollapsed && (
+                          stopAction ? (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              title={t('nav.stopTool', { tool: pluginTitle })}
+                              aria-label={t('nav.stopTool', { tool: pluginTitle })}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                stopAction();
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  stopAction();
+                                }
+                              }}
+                              className={`absolute -right-2 -top-2 h-2.5 w-2.5 cursor-pointer rounded-full ring-2 ring-slate-950/70 transition-all duration-200 hover:scale-125 hover:bg-rose-500 ${
+                                status.alert ? 'bg-rose-500' : 'bg-emerald-500'
+                              }`}
+                            />
+                          ) : (
+                            <span
+                              className={`absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full ${
+                                status.alert ? 'bg-rose-500' : 'bg-emerald-500'
+                              }`}
+                            />
+                          )
+                        )}
+                      </span>
+                      {!sidebarCollapsed && (
+                        <span className="truncate whitespace-nowrap text-xs font-semibold">
+                          {pluginTitle}
+                        </span>
+                      )}
+                    </button>
+
+                    {!sidebarCollapsed && isPluginActive && (
+                      <div className="flex shrink-0 items-center pr-1">
+                        {stopAction ? (
+                          <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               stopAction();
                             }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                stopAction();
-                              }
-                            }}
-                            className={`absolute -right-2 -top-2 h-2.5 w-2.5 cursor-pointer rounded-full ring-2 ring-slate-950/70 transition-all duration-200 hover:scale-125 hover:bg-rose-500 ${
-                              status.alert ? 'bg-rose-500' : 'bg-emerald-500'
-                            }`}
-                          />
+                            title={t('nav.stopTool', { tool: pluginTitle })}
+                            aria-label={t('nav.stopTool', { tool: pluginTitle })}
+                            className="group/dot flex h-6 w-6 items-center justify-center rounded-full transition-all duration-200 hover:bg-rose-500/15"
+                          >
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full transition-all duration-200 group-hover/dot:scale-125 group-hover/dot:bg-rose-500 ${
+                                status.alert ? 'bg-rose-500' : 'bg-emerald-500'
+                              }`}
+                            />
+                          </button>
                         ) : (
                           <span
-                            className={`absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full ${
+                            className={`mr-1.5 h-2.5 w-2.5 rounded-full ${
                               status.alert ? 'bg-rose-500' : 'bg-emerald-500'
                             }`}
                           />
-                        )
-                      )}
-                    </span>
-                    {!sidebarCollapsed && (
-                      <span className="truncate whitespace-nowrap text-xs font-semibold">
-                        {pluginTitle}
-                      </span>
+                        )}
+                      </div>
                     )}
-                  </button>
-
-                  {!sidebarCollapsed && isPluginActive && (
-                    <div className="flex shrink-0 items-center pr-1">
-                      {stopAction ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            stopAction();
-                          }}
-                          title={t('nav.stopTool', { tool: pluginTitle })}
-                          aria-label={t('nav.stopTool', { tool: pluginTitle })}
-                          className="group/dot flex h-6 w-6 items-center justify-center rounded-full transition-all duration-200 hover:bg-rose-500/15"
-                        >
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full transition-all duration-200 group-hover/dot:scale-125 group-hover/dot:bg-rose-500 ${
-                              status.alert ? 'bg-rose-500' : 'bg-emerald-500'
-                            }`}
-                          />
-                        </button>
-                      ) : (
-                        <span
-                          className={`mr-1.5 h-2.5 w-2.5 rounded-full ${
-                            status.alert ? 'bg-rose-500' : 'bg-emerald-500'
-                          }`}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
+                  </div>
+                </React.Fragment>
               );
             })}
           </nav>
+
+          {/* Experimental Tools Small-Font Notice Below Tool Panel */}
+          {!sidebarCollapsed && (
+            <div className="mt-2.5 border-t border-slate-200/40 px-2 pt-2 dark:border-white/10">
+              <div className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                <div className="font-medium text-slate-600 dark:text-slate-300">
+                  {experimentalPlugins.map((p) => getToolTitle(p.id, p.name)).join(' · ')}
+                </div>
+                <div className="mt-0.5">
+                  {onOpenExperimentalSettings ? (
+                    <button
+                      type="button"
+                      onClick={onOpenExperimentalSettings}
+                      className="text-left text-[10px] text-slate-400 underline-offset-2 hover:text-slate-700 hover:underline dark:hover:text-slate-200"
+                    >
+                      {lang === 'si'
+                        ? 'පර්යේෂණාත්මක විකල්ප වල දිස්වේ'
+                        : 'Appears in experimental options'}
+                    </button>
+                  ) : (
+                    <span>
+                      {lang === 'si'
+                        ? 'පර්යේෂණාත්මක විකල්ප වල දිස්වේ'
+                        : 'Appears in experimental options'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* Active Stage (Single or @container Split View) */}
@@ -606,7 +763,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {lang === 'si' ? 'මෙවලම් සියල්ල අක්‍රීය කර ඇත' : 'No study tools currently enabled'}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="muted-xs">
                 {lang === 'si'
                   ? 'ඉහත "මෙවලම්" බොත්තමෙන් අවශ්‍ය මෙවලම් තෝරා ගන්න.'
                   : 'Enable any tools above or restore defaults to populate your Dock and workspace.'}

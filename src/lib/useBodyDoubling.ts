@@ -17,6 +17,8 @@ import {
   type TurnServerConfig,
   type UserState,
 } from 'trystero';
+import { clamp } from './math.ts';
+import { readJSON, writeJSON } from './safeStorage.ts';
 import { pushEventLog, verifySignedAuditProof } from './trustAndGraph.ts';
 import { CURATED_STUDY_MUSIC_TRACKS, parseYouTubeInput } from './youtube.ts';
 
@@ -235,43 +237,32 @@ function saveSessionRoom(info: PendingReconnectRoom | null): void {
 }
 
 function loadIceConfig(): BodyDoublingIceConfig {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(ICE_STORAGE_KEY) : null;
-    if (!raw) return { ...DEFAULT_ICE_CONFIG };
-    const p = JSON.parse(raw) as Partial<BodyDoublingIceConfig>;
-    const disabledByUser = Boolean(p.turnDisabledByUser);
-    const savedTurn = String(p.turnUrl || '').trim();
-    const shouldAutofillFreeTurn = !savedTurn && !disabledByUser;
-    return {
-      stunUrls: String(p.stunUrls || DEFAULT_ICE_CONFIG.stunUrls),
-      turnUrl: shouldAutofillFreeTurn ? FREE_PUBLIC_TURN_PRESET.turnUrl : savedTurn,
-      turnUser: shouldAutofillFreeTurn
-        ? FREE_PUBLIC_TURN_PRESET.turnUser
-        : String(p.turnUser || ''),
-      turnCred: shouldAutofillFreeTurn
-        ? FREE_PUBLIC_TURN_PRESET.turnCred
-        : String(p.turnCred || ''),
-      iceTransportPolicy: p.iceTransportPolicy === 'relay' ? 'relay' : 'all',
-      turnDisabledByUser: disabledByUser,
-    };
-  } catch {
-    return { ...DEFAULT_ICE_CONFIG };
-  }
+  const p = readJSON<Partial<BodyDoublingIceConfig> | null>(ICE_STORAGE_KEY, null);
+  if (!p) return { ...DEFAULT_ICE_CONFIG };
+  const disabledByUser = Boolean(p.turnDisabledByUser);
+  const savedTurn = String(p.turnUrl || '').trim();
+  const shouldAutofillFreeTurn = !savedTurn && !disabledByUser;
+  return {
+    stunUrls: String(p.stunUrls || DEFAULT_ICE_CONFIG.stunUrls),
+    turnUrl: shouldAutofillFreeTurn ? FREE_PUBLIC_TURN_PRESET.turnUrl : savedTurn,
+    turnUser: shouldAutofillFreeTurn
+      ? FREE_PUBLIC_TURN_PRESET.turnUser
+      : String(p.turnUser || ''),
+    turnCred: shouldAutofillFreeTurn
+      ? FREE_PUBLIC_TURN_PRESET.turnCred
+      : String(p.turnCred || ''),
+    iceTransportPolicy: p.iceTransportPolicy === 'relay' ? 'relay' : 'all',
+    turnDisabledByUser: disabledByUser,
+  };
 }
 
 function loadRelayUrls(): string[] {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(RELAYS_STORAGE_KEY) : null;
-    if (!raw) return [...defaultRelayUrls];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      const clean = parsed
-        .map((u) => (typeof u === 'string' ? u.trim() : ''))
-        .filter((u) => u.startsWith('wss://') || u.startsWith('ws://'));
-      if (clean.length > 0) return clean;
-    }
-  } catch {
-    // ignore
+  const parsed = readJSON<unknown>(RELAYS_STORAGE_KEY, null);
+  if (Array.isArray(parsed)) {
+    const clean = parsed
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u) => u.startsWith('wss://') || u.startsWith('ws://'));
+    if (clean.length > 0) return clean;
   }
   return [...defaultRelayUrls];
 }
@@ -549,13 +540,7 @@ export function useBodyDoubling() {
     setIceConfigState((prev) => {
       const next = { ...prev, ...patch };
       iceConfigRef.current = next;
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(ICE_STORAGE_KEY, JSON.stringify(next));
-        }
-      } catch {
-        // ignore
-      }
+      writeJSON(ICE_STORAGE_KEY, next);
       return next;
     });
   }, []);
@@ -567,13 +552,7 @@ export function useBodyDoubling() {
     const next = clean.length > 0 ? clean : [...defaultRelayUrls];
     setRelayUrlsState(next);
     relayUrlsRef.current = next;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(RELAYS_STORAGE_KEY, JSON.stringify(next));
-      }
-    } catch {
-      // ignore
-    }
+    writeJSON(RELAYS_STORAGE_KEY, next);
   }, []);
 
   const resetRelayUrls = useCallback(() => {
@@ -997,8 +976,8 @@ export function useBodyDoubling() {
               const elapsedWhileRunning = val.running
                 ? Math.max(0, Math.floor((now - (Number(val.updatedAt) || now)) / 1000))
                 : 0;
-              const durationSec = Math.max(60, Math.min(10800, Number(val.durationSec) || 1500));
-              const rawRem = Math.max(0, Math.min(10800, Number(val.remainingSec) || 0));
+              const durationSec = clamp(Number(val.durationSec) || 1500, 60, 10800);
+              const rawRem = clamp(Number(val.remainingSec) || 0, 0, 10800);
               const syncedRem = Math.max(0, rawRem - elapsedWhileRunning);
               setTimer({
                 running: Boolean(val.running && syncedRem > 0),
@@ -1236,7 +1215,7 @@ export function useBodyDoubling() {
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length / 128;
-        const norm = Math.min(1, Math.max(0, avg));
+        const norm = clamp(avg, 0, 1);
         const now = performance.now();
         if (now - lastPush > 75) {
           lastPush = now;

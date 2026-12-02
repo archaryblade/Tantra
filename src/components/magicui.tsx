@@ -9,6 +9,7 @@ import {
   type MotionValue,
   type Transition,
 } from 'motion/react';
+import { clamp } from '../lib/math.ts';
 
 // -----------------------------------------------------------------------------
 // Magic UI (magicuidesign/magicui) Components
@@ -320,7 +321,7 @@ export const AnimatedCircularProgressBar: React.FC<AnimatedCircularProgressBarPr
 }) => {
   const circumference = 2 * Math.PI * 45;
   const percentPx = circumference / 100;
-  const clamped = Math.max(min, Math.min(max, value));
+  const clamped = clamp(value, min, max);
   const currentPercent = Math.round(((clamped - min) / Math.max(1, max - min)) * 100);
 
   return (
@@ -498,7 +499,7 @@ export const DockIcon: React.FC<DockIconProps> = ({
   });
 
   const maxIconScale =
-    maxMag > size ? Math.min(2.1, Math.max(1.42, (maxMag / Math.max(1, size)) * 1.15)) : 1;
+    maxMag > size ? clamp((maxMag / Math.max(1, size)) * 1.15, 1.42, 2.1) : 1;
   const iconScale = useTransform(width, [size, maxMag], [1, maxIconScale]);
 
   const [hovered, setHovered] = useState(false);

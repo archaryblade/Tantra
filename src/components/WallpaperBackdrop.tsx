@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CustomGlowItem, UiAppearanceSettings } from '../types.ts';
+import { clamp } from '../lib/math.ts';
 import { THEMES } from '../lib/themes.ts';
 import { getLocalVideoBlob } from '../lib/videoStore.ts';
 import { DotPattern } from './magicui.tsx';
@@ -19,8 +20,8 @@ const CustomGlowsLayer: React.FC<{ glows?: CustomGlowItem[] }> = ({ glows }) => 
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       {glows.map((g) => {
         const rgb = hexToRgbTuple(g.color);
-        const alpha = Math.max(0.08, Math.min(0.85, (g.opacity ?? 34) / 100));
-        const size = Math.max(25, Math.min(90, g.size ?? 56));
+        const alpha = clamp((g.opacity ?? 34) / 100, 0.08, 0.85);
+        const size = clamp(g.size ?? 56, 25, 90);
         return (
           <div
             key={g.id}
@@ -219,8 +220,8 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
     const el = videoRef.current;
     if (!el) return;
     el.muted = appearance.videoMuted !== false;
-    el.volume = Math.max(0, Math.min(1, (appearance.videoVolume ?? 50) / 100));
-    el.playbackRate = Math.max(0.5, Math.min(2, appearance.videoPlaybackRate || 1));
+    el.volume = clamp((appearance.videoVolume ?? 50) / 100, 0, 1);
+    el.playbackRate = clamp(appearance.videoPlaybackRate || 1, 0.5, 2);
     if (!tabVisible) {
       el.pause();
     } else if (el.paused && currentSrc) {

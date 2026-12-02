@@ -11,6 +11,7 @@ import { AppDialog, AppSelect } from './ui.tsx';
 import { getActiveExamSubjects, getAllActiveSubjects } from '../lib/examPrep.ts';
 import { getCatLabelI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
+import { clamp } from '../lib/math.ts';
 import { formatClock24, getNowMinutes, getTodayKey } from '../lib/time.ts';
 
 interface AddBlockModalProps {
@@ -142,8 +143,8 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                 : getCategoryLabel(cat, plan, db, chosenSubj));
 
     const clampedDur = isClassBlock
-      ? Math.max(60, Math.min(600, Math.round(durMin / 30) * 30))
-      : Math.max(15, Math.min(360, durMin));
+      ? clamp(Math.round(durMin / 30) * 30, 60, 600)
+      : clamp(durMin, 15, 360);
     onAdd({
       title: finalTitle,
       cat,
@@ -193,7 +194,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
           </label>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <div className="field-label">
               <div className="mb-1.5">{isSi ? 'ප්‍රවර්ගය' : 'Category'}</div>
               <AppSelect
                 value={cat}
@@ -202,11 +203,9 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                   setCat(nextCat);
                   setUnit('');
                   if (nextCat === 'class_session') {
-                    setDurMin((prev) =>
-                      Math.max(60, Math.min(600, Math.round(prev / 30) * 30))
-                    );
+                    setDurMin((prev) => clamp(Math.round(prev / 30) * 30, 60, 600));
                   } else {
-                    setDurMin((prev) => Math.max(15, Math.min(360, prev)));
+                    setDurMin((prev) => clamp(prev, 15, 360));
                   }
                 }}
                 ariaLabel={isSi ? 'ප්‍රවර්ගය' : 'Category'}
@@ -220,7 +219,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
             </div>
 
             {showUnitSelect ? (
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="field-label">
                 <div className="mb-1.5">
                   {isSi ? 'විෂය ඒකකය (විකල්ප)' : 'Link Syllabus Unit (Optional)'}
                 </div>
@@ -240,7 +239,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                 />
               </div>
             ) : showSubjectTag ? (
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="field-label">
                 <div className="mb-1.5">
                   {isSi ? 'විෂයය (විකල්ප)' : 'Subject Tag (Optional)'}
                 </div>
@@ -278,7 +277,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <div className="field-label">
               <div className="mb-1.5">
                 {isClassBlock
                   ? isSi
@@ -290,7 +289,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
               </div>
               {isClassBlock ? (
                 <AppSelect
-                  value={String(Math.max(60, Math.min(600, Math.round(durMin / 30) * 30)))}
+                  value={String(clamp(Math.round(durMin / 30) * 30, 60, 600))}
                   onValueChange={(val) => setDurMin(Number(val))}
                   ariaLabel={isSi ? 'කාලසීමාව (පැ 1 – 10)' : 'Duration (1h – 10h)'}
                   size="md"
@@ -318,7 +317,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
             </div>
 
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="row-between">
                 <span>
                   {isSi ? 'ආරම්භක වේලාව' : 'Start Time'} (
                   {isToday

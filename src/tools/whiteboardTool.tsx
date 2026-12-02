@@ -19,6 +19,8 @@ import { MathText } from '../components/MathText.tsx';
 import { AppSelect } from '../components/ui.tsx';
 import { BUILTIN_FSRS_CARDS, fsrsRetrievability } from '../lib/practiceEngine.ts';
 import { getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
+import { clamp } from '../lib/math.ts';
+import { readJSON, writeJSON } from '../lib/safeStorage.ts';
 import type { FormulaCard, FsrsCard } from '../types.ts';
 import { BUILTIN_FORMULAS } from './formulaSheetTool.tsx';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
@@ -87,18 +89,13 @@ function cloneScene(s: BoardScene): BoardScene {
 }
 
 function loadSavedScene(): BoardScene {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<BoardScene>;
-      return {
-        strokes: Array.isArray(p.strokes) ? p.strokes : [],
-        nodes: Array.isArray(p.nodes) ? p.nodes : [],
-        edges: Array.isArray(p.edges) ? p.edges : [],
-      };
-    }
-  } catch {
-    // ignore
+  const p = readJSON<Partial<BoardScene> | null>(STORAGE_KEY, null);
+  if (p) {
+    return {
+      strokes: Array.isArray(p.strokes) ? p.strokes : [],
+      nodes: Array.isArray(p.nodes) ? p.nodes : [],
+      edges: Array.isArray(p.edges) ? p.edges : [],
+    };
   }
   return {
     strokes: [],
@@ -208,11 +205,7 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   }, [ctx.db.fsrsCards]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(scene));
-    } catch {
-      // ignore
-    }
+    writeJSON(STORAGE_KEY, scene);
   }, [scene]);
 
   const commitScene = useCallback((updater: (prev: BoardScene) => BoardScene) => {
@@ -264,8 +257,8 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       const node: MindNode = {
         id: `mn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         label: labelText.trim().slice(0, 48) || `Concept ${scene.nodes.length + 1}`,
-        x: Math.max(70, Math.min(CANVAS_W - 70, x)),
-        y: Math.max(36, Math.min(CANVAS_H - 36, y)),
+        x: clamp(x, 70, CANVAS_W - 70),
+        y: clamp(y, 36, CANVAS_H - 36),
         color,
       };
       commitScene((prev) => {
@@ -381,7 +374,7 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     const cy = CANVAS_H / 2;
     const rootId = selectedNodeId || scene.nodes[0].id;
     const others = scene.nodes.filter((n) => n.id !== rootId);
-    const radius = Math.min(200, Math.max(130, others.length * 24));
+    const radius = clamp(others.length * 24, 130, 200);
     commitScene((prev) => ({
       ...prev,
       nodes: prev.nodes.map((n) => {
@@ -390,8 +383,8 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         const angle = (idx / Math.max(1, others.length)) * Math.PI * 2 - Math.PI / 2;
         return {
           ...n,
-          x: Math.max(80, Math.min(CANVAS_W - 80, cx + Math.cos(angle) * radius * 1.35)),
-          y: Math.max(48, Math.min(CANVAS_H - 48, cy + Math.sin(angle) * radius * 0.85)),
+          x: clamp(cx + Math.cos(angle) * radius * 1.35, 80, CANVAS_W - 80),
+          y: clamp(cy + Math.sin(angle) * radius * 0.85, 48, CANVAS_H - 48),
         };
       }),
     }));
@@ -722,7 +715,7 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 );
                 setNewNodeLabel('');
               }}
-              className="flex flex-wrap items-center gap-2"
+              className="row-wrap"
             >
               <input
                 type="text"
@@ -947,8 +940,8 @@ const WhiteboardPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                 n.id === dragId
                   ? {
                       ...n,
-                      x: Math.max(60, Math.min(CANVAS_W - 60, pt.x)),
-                      y: Math.max(30, Math.min(CANVAS_H - 30, pt.y)),
+                      x: clamp(pt.x, 60, CANVAS_W - 60),
+                      y: clamp(pt.y, 30, CANVAS_H - 30),
                     }
                   : n
               ),
@@ -1119,6 +1112,7 @@ export const whiteboardToolPlugin: ToolPlugin = {
   category: 'creative',
   icon: GitBranch,
   defaultEnabled: false,
+  experimental: true,
   getStatus: () => ({
     label: 'Canvas',
     active: false,

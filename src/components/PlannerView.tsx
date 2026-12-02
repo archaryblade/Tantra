@@ -61,6 +61,7 @@ import {
   isImmutableClass,
 } from '../lib/scheduler.ts';
 import { getSpringForLevel } from '../lib/themes.ts';
+import { clamp } from '../lib/math.ts';
 import {
   addDays,
   diffDays,
@@ -460,7 +461,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       if (!btn) return;
       const rect = btn.getBoundingClientRect();
       const popWidth = 288;
-      const left = Math.max(12, Math.min(window.innerWidth - popWidth - 12, rect.right - popWidth));
+      const left = clamp(rect.right - popWidth, 12, window.innerWidth - popWidth - 12);
       const top = Math.min(window.innerHeight - 260, rect.bottom + 8);
       setBreakPopoverPos({ top, left });
     };
@@ -761,7 +762,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
 
         <div className="min-w-0 p-4">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="muted-xs">
             {isSi ? 'අඛණ්ඩතාව හා සංයෝජනය' : 'Consistency & Combo'}
           </div>
           <div className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
@@ -771,7 +772,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <><NumberTicker value={stats.streak} />d streak · {stats.combo}x</>
             )}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="muted-xs mt-1">
             {stats.lockedCount > 0 ? (
               <span className="font-medium text-rose-600 dark:text-rose-400">
                 {isSi
@@ -786,7 +787,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
         <div className="flex min-w-0 items-center justify-between gap-3 p-4">
           <div className="min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="muted-xs">
               {isSi ? 'සිද්ධාන්ත ආවරණය' : 'Theory Coverage'}
             </div>
             <div className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
@@ -808,7 +809,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
         <div className="flex min-w-0 items-center justify-between gap-3 p-4">
           <div className="min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="muted-xs">
               {stats.paperGoal}{' '}
               {isTraditionalPaperTrack
                 ? isSi ? 'පසුගිය ප්‍රශ්න පත්‍ර' : 'Past Papers'
@@ -1178,7 +1179,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       )}
 
       {/* Day Navigation Toolbar (responsive wrap prevents clipping longer Sinhala labels) */}
-      <section className="flex flex-wrap items-center justify-between gap-2">
+      <section className="row-between">
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="glass-panel flex items-center rounded-xl shrink-0">
             <button
@@ -1271,7 +1272,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   const popWidth = 288;
                   setBreakPopoverPos({
                     top: Math.min(window.innerHeight - 260, rect.bottom + 8),
-                    left: Math.max(12, Math.min(window.innerWidth - popWidth - 12, rect.right - popWidth)),
+                    left: clamp(rect.right - popWidth, 12, window.innerWidth - popWidth - 12),
                   });
                 }
                 setShowBreakPicker((v) => !v);
@@ -1356,7 +1357,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   className="mt-3 flex items-center gap-1.5 border-t border-slate-200/60 pt-2.5 dark:border-white/10"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const mins = Math.max(1, Math.min(180, Math.round(customBreakMin || 10)));
+                    const mins = clamp(Math.round(customBreakMin || 10), 1, 180);
                     onTakeBreak(mins);
                     setShowBreakPicker(false);
                   }}
@@ -1366,11 +1367,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     min={1}
                     max={180}
                     value={customBreakMin}
-                    onChange={(e) => setCustomBreakMin(Math.max(1, Math.min(180, Number(e.target.value))))}
+                    onChange={(e) => setCustomBreakMin(clamp(Number(e.target.value), 1, 180))}
                     aria-label={isSi ? 'අභිරුචි විවේක මිනිත්තු' : 'Custom break minutes'}
                     className="w-16 rounded-lg border border-slate-300/70 bg-white/80 px-2 py-1.5 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{isSi ? 'මිනි' : 'min'}</span>
+                  <span className="muted-xs">{isSi ? 'මිනි' : 'min'}</span>
                   <button
                     type="submit"
                     className="ml-auto rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
@@ -1789,7 +1790,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     <span className="accent-text font-mono">
                                       — {ex.prescription}
                                     </span>
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    <div className="muted-2xs">
                                       {ex.cue}
                                     </div>
                                   </li>
@@ -2344,7 +2345,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {isSi ? 'සක්‍රීය විවේකය හා ප්‍රතිසාධනය' : 'Active Rest & Recovery'}
                       </h3>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <p className="muted-xs mt-0.5">
                         {isSi
                           ? 'දැනට ශරීර පුහුණු සැසි සැලසුම් කර නැත. සැකසුමෙන් ඕනෑම වේලාවක ව්‍යායාම එක් කරන්න.'
                           : 'No body training scheduled right now. Add workouts anytime in Setup.'}
@@ -2384,7 +2385,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             return (
               <MagicCard className="rounded-2xl p-5">
                 <div className="border-b border-slate-200/60 pb-3 dark:border-white/10">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">{cardSub}</div>
+                  <div className="muted-xs">{cardSub}</div>
                   <h3 className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {cardTitle}
                   </h3>
@@ -2401,7 +2402,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       <div className="accent-text mt-0.5 font-mono text-xs">
                         {ex.prescription}
                       </div>
-                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{ex.cue}</div>
+                      <div className="muted-xs mt-0.5">{ex.cue}</div>
                     </li>
                   ))}
                 </ul>

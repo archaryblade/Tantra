@@ -216,6 +216,12 @@ const EN = {
   'tool.mini_tools.short': 'Scientific Calculator, distraction jar & focus resets',
   'tool.extra_tools.title': 'Extra',
   'tool.extra_tools.short': 'JSON, Base64, Hash, UUID, Regex, JWT & dev utilities',
+  'tool.screen_portal.title': 'App & AI Portal',
+  'tool.screen_portal.short': 'ScreenCapture app bridge, WebRTC/WS remote input & quick launch',
+  'tool.voice_input.title': 'Voice Input (Parakeet)',
+  'tool.voice_input.short': 'Offline English Parakeet dictation, Murmur HUD & audio transcription',
+  'tool.dictionary.title': 'Dictionary',
+  'tool.dictionary.short': 'English definitions, phonetics, pronunciation & wordbank',
 
   // Planner View
   'planner.commandPlaceholder': 'Ask AI or type command (e.g., "move physics after lunch", "hard mode", "3h sprint")...',
@@ -688,6 +694,12 @@ const SI: Record<I18nKey, string> = {
   'tool.mini_tools.short': 'විද්‍යාත්මක ගණක යන්ත්‍රය, හුස්ම පාලනය හා අවධාන බඳුන',
   'tool.extra_tools.title': 'අමතර මෙවලම්',
   'tool.extra_tools.short': 'දත්ත හැඩතල, කේතක, හැෂ්, රෙජෙක්ස් හා පරිවර්තක',
+  'tool.screen_portal.title': 'යෙදුම් හා AI ද්වාරය',
+  'tool.screen_portal.short': 'තිර ග්‍රහණ ද්වාරය, WebRTC/WS දුරස්ථ පාලනය හා AI පිවිසුම',
+  'tool.voice_input.title': 'හඬ ආදානය (Parakeet)',
+  'tool.voice_input.short': 'නොබැඳි ඉංග්‍රීසි කථන-පෙළ පරිවර්තනය හා ශ්‍රව්‍ය විශ්ලේෂණය',
+  'tool.dictionary.title': 'ශබ්දකෝෂය',
+  'tool.dictionary.short': 'ඉංග්‍රීසි අර්ථ දැක්වීම්, උච්චාරණය හා වචන බැංකුව',
 
   // Planner View
   'planner.commandPlaceholder': 'බුද්ධිමත් සැලසුම් විධානයක් ලියන්න (උදා: දිවා ආහාරයෙන් පසු භෞතික විද්‍යාව)...',

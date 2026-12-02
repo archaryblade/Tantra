@@ -424,7 +424,7 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {/* 1. JSON Formatter */}
         {activeTool === 'json' && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {([2, 4, 0] as const).map((ind) => (
                   <button
@@ -483,7 +483,7 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {/* 2. Base64 & URL Codec */}
         {activeTool === 'codec' && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="flex items-center gap-2 text-xs">
                 <div className="glass-subtle inline-flex rounded-lg p-0.5">
                   {(['b64', 'url'] as const).map((m) => (
@@ -554,7 +554,7 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {/* 3. Hash Generator */}
         {activeTool === 'hash' && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="glass-subtle inline-flex rounded-lg p-0.5 text-xs">
                 {(['hex', 'base64'] as const).map((enc) => (
                   <button
@@ -812,7 +812,7 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         {activeTool === 'jwt' && (
           <div className="space-y-3">
             <textarea rows={3} value={jwtInput} onChange={(e) => setJwtInput(e.target.value)} className={inputCls} />
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="muted-2xs">
               {isSi
                 ? 'සටහන: අත්සන සත්‍යාපනයකින් තොරව දත්ත පමණක් දේශීයව කියවයි.'
                 : 'Client-side decode only (does not verify cryptographic signature).'}
@@ -911,7 +911,7 @@ const ExtraToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
                   ['Obsidian', '#F8FAFC', '#0F172A'],
@@ -1090,6 +1090,7 @@ export const extraToolsPlugin: ToolPlugin = {
   category: 'reference',
   icon: Wrench,
   defaultEnabled: false,
+  experimental: true,
   getStatus: () => ({
     label: '10 utilities',
     active: false,

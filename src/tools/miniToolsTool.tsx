@@ -911,7 +911,7 @@ const ScientificCalculator: React.FC<{
       {/* Calculator Deck */}
       <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-8">
         {/* Top Mode Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="row-between">
           <div className="flex items-center gap-2">
             <Calculator className="accent-text h-4 w-4 shrink-0" />
             <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1019,7 +1019,7 @@ const ScientificCalculator: React.FC<{
         )}
 
         {/* Scientific / Programmer Mode Controls + Memory Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="row-between">
           <div className="flex flex-wrap items-center gap-1.5">
             {mode === 'scientific' && (
               <>
@@ -1429,7 +1429,7 @@ const ScientificCalculator: React.FC<{
         }`}
       >
         <div className="flex items-center justify-between">
-          <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h4 className="section-heading">
             <History className="accent-text h-4 w-4" />
             <span>{isSi ? 'ගණනය කිරීමේ ඉතිහාසය' : 'History'}</span>
           </h4>
@@ -1804,13 +1804,13 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* 1. Distraction Jar */}
           <section className="glass-panel rounded-2xl p-5 space-y-4 lg:col-span-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="min-w-0">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <Inbox className="accent-text h-4 w-4 shrink-0" />
                   <span>{isSi ? 'අවධාන බඳුන' : 'Distraction Jar'}</span>
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-0.5">
                   {isSi
                     ? 'අමතර සිතිවිලි පසුවට සටහන් කර අවධානය බිඳ නොගෙන අධ්‍යයනයේ රැඳෙන්න.'
                     : 'Capture stray thoughts (“check email later”) so you stay locked in your sprint.'}
@@ -1954,13 +1954,13 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* 2. Animated Breathing Guide */}
           <section className="glass-panel rounded-2xl p-5 space-y-4 lg:col-span-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="min-w-0">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <h3 className="section-heading">
                   <Wind className="accent-text h-4 w-4 shrink-0" />
                   <span>{isSi ? 'හුස්ම පාලන මාර්ගෝපදේශය' : 'Breathing Reset Guide'}</span>
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-0.5">
                   {isSi ? BREATH_MODES[breathMode].subtitleSi : BREATH_MODES[breathMode].subtitle}
                 </p>
               </div>
@@ -2030,8 +2030,8 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* 3. Micro-Break Suggestions */}
           <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="row-between">
+              <h3 className="section-heading">
                 <Coffee className="accent-text h-4 w-4 shrink-0" />
                 <span>{isSi ? 'විවේක කාල යෝජනා' : 'Break Activity Suggestions'}</span>
               </h3>
@@ -2068,8 +2068,8 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
           {/* 4. Motivation Quotes */}
           <section className="glass-panel rounded-2xl p-5 space-y-3 lg:col-span-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="row-between">
+              <h3 className="section-heading">
                 <Sparkles className="accent-text h-4 w-4 shrink-0" />
                 <span>{isSi ? 'ධෛර්යය හා අවධාන කියමන්' : 'Motivation & Focus Quotes'}</span>
               </h3>
@@ -2087,7 +2087,7 @@ const MiniToolsPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               <p className="text-sm font-medium leading-relaxed text-slate-900 dark:text-slate-100">
                 “{isSi ? currentQuote.textSi : currentQuote.text}”
               </p>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="muted-xs">
                 — {isSi ? currentQuote.authorSi : currentQuote.author} · {isSi ? currentQuote.tagSi : currentQuote.tag}
               </div>
             </div>

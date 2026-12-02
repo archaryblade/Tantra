@@ -148,7 +148,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
               {isSi ? 'විභාග පෙර සූදානම් වේග සැලසුම්කරු' : 'Exam Prep Sprint Generator'}
             </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="muted-xs mt-1">
               {isSi
                 ? 'ඔබගේ විභාග දිනය දක්වා අධ්‍යයන සැසි, සිද්ධාන්ත ආවරණය සහ කාලසටහන්ගත ප්‍රශ්න පත්‍ර ස්වයංක්‍රීයව බෙදා හරියි.'
                 : 'Automatically distributes study sessions, theory coverage & timed papers up to your exam date.'}
@@ -166,7 +166,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <div className="field-label">
               <div className="mb-1.5">
                 {isSi
                   ? 'ඉලක්ක විෂයය'
@@ -250,7 +250,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
               />
             </div>
 
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="field-label">
               {isSi
                 ? `විභාග දිනය (දින ${daysRemaining})`
                 : `Exam Date (${daysRemaining} day${daysRemaining === 1 ? '' : 's'})`}
@@ -298,9 +298,8 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
               value={complexityPct}
               onChange={(e) => setComplexityPct(Number(e.target.value))}
               className="mt-3 w-full"
-              style={{ accentColor: 'var(--accent-primary)' }}
             />
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="muted-xs mt-1">
               {isSi
                 ? `තෝරාගත් තීව්‍රතාව: ${complexityPct}% — විභාග දිනය දක්වා දෛනික බර ගැලපේ.`
                 : compInfo.fullLabel}
@@ -308,7 +307,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label className="field-label">
               {isSi ? 'විභාගයට පෙර ප්‍රශ්න පත්‍ර ගණන' : 'Papers Before Exam'}
               <input
                 type="number"
@@ -329,7 +328,6 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
                 checked={includeTheory}
                 onChange={(e) => setIncludeTheory(e.target.checked)}
                 className="h-4 w-4 rounded"
-                style={{ accentColor: 'var(--accent-primary)' }}
               />
               <span>{isSi ? 'විෂය සිද්ධාන්ත + පසුගිය ප්‍රශ්න පත්‍ර ආවරණය කරන්න' : 'Cover Syllabus Theory + Past Papers'}</span>
             </label>
@@ -337,7 +335,7 @@ export const ExamPrepModal: React.FC<ExamPrepModalProps> = ({
 
           {includeTheory && subjectUnits.length > 0 && (
             <div className="glass-subtle space-y-2.5 rounded-xl p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="row-between">
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   {isSi
                     ? `පාඩම් / ඒකක තෝරන්න (${selectedUnitIds.length} / ${subjectUnits.length})`

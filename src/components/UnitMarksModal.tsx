@@ -86,7 +86,7 @@ export const UnitMarksModal: React.FC<UnitMarksModalProps> = ({
 
         <div className="mt-4 grid grid-cols-3 gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('marks.mcqLabel')}</div>
+            <div className="muted-xs">{t('marks.mcqLabel')}</div>
             <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
               {fmtPct(stats.mcqPct)}
             </div>
@@ -95,7 +95,7 @@ export const UnitMarksModal: React.FC<UnitMarksModalProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('marks.structuredLabel')}</div>
+            <div className="muted-xs">{t('marks.structuredLabel')}</div>
             <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
               {fmtPct(stats.strPct)}
             </div>
@@ -104,7 +104,7 @@ export const UnitMarksModal: React.FC<UnitMarksModalProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">{t('marks.essayLabel')}</div>
+            <div className="muted-xs">{t('marks.essayLabel')}</div>
             <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
               {fmtPct(stats.essPct)}
             </div>

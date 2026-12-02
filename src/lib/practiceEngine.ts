@@ -1,6 +1,7 @@
 import { fsrs, generatorParameters, Rating, State, type Card as TsFsrsCard, type Grade } from 'ts-fsrs';
 import type { ConfidenceSample, EducationLevelId, FsrsCard, MentalMathElo, MistakeEntry, MistakeErrorType } from '../types.ts';
 import { SYMBOLIC_EQUATIONS, formatSigFigs } from './mathEngine.ts';
+import { clamp } from './math.ts';
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -1489,7 +1490,7 @@ export function updateMentalElo(currentElo: number, correct: boolean, elapsedMs:
   const actual = correct ? 1 : 0;
   const expectedProb = 1 / (1 + Math.pow(10, (1200 - currentElo) / 400));
   const delta = Math.round(k * (actual - expectedProb + speedBonus));
-  return Math.max(800, Math.min(2400, currentElo + delta));
+  return clamp(currentElo + delta, 800, 2400);
 }
 
 /**
@@ -1547,7 +1548,7 @@ export function scheduleFsrsCard(
   const tsInput: TsFsrsCard = {
     due: new Date(card.dueAt || nowMs),
     stability: Math.max(0.1, card.stability || 0.4),
-    difficulty: Math.max(1, Math.min(10, card.difficulty || 5)),
+    difficulty: clamp(card.difficulty || 5, 1, 10),
     scheduled_days: card.scheduledDays || 0,
     learning_steps: 0,
     reps: card.reps || 0,
@@ -1558,7 +1559,7 @@ export function scheduleFsrsCard(
 
   const result = TS_FSRS_ENGINE.next(tsInput, new Date(nowMs), toTsFsrsGrade(rating)).card;
   const nextStability = Number(Math.max(0.2, result.stability).toFixed(2));
-  const nextDifficulty = Number(Math.max(1, Math.min(10, result.difficulty)).toFixed(2));
+  const nextDifficulty = Number(clamp(result.difficulty, 1, 10).toFixed(2));
 
   const nextState: FsrsCard['state'] =
     rating === 1

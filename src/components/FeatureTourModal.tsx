@@ -236,7 +236,7 @@ export const FeatureTourModal: React.FC<FeatureTourModalProps> = ({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="row-wrap">
             <button
               type="button"
               onClick={onComplete}

@@ -4,6 +4,7 @@ import type { WakefulController } from '../lib/useWakeful.ts';
 import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
 import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
 import type { LiveCognitiveState } from '../lib/studyEngine.ts';
+import type { ParakeetVoiceController } from '../lib/parakeetVoiceEngine.ts';
 
 export type ToolPluginCategory =
   | 'focus'
@@ -13,7 +14,8 @@ export type ToolPluginCategory =
   | 'creative'
   | 'exam'
   | 'social'
-  | 'analytics';
+  | 'analytics'
+  | 'experimental';
 
 export interface ToolPluginContext {
   db: WorklogDB;
@@ -32,6 +34,10 @@ export interface ToolPluginContext {
   globalMuted?: boolean;
   onUndoAutoPilot?: (decisionId: string) => void;
   onNavigateTool?: (toolId: string) => void;
+  parakeetVoice?: ParakeetVoiceController;
+  requestedDictionaryWord?: string | null;
+  onClearRequestedDictionaryWord?: () => void;
+  onLookupDictionaryWord?: (word: string) => void;
   paperHubGuardActive?: boolean;
   onSetPaperHubGuardActive?: (active: boolean, paperTitle?: string) => void;
   activePaperBlock?: ScheduleBlock | null;
@@ -54,6 +60,7 @@ export interface ToolPlugin {
   category: ToolPluginCategory;
   icon: React.ComponentType<{ className?: string }>;
   defaultEnabled: boolean;
+  experimental?: boolean;
   getStatus: (ctx: ToolPluginContext) => {
     label: string;
     active: boolean;

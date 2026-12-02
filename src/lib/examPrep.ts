@@ -7,6 +7,7 @@ import type {
   UnifiedUnit,
   WorklogDB,
 } from '../types.ts';
+import { clamp } from './math.ts';
 import { getSubjectDisplayName } from './studyEngine.ts';
 import { ensureDayRecord } from './migrate.ts';
 import {
@@ -55,7 +56,7 @@ export function describeComplexity(pct: number): {
   shortLabel: string;
   fullLabel: string;
 } {
-  const c = Math.max(10, Math.min(100, Math.round(pct)));
+  const c = clamp(Math.round(pct), 10, 100);
   if (c <= 30) {
     return { pct: c, shortLabel: 'Foundation', fullLabel: 'Foundation Concept Drill (Core theory & starter drills)' };
   }
@@ -300,7 +301,7 @@ export function buildExamPrepCampaign(
   const { subject, part } = normalizeSubjectAndPart(req.subject, req.part);
   const today = getTodayKey();
   const targetDate = req.targetDate >= today ? req.targetDate : today;
-  const complexity = Math.max(10, Math.min(100, Math.round(req.complexityPct)));
+  const complexity = clamp(Math.round(req.complexityPct), 10, 100);
 
   // Determine startDate: if today has < 90m free before sleep cutoff and targetDate > today,
   // or caller explicitly passed startDate (e.g. tomorrow), start cleanly on tomorrow.
@@ -435,7 +436,7 @@ export function buildExamPrepCampaign(
               : complexity <= 89
                 ? 1.2
                 : 1.35;
-      return Math.max(45, Math.min(120, Math.round((base * scale) / 5) * 5));
+      return clamp(Math.round((base * scale) / 5) * 5, 45, 120);
     };
 
     const rawTheorySum = unitsToSchedule.reduce((acc, u) => acc + baseTheoryDur(u.periods), 0);

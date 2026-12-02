@@ -22,7 +22,30 @@ import {
   unifySyllabusUnits,
 } from '../src/lib/planImport.ts';
 import { isSafeAvatarDataUrl } from '../src/lib/avatar.ts';
+import {
+  computeVideoContentRect,
+  isAllowedPortalKey,
+  isSafeHttpUrl,
+  mapClientPointToVideoNorm,
+  sanitizePortalInputEvent,
+} from '../src/lib/portalProtocol.ts';
 import { isAutosaveActive, mergeWorklogConflict } from '../src/lib/storageApi.ts';
+import {
+  cleanDictionaryQuery,
+  isValidDictionaryQuery,
+} from '../src/lib/dictionaryEngine.ts';
+import {
+  PARAKEET_ENGLISH_MODEL_ID,
+  formatBytesCompact,
+  mergePcmChunks,
+  resampleTo16kMono,
+} from '../src/lib/parakeetVoiceEngine.ts';
+import {
+  getDefaultEnabledToolIds,
+  getExperimentalToolPlugins,
+  getVisibleToolPlugins,
+  isExperimentalEnabled,
+} from '../src/tools/index.ts';
 import {
   computeDaySubjectBreakdown,
   computeStats,
@@ -71,6 +94,9 @@ import {
 } from '../src/lib/practiceEngine.ts';
 import { adjustScheduleForHardcoreHours, getDayCapacityInfo, packDaySchedule } from '../src/lib/scheduler.ts';
 import { getTodayKey } from '../src/lib/time.ts';
+import { fmtDuration, fmtMinSec } from '../src/lib/format.ts';
+import { clamp } from '../src/lib/math.ts';
+import { readJSON, writeJSON } from '../src/lib/safeStorage.ts';
 import {
   appendSignedAuditEntry,
   buildIcsCalendar,
@@ -970,6 +996,181 @@ async function main() {
       assert.equal(bundleRestored.userProfile?.avatarDataUrl, sampleAvatar);
       assert.equal(bundleRestored.routineBlueprint?.hobbies[0]?.title, 'Chess Tactics');
       assert.equal(bundleRestored.autosaveEnabled, false);
+    }
+  });
+
+  await test('15. Experimental features gating & ScreenCapture portal coordinate/input sanitizer', () => {
+    const expIds = getExperimentalToolPlugins().map((p) => p.id);
+    assert.ok(expIds.includes('whiteboard'));
+    assert.ok(expIds.includes('extra_tools'));
+    assert.ok(expIds.includes('screen_portal'));
+
+    const offDb = {
+      ...createEmptyWorklogDb(),
+      experimentalFeaturesEnabled: false,
+      enabledTools: ['sleep_detector', 'whiteboard', 'extra_tools', 'screen_portal'],
+    };
+    assert.equal(isExperimentalEnabled(offDb), false);
+    const visibleOff = getVisibleToolPlugins(offDb).map((p) => p.id);
+    assert.equal(visibleOff.includes('whiteboard'), false);
+    assert.equal(visibleOff.includes('extra_tools'), false);
+    assert.equal(visibleOff.includes('screen_portal'), false);
+    assert.deepEqual(resolveEnabledToolIds(offDb), ['sleep_detector']);
+
+    const onDb = { ...offDb, experimentalFeaturesEnabled: true };
+    assert.equal(isExperimentalEnabled(onDb), true);
+    const resolvedOn = resolveEnabledToolIds(onDb);
+    assert.ok(resolvedOn.includes('whiteboard'));
+    assert.ok(resolvedOn.includes('extra_tools'));
+    assert.ok(resolvedOn.includes('screen_portal'));
+
+    // Pillarboxed 16:9 box showing 4:3 video (800x600 inside 1600x600 -> width 800 centered at left=400)
+    const rect = computeVideoContentRect(800, 600, 1600, 600);
+    assert.equal(rect.width, 800);
+    assert.equal(rect.height, 600);
+    assert.equal(rect.left, 400);
+
+    const centerPt = mapClientPointToVideoNorm(800, 300, 0, 0, 1600, 600, 800, 600);
+    assert.equal(centerPt.inside, true);
+    assert.equal(centerPt.nx, 0.5);
+    assert.equal(centerPt.ny, 0.5);
+
+    const blackBarPt = mapClientPointToVideoNorm(100, 300, 0, 0, 1600, 600, 800, 600);
+    assert.equal(blackBarPt.inside, false);
+    assert.equal(blackBarPt.nx, 0);
+
+    assert.equal(isSafeHttpUrl('https://chatgpt.com'), true);
+    assert.equal(isSafeHttpUrl('http://localhost:8080'), true);
+    assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+
+    assert.equal(isAllowedPortalKey('Enter'), true);
+    assert.equal(isAllowedPortalKey('a'), true);
+    assert.equal(isAllowedPortalKey('\u0007'), false);
+
+    const clampedClick = sanitizePortalInputEvent({ type: 'click', nx: 1.4, ny: -0.2, button: 'left' });
+    assert.equal(clampedClick?.nx, 1);
+    assert.equal(clampedClick?.ny, 0);
+    assert.equal(sanitizePortalInputEvent({ type: 'bad_event' }), null);
+
+    const roundTripExp = sanitizeWorklogDB(
+      applyPortablePlanDataToDb(
+        createEmptyWorklogDb(),
+        { experimentalFeaturesEnabled: true }
+      ),
+      createBlankPlanConfig()
+    );
+    assert.equal(roundTripExp.experimentalFeaturesEnabled, true);
+  });
+
+  await test('16. Parakeet Voice Input (EN), Dictionary helpers & Menu Bar applet config', () => {
+    const defaults = getDefaultEnabledToolIds();
+    assert.ok(defaults.includes('voice_input'));
+    assert.ok(defaults.includes('dictionary'));
+    assert.equal(PARAKEET_ENGLISH_MODEL_ID, 'parakeet-tdt-0.6b-v2');
+
+    // Dictionary query sanitizer
+    assert.equal(cleanDictionaryQuery('  Entropy!!  '), 'Entropy');
+    assert.equal(isValidDictionaryQuery('entropy'), true);
+    assert.equal(isValidDictionaryQuery('well-known'), true);
+    assert.equal(isValidDictionaryQuery(''), false);
+    assert.equal(isValidDictionaryQuery('12345'), false);
+
+    // Parakeet PCM resample & chunk merge
+    const tone48k = new Float32Array(480);
+    for (let i = 0; i < tone48k.length; i++) tone48k[i] = Math.sin(i * 0.05);
+    const down16k = resampleTo16kMono(tone48k, 48000);
+    assert.equal(down16k.length, 160);
+    const merged = mergePcmChunks([new Float32Array([0.1, 0.2]), new Float32Array([0.3])]);
+    assert.equal(merged.length, 3);
+    assert.equal(formatBytesCompact(650 * 1024 * 1024), '650 MB');
+    assert.equal(formatBytesCompact(2.5 * 1024 * 1024 * 1024), '2.50 GB');
+
+    // Sanitizer preserves valid dictionarySavedWords & parakeetVoiceConfig while rejecting junk
+    const sanitized = sanitizeWorklogDB(
+      {
+        ...createEmptyWorklogDb(),
+        dictionarySavedWords: ['  Entropy ', 'Synthesis', '123-bad', 'entropy'],
+        parakeetVoiceConfig: {
+          variant: 'webgpu-hybrid',
+          inputMode: 'hold',
+          autoCopy: false,
+          deviceId: 'mic-abc',
+        },
+        appearance: resolveAppearance({
+          menuBar: {
+            autoHide: false,
+            compact: false,
+            showBrandLogo: true,
+            showBrandText: true,
+            showNavTabs: true,
+            showClock: true,
+            showEndDay: true,
+            showSearch: true,
+            showVoiceInput: false,
+            showDictionary: true,
+            showSound: true,
+            showThemeToggle: true,
+            showLanguage: true,
+            showAccount: true,
+          },
+        }),
+      },
+      createBlankPlanConfig()
+    );
+    assert.deepEqual(sanitized.dictionarySavedWords, ['entropy', 'synthesis']);
+    assert.equal(sanitized.parakeetVoiceConfig?.variant, 'webgpu-hybrid');
+    assert.equal(sanitized.parakeetVoiceConfig?.inputMode, 'hold');
+    assert.equal(sanitized.parakeetVoiceConfig?.autoCopy, false);
+    assert.equal(sanitized.parakeetVoiceConfig?.deviceId, 'mic-abc');
+    assert.equal(sanitized.appearance?.menuBar?.showVoiceInput, false);
+    assert.equal(sanitized.appearance?.menuBar?.showDictionary, true);
+  });
+
+  await test('17. Shared format, clamp, and safeStorage helpers', () => {
+    // fmtMinSec & fmtDuration edge cases: negative, fractional, non-finite, >= 1h
+    assert.equal(fmtMinSec(-5), '00:00');
+    assert.equal(fmtMinSec(0), '00:00');
+    assert.equal(fmtMinSec(125.9), '02:05');
+    assert.equal(fmtMinSec(Number.NaN), '00:00');
+    assert.equal(fmtMinSec(Number.POSITIVE_INFINITY), '00:00');
+    assert.equal(fmtDuration(-10), '00:00');
+    assert.equal(fmtDuration(59.8), '00:59');
+    assert.equal(fmtDuration(3661.4), '1:01:01');
+
+    // clamp bounds
+    assert.equal(clamp(5, 0, 10), 5);
+    assert.equal(clamp(-3, 0, 10), 0);
+    assert.equal(clamp(42, 0, 10), 10);
+
+    // safeStorage: SSR / no window fallback
+    assert.deepEqual(readJSON('any_key', { ok: true }), { ok: true });
+    assert.equal(writeJSON('any_key', { a: 1 }), false);
+
+    // safeStorage: mocked window.localStorage round-trip, malformed JSON, and quota errors
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    try {
+      (globalThis as Record<string, unknown>).window = {
+        localStorage: {
+          getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+          setItem: (k: string, v: string) => {
+            if (k === 'quota_fail') throw new Error('QuotaExceededError');
+            store.set(k, v);
+          },
+        },
+      };
+      assert.equal(writeJSON('k1', { count: 7, tag: 'test' }), true);
+      assert.deepEqual(readJSON('k1', { count: 0, tag: '' }), { count: 7, tag: 'test' });
+      assert.deepEqual(readJSON('missing_key', [1, 2]), [1, 2]);
+      store.set('bad_json', '{not valid json');
+      assert.deepEqual(readJSON('bad_json', { fallback: true }), { fallback: true });
+      assert.equal(writeJSON('quota_fail', { x: 1 }), false);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
     }
   });
 

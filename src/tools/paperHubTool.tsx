@@ -22,6 +22,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { playCompleteTone } from '../lib/useStudyAudioTools.ts';
+import { fmtDuration } from '../lib/format.ts';
+import { clamp } from '../lib/math.ts';
 import { canonicalizeSubjectName, getCanonicalSubjectOptions } from '../lib/examPrep.ts';
 import { getSubjectLabelI18n, useI18n, type Language } from '../lib/i18n.ts';
 import {
@@ -46,15 +48,6 @@ import { AppSelect } from '../components/ui.tsx';
 import { OmrSheetWorkspace } from './omrSheetTool.tsx';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
-function fmtSec(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec));
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 function nowClockHHMM(): string {
   const d = new Date();
@@ -76,7 +69,7 @@ function diffClockMinutes(startHHMM: string, endHHMM: string): number {
   if (![sh, sm, eh, em].every(Number.isFinite)) return 60;
   let diff = eh * 60 + em - (sh * 60 + sm);
   if (diff <= 0) diff += 1440;
-  return Math.max(5, Math.min(360, diff));
+  return clamp(diff, 5, 360);
 }
 
 function examTypeBadgeLabel(entry: PaperIndexEntry, lang: Language = 'en'): string {
@@ -378,7 +371,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   };
 
   const applyTimeLimitMinutes = (val: number) => {
-    const clamped = Math.max(5, Math.min(360, Math.round(val) || 60));
+    const clamped = clamp(Math.round(val) || 60, 5, 360);
     setLimitMin(clamped);
     setLimitMinDraft(String(clamped));
     setEndClock(addMinutesToClock(startClock, clamped));
@@ -441,7 +434,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       ctx.showToast('Add at least one question with max marks > 0.');
       return;
     }
-    const totalGot = Number(cleaned.reduce((a, b) => a + Math.max(0, Math.min(b.max, b.got)), 0).toFixed(2));
+    const totalGot = Number(cleaned.reduce((a, b) => a + clamp(b.got, 0, b.max), 0).toFixed(2));
     const totalMax = Number(cleaned.reduce((a, b) => a + b.max, 0).toFixed(2));
 
     const attempt: PaperAttemptRecord = {
@@ -457,7 +450,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       questions: cleaned.map((q) => ({
         ...q,
         topic: q.topic.trim() || 'General',
-        got: Math.max(0, Math.min(q.max, Number(q.got) || 0)),
+        got: clamp(Number(q.got) || 0, 0, q.max),
       })),
       totalGot,
       totalMax,
@@ -728,14 +721,14 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="row-wrap">
               <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-1.5">
                 <Clock className={`h-4 w-4 ${timerRunning ? 'text-amber-400' : 'text-slate-400'}`} />
                 <span className="font-mono text-base font-bold tabular-nums text-white">
-                  {fmtSec(remainingSec)}
+                  {fmtDuration(remainingSec)}
                 </span>
                 <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                  ({fmtSec(timerElapsedSec)} {t('timer.elapsed')})
+                  ({fmtDuration(timerElapsedSec)} {t('timer.elapsed')})
                 </span>
               </div>
               <button
@@ -795,7 +788,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
 
       {/* Header & Folder Source Bar */}
       <section className="glass-panel rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="row-between">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <FolderOpen className="accent-text h-4 w-4 shrink-0" />
             <span>{t('paperHub.title')}</span>
@@ -805,7 +798,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="row-wrap">
             {needsPermission && (
               <button
                 type="button"
@@ -906,7 +899,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
         <section className="glass-panel rounded-2xl p-4 space-y-3">
           {entries.length === 0 ? (
             <div className="glass-subtle rounded-xl p-6 text-center space-y-3">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="muted-xs">
                 {t('paperHub.subtitle')}
               </p>
               <div className="flex flex-wrap justify-center gap-2">
@@ -931,7 +924,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="row-wrap">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                   <input
@@ -1072,7 +1065,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                                 updateEntryField(
                                   item.id,
                                   'year',
-                                  Math.max(1970, Math.min(2099, Number(e.target.value) || item.year))
+                                  clamp(Number(e.target.value) || item.year, 1970, 2099)
                                 )
                               }
                               className="glass-subtle w-16 rounded-lg px-2 py-1 font-mono text-xs tabular-nums"
@@ -1220,12 +1213,12 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
           {/* Countdown Timer + Focus Guard + Question Marks & Topics Logger */}
           <section className="glass-panel rounded-2xl p-4 @3xl:col-span-5 space-y-4">
             <div className="glass-subtle rounded-xl p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="row-between">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                     <span>{lang === 'si' ? 'ප්‍රශ්න පත්‍ර කාල ගණකය' : 'Paper Countdown'}</span>
                     <span className="font-mono text-[10px]">
-                      ({fmtSec(timerElapsedSec)} {t('timer.elapsed')})
+                      ({fmtDuration(timerElapsedSec)} {t('timer.elapsed')})
                     </span>
                     {linkedBlock && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
@@ -1240,7 +1233,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                         : 'text-slate-900 dark:text-white'
                     }`}
                   >
-                    {fmtSec(remainingSec)}
+                    {fmtDuration(remainingSec)}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1506,7 +1499,7 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
             <div className="space-y-2">
               {weakRanks.map((w, idx) => (
                 <div key={`${w.subject}_${w.topic}`} className="glass-subtle rounded-xl p-3 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="row-between">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-rose-400">#{idx + 1}</span>
                       <span className="font-semibold text-slate-900 dark:text-white">
@@ -1517,8 +1510,8 @@ const PaperHubPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                       {w.working}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="row-between">
+                    <span className="muted-2xs">
                       {w.samplePrompts[0]
                         ? `${w.samplePrompts[0].paperTitle} · ${w.samplePrompts[0].qNum} (-${w.samplePrompts[0].lostMarks})`
                         : ''}

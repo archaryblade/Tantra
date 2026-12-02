@@ -14,6 +14,7 @@ import type {
   VTaperStage,
   WorklogDB,
 } from '../types.ts';
+import { clamp } from './math.ts';
 import { getTodayKey } from './time.ts';
 import { isSafeAvatarDataUrl } from './avatar.ts';
 
@@ -579,6 +580,7 @@ export interface PlanPortableData {
   sleepCutoffMin?: number;
   soundMuted?: boolean;
   autosaveEnabled?: boolean;
+  experimentalFeaturesEnabled?: boolean;
 }
 
 function sanitizePortableUserProfile(raw: unknown): UserProfile | undefined {
@@ -618,15 +620,19 @@ export function extractPortablePlanData(raw: Record<string, unknown>): PlanPorta
     raw.language === 'en' || raw.language === 'si' ? raw.language : undefined;
   const breakMin =
     typeof raw.breakMin === 'number' && Number.isFinite(raw.breakMin)
-      ? Math.max(5, Math.min(60, Math.round(raw.breakMin)))
+      ? clamp(Math.round(raw.breakMin), 5, 60)
       : undefined;
   const sleepCutoffMin =
     typeof raw.sleepCutoffMin === 'number' && Number.isFinite(raw.sleepCutoffMin)
-      ? Math.max(1260, Math.min(1680, Math.round(raw.sleepCutoffMin)))
+      ? clamp(Math.round(raw.sleepCutoffMin), 1260, 1680)
       : undefined;
   const soundMuted = typeof raw.soundMuted === 'boolean' ? raw.soundMuted : undefined;
   const autosaveEnabled =
     typeof raw.autosaveEnabled === 'boolean' ? raw.autosaveEnabled : undefined;
+  const experimentalFeaturesEnabled =
+    typeof raw.experimentalFeaturesEnabled === 'boolean'
+      ? raw.experimentalFeaturesEnabled
+      : undefined;
   const enabledTools = Array.isArray(raw.enabledTools)
     ? Array.from(new Set(raw.enabledTools.map((s) => String(s).trim()).filter(Boolean)))
     : undefined;
@@ -656,6 +662,7 @@ export function extractPortablePlanData(raw: Record<string, unknown>): PlanPorta
     ...(sleepCutoffMin !== undefined ? { sleepCutoffMin } : {}),
     ...(soundMuted !== undefined ? { soundMuted } : {}),
     ...(autosaveEnabled !== undefined ? { autosaveEnabled } : {}),
+    ...(experimentalFeaturesEnabled !== undefined ? { experimentalFeaturesEnabled } : {}),
   };
 }
 
@@ -680,6 +687,9 @@ export function applyPortablePlanDataToDb(
     ...(portable.soundMuted !== undefined ? { soundMuted: portable.soundMuted } : {}),
     ...(portable.autosaveEnabled !== undefined
       ? { autosaveEnabled: portable.autosaveEnabled }
+      : {}),
+    ...(portable.experimentalFeaturesEnabled !== undefined
+      ? { experimentalFeaturesEnabled: portable.experimentalFeaturesEnabled }
       : {}),
   };
 }
@@ -917,6 +927,12 @@ export function mergeBundleIntoDb(
   }
   if (bundle.autosaveEnabled !== undefined && bundle.dataRaw?.autosaveEnabled === undefined) {
     baseSource.autosaveEnabled = bundle.autosaveEnabled;
+  }
+  if (
+    bundle.experimentalFeaturesEnabled !== undefined &&
+    bundle.dataRaw?.experimentalFeaturesEnabled === undefined
+  ) {
+    baseSource.experimentalFeaturesEnabled = bundle.experimentalFeaturesEnabled;
   }
   if (bundle.markSetupCompleted && !baseSource.academicProfile?.setupCompleted) {
     const inferredSubjects = Array.from(

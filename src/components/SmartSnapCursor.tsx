@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import RBush from 'rbush';
 import knn from 'rbush-knn';
+import { clamp } from '../lib/math.ts';
 import type { SnapCursorConfig } from '../types.ts';
 
 interface SpatialSnapItem {
@@ -36,8 +37,8 @@ const INTERACTIVE_SELECTOR = [
 ].join(',');
 
 function isTopMostExposed(el: HTMLElement, probeX: number, probeY: number): boolean {
-  const clampedX = Math.max(0, Math.min(window.innerWidth - 1, Math.round(probeX)));
-  const clampedY = Math.max(0, Math.min(window.innerHeight - 1, Math.round(probeY)));
+  const clampedX = clamp(Math.round(probeX), 0, window.innerWidth - 1);
+  const clampedY = clamp(Math.round(probeY), 0, window.innerHeight - 1);
   const hit = document.elementFromPoint(clampedX, clampedY);
   if (!hit) return false;
   return el === hit || el.contains(hit) || hit.contains(el);
@@ -66,7 +67,7 @@ export const SmartSnapCursor: React.FC<{
   const enabled = Boolean(config?.enabled);
   const mode = config?.mode === 'drag' ? 'drag' : 'always';
   const strength = config?.strength || 'balanced';
-  const snapRange = Math.max(1, Math.min(24, config?.snapRangePx ?? 2));
+  const snapRange = clamp(config?.snapRangePx ?? 2, 1, 24);
   const showOutline = Boolean(config?.showOutline);
   const showDot = Boolean(config?.showDot);
   const showGuide = Boolean(config?.showGuide);
@@ -166,8 +167,8 @@ export const SmartSnapCursor: React.FC<{
 
       for (const cand of candidates) {
         // Compute nearest point inside/on bounding box (no top-edge forcing)
-        const clampedX = Math.max(cand.minX, Math.min(cand.maxX, state.rawX));
-        const clampedY = Math.max(cand.minY, Math.min(cand.maxY, state.rawY));
+        const clampedX = clamp(state.rawX, cand.minX, cand.maxX);
+        const clampedY = clamp(state.rawY, cand.minY, cand.maxY);
         const edgeDist = Math.hypot(clampedX - state.rawX, clampedY - state.rawY);
         if (edgeDist > activeRange) continue;
 

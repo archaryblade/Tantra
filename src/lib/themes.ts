@@ -9,6 +9,7 @@ import type {
   UiAppearanceSettings,
   WallpaperId,
 } from '../types.ts';
+import { clamp } from './math.ts';
 
 export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
   themeId: 'obsidian',
@@ -94,6 +95,8 @@ export const DEFAULT_APPEARANCE: UiAppearanceSettings = {
     showSound: false,
     showThemeToggle: false,
     showAccount: true,
+    showVoiceInput: true,
+    showDictionary: true,
   },
 };
 
@@ -701,19 +704,19 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
         : DEFAULT_APPEARANCE.wallpaperId,
     glassBlur:
       typeof raw?.glassBlur === 'number'
-        ? Math.max(0, Math.min(28, Math.round(raw.glassBlur)))
+        ? clamp(Math.round(raw.glassBlur), 0, 28)
         : DEFAULT_APPEARANCE.glassBlur,
     cardOpacity:
       typeof raw?.cardOpacity === 'number'
-        ? Math.max(50, Math.min(96, Math.round(raw.cardOpacity)))
+        ? clamp(Math.round(raw.cardOpacity), 50, 96)
         : DEFAULT_APPEARANCE.cardOpacity,
     wallpaperOpacity:
       typeof raw?.wallpaperOpacity === 'number'
-        ? Math.max(15, Math.min(100, Math.round(raw.wallpaperOpacity)))
+        ? clamp(Math.round(raw.wallpaperOpacity), 15, 100)
         : DEFAULT_APPEARANCE.wallpaperOpacity,
     borderStrength:
       typeof raw?.borderStrength === 'number'
-        ? Math.max(0, Math.min(100, Math.round(raw.borderStrength)))
+        ? clamp(Math.round(raw.borderStrength), 0, 100)
         : DEFAULT_APPEARANCE.borderStrength,
     specularRim: raw?.specularRim !== undefined ? Boolean(raw.specularRim) : true,
     animations:
@@ -732,7 +735,7 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
         : DEFAULT_APPEARANCE.uiDensity,
     fontScale:
       typeof raw?.fontScale === 'number'
-        ? Math.max(88, Math.min(115, Math.round(raw.fontScale)))
+        ? clamp(Math.round(raw.fontScale), 88, 115)
         : DEFAULT_APPEARANCE.fontScale,
     fontPreset:
       raw?.fontPreset === 'outfit' ||
@@ -750,26 +753,26 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
     activeVideoId: raw?.activeVideoId || '',
     videoRotateSec:
       typeof raw?.videoRotateSec === 'number'
-        ? Math.max(5, Math.min(600, Math.round(raw.videoRotateSec)))
+        ? clamp(Math.round(raw.videoRotateSec), 5, 600)
         : DEFAULT_APPEARANCE.videoRotateSec,
     videoRotateOnEnd: Boolean(raw?.videoRotateOnEnd),
     videoShuffle: Boolean(raw?.videoShuffle),
     videoMuted: raw?.videoMuted !== undefined ? Boolean(raw.videoMuted) : true,
     videoVolume:
       typeof raw?.videoVolume === 'number'
-        ? Math.max(0, Math.min(100, Math.round(raw.videoVolume)))
+        ? clamp(Math.round(raw.videoVolume), 0, 100)
         : DEFAULT_APPEARANCE.videoVolume,
     videoPlaybackRate:
       typeof raw?.videoPlaybackRate === 'number'
-        ? Math.max(0.5, Math.min(2, raw.videoPlaybackRate))
+        ? clamp(raw.videoPlaybackRate, 0.5, 2)
         : DEFAULT_APPEARANCE.videoPlaybackRate,
     videoDimming:
       typeof raw?.videoDimming === 'number'
-        ? Math.max(0, Math.min(85, Math.round(raw.videoDimming)))
+        ? clamp(Math.round(raw.videoDimming), 0, 85)
         : DEFAULT_APPEARANCE.videoDimming,
     videoBlur:
       typeof raw?.videoBlur === 'number'
-        ? Math.max(0, Math.min(16, Math.round(raw.videoBlur)))
+        ? clamp(Math.round(raw.videoBlur), 0, 16)
         : DEFAULT_APPEARANCE.videoBlur,
     snapCursor: {
       enabled: raw?.cursorStyle
@@ -782,7 +785,7 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
           : 'balanced',
       snapRangePx:
         typeof raw?.snapCursor?.snapRangePx === 'number'
-          ? Math.max(1, Math.min(24, Math.round(raw.snapCursor.snapRangePx)))
+          ? clamp(Math.round(raw.snapCursor.snapRangePx), 1, 24)
           : 2,
       showOutline: Boolean(raw?.snapCursor?.showOutline),
       showDot: Boolean(raw?.snapCursor?.showDot),
@@ -808,19 +811,19 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
       customHex: cleanSparkCustomHex,
       count:
         typeof raw?.clickSpark?.count === 'number'
-          ? Math.max(4, Math.min(14, Math.round(raw.clickSpark.count)))
+          ? clamp(Math.round(raw.clickSpark.count), 4, 14)
           : 7,
       size:
         typeof raw?.clickSpark?.size === 'number'
-          ? Math.max(4, Math.min(18, Math.round(raw.clickSpark.size)))
+          ? clamp(Math.round(raw.clickSpark.size), 4, 18)
           : 8,
       radius:
         typeof raw?.clickSpark?.radius === 'number'
-          ? Math.max(8, Math.min(40, Math.round(raw.clickSpark.radius)))
+          ? clamp(Math.round(raw.clickSpark.radius), 8, 40)
           : 16,
       duration:
         typeof raw?.clickSpark?.duration === 'number'
-          ? Math.max(160, Math.min(700, Math.round(raw.clickSpark.duration)))
+          ? clamp(Math.round(raw.clickSpark.duration), 160, 700)
           : 320,
     },
     dock: {
@@ -836,11 +839,11 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
         : DEFAULT_APPEARANCE.dock!.pinnedToolIds,
       iconSize:
         typeof raw?.dock?.iconSize === 'number'
-          ? Math.max(28, Math.min(44, Math.round(raw.dock.iconSize)))
+          ? clamp(Math.round(raw.dock.iconSize), 28, 44)
           : 36,
       magnification:
         typeof raw?.dock?.magnification === 'number'
-          ? Math.max(28, Math.min(76, Math.round(raw.dock.magnification)))
+          ? clamp(Math.round(raw.dock.magnification), 28, 76)
           : 60,
     },
     menuBar: {
@@ -856,6 +859,8 @@ export function resolveAppearance(raw?: Partial<UiAppearanceSettings> | null): U
       showSound: raw?.menuBar?.showSound ?? defaultMenuBar.showSound,
       showThemeToggle: raw?.menuBar?.showThemeToggle ?? defaultMenuBar.showThemeToggle,
       showAccount: raw?.menuBar?.showAccount ?? defaultMenuBar.showAccount,
+      showVoiceInput: raw?.menuBar?.showVoiceInput ?? defaultMenuBar.showVoiceInput,
+      showDictionary: raw?.menuBar?.showDictionary ?? defaultMenuBar.showDictionary,
     },
   };
 }
@@ -871,7 +876,7 @@ function formatW3cColorValue(val: unknown): string | undefined {
   if (val && typeof val === 'object') {
     const obj = val as Record<string, unknown>;
     if (typeof obj.hex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.hex.trim())) {
-      const alpha = typeof obj.alpha === 'number' ? Math.max(0, Math.min(1, obj.alpha)) : 1;
+      const alpha = typeof obj.alpha === 'number' ? clamp(obj.alpha, 0, 1) : 1;
       if (alpha < 1) return hexToRgba(obj.hex.trim().slice(0, 7), alpha);
       return obj.hex.trim();
     }
@@ -880,8 +885,8 @@ function formatW3cColorValue(val: unknown): string | undefined {
       if (comps.every((n) => Number.isFinite(n))) {
         // W3C sRGB components are 0..1 floats
         const scale = comps.every((n) => n >= 0 && n <= 1) ? 255 : 1;
-        const [r, g, b] = comps.map((n) => Math.max(0, Math.min(255, Math.round(n * scale))));
-        const alpha = typeof obj.alpha === 'number' ? Math.max(0, Math.min(1, obj.alpha)) : 1;
+        const [r, g, b] = comps.map((n) => clamp(Math.round(n * scale), 0, 255));
+        const alpha = typeof obj.alpha === 'number' ? clamp(obj.alpha, 0, 1) : 1;
         return alpha < 1 ? `rgba(${r}, ${g}, ${b}, ${alpha})` : `rgb(${r}, ${g}, ${b})`;
       }
     }

@@ -240,7 +240,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                     {t('syllabus.allSubjects')}
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="muted-xs mt-1">
                     {lang === 'si' ? 'වැඩසටහන:' : 'Program:'}{' '}
                     <span className="font-semibold text-slate-800 dark:text-slate-200">
                       {db.academicProfile?.streamOrProgram ||
@@ -313,7 +313,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                 <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
                   <BlurText text={`${t('syllabus.title')} (${db.routineBlueprint?.paperGoal || 120})`} />
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {t('syllabus.subtitle')}
                   {hasIct
                     ? lang === 'si'
@@ -395,7 +395,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                         className="shrink-0 text-slate-900 dark:text-slate-100"
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="muted-2xs">
                           {t('syllabus.theoryDone')}
                         </div>
                         <div className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
@@ -412,7 +412,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                         className="shrink-0 text-slate-900 dark:text-slate-100"
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="muted-2xs">
                           {t('marks.average')}
                         </div>
                         <div className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
@@ -429,7 +429,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                         className="shrink-0 text-slate-900 dark:text-slate-100"
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="muted-2xs">
                           {t('syllabus.mastered')}
                         </div>
                         <div className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
@@ -602,7 +602,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
               const boxById = new Map(nodeBoxes.map((b) => [b.node.id, b]));
 
               return (
-                <section className="glass-panel rounded-2xl p-5 space-y-4">
+                <section className="glass-panel panel-card">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
@@ -611,7 +611,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                           {lang === 'si' ? 'අධ්‍යයන අනුපිළිවෙල' : 'Study Order Chain'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="muted-xs">
                         {lang === 'si'
                           ? 'සිද්ධාන්ත තත්ත්වය මාරු කිරීමට ඕනෑම ඒකකයක් ක්ලික් කරන්න'
                           : 'Click any unit node to toggle Theory completion'}
@@ -907,7 +907,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                     <span>{t('syllabus.essay')}: {stats.essPct !== null ? `${stats.essPct.toFixed(0)}%` : '—'}</span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="row-wrap">
                     <button
                       type="button"
                       onClick={() => setExpandedUnitId(isExpanded ? null : u.id)}
@@ -1004,7 +1004,7 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
         <section className="glass-panel rounded-2xl p-5">
           {customBody && customBody.style !== 'vtaper_calisthenics' ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="row-between">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {customBody.title
                     ? translateBlockTitle(customBody.title, { cat: 'vtaper' }, lang)

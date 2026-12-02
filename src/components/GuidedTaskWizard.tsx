@@ -31,6 +31,7 @@ import {
   isImmutableClass,
 } from '../lib/scheduler.ts';
 import { addDays, formatClock24, formatMin12, getNowMinutes, getTodayKey } from '../lib/time.ts';
+import { clamp } from '../lib/math.ts';
 import { getCatLabelI18n, getSubjectLabelI18n, useI18n } from '../lib/i18n.ts';
 import { translateBlockTitle, translateUnitCode, translateUnitTitle } from '../lib/scheduleI18n.ts';
 
@@ -71,7 +72,7 @@ const COMP_PRESET_SI: Record<number, { label: string; shortLabel: string }> = {
 
 function describeComplexityUi(pct: number, isSi: boolean): { shortLabel: string; fullLabel: string } {
   if (!isSi) return describeComplexity(pct);
-  const c = Math.max(10, Math.min(100, Math.round(pct)));
+  const c = clamp(Math.round(pct), 10, 100);
   if (c <= 30) {
     return { shortLabel: 'මූලික', fullLabel: 'මූලික සංකල්ප අභ්‍යාස (මූලික සිද්ධාන්ත හා ආරම්භක ගැටලු)' };
   }
@@ -404,7 +405,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                     ? isSi ? 'තොරතුරු තාක්ෂණ සිද්ධාන්ත හා පත්‍ර' : 'ICT Theory & Past Paper Study'
                     : getCatLabelI18n(addCat, lang, plan.categories[addCat]?.label || 'Study Block');
       const safeDur = isClassBlock
-        ? Math.max(60, Math.min(600, Math.round(addDur / 30) * 30))
+        ? clamp(Math.round(addDur / 30) * 30, 60, 600)
         : addDur;
       const durLabel = isClassBlock
         ? `${formatHoursDuration(safeDur, lang)} (${safeDur}${minUnit})`
@@ -839,7 +840,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'ඔබට කිරීමට අවශ්‍ය කුමක්ද?' : 'What would you like to do?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'පහතින් කාර්යයක් තෝරන්න — පෙරනිමි අගය අවශ්‍ය නම් ඕනෑම ප්‍රශ්නයක් මඟහැරිය හැක.'
                     : 'Pick a task below — each question can be skipped if you want the default.'}
@@ -903,7 +904,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විභාගය කුමන විෂයය සඳහාද?' : 'Which subject is the exam for?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi ? 'ධාරාව: ' : 'Track: '}
                   {db.academicProfile?.streamOrProgram || (isSi ? 'අ.පො.ස. උසස් පෙළ භෞතික විද්‍යාව' : 'G.C.E. A/L Physical Science')} ·{' '}
                   {isSi ? 'සක්‍රීය: ' : 'Active: '}
@@ -979,7 +980,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                   >
                     <div>
                       <div className="font-medium text-slate-900 dark:text-slate-100">{lbl}</div>
-                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sub}</div>
+                      <div className="muted-xs mt-0.5">{sub}</div>
                     </div>
                   </button>
                 ))}
@@ -993,7 +994,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විභාගය පැවැත්වෙන්නේ කවදාද?' : 'When is the exam?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'එම දිනය දක්වා ඇති දින අතර ඔබේ විෂය නිර්දේශ ඒකක හා ප්‍රශ්න පත්‍ර බෙදා දෙනු ලැබේ.'
                     : 'Your syllabus units and papers will be divided across the days up to this date.'}
@@ -1057,7 +1058,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                     {isSi ? 'අපහසුතා හෝ සංකීර්ණතා මට්ටම කුමක්ද?' : 'What difficulty or complexity level?'}
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="muted-xs mt-1">
                     {isSi
                       ? '35% = උසස් පෙළ පත්‍රය · 45% = පාසල් පත්‍රය · 60% = ඔලිම්පියාඩ් · 95% = ආචාර්ය උපාධි මට්ටම (සහ අතරමැදි මට්ටම්).'
                       : '35% = A/L Paper · 45% = School Paper · 60% = Olympiad · 95% = PhD Level (plus intermediate complexities).'}
@@ -1078,7 +1079,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                       >
                         <div>
                           <div className="font-medium">{isSi && siMeta ? siMeta.label : preset.label}</div>
-                          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="muted-2xs mt-0.5">
                             {isSi && siMeta ? siMeta.shortLabel : preset.shortLabel}
                           </div>
                         </div>
@@ -1125,7 +1126,6 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                     value={examDepth}
                     onChange={(e) => setExamDepth(Number(e.target.value))}
                     className="mt-2 w-full"
-                    style={{ accentColor: 'var(--accent-primary)' }}
                   />
                 </div>
               </div>
@@ -1138,7 +1138,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විෂය නිර්දේශ සිද්ධාන්ත ආවරණය ඇතුළත් කරන්නද?' : 'Include syllabus theory coverage?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'සිද්ධාන්ත ආවරණය සක්‍රීය කළ විට ඊළඟ පියවරේදී සියලු පාඩම් හෝ විශේෂිත පාඩම් කට්ටලයක් තේරිය හැක.'
                     : 'You can pick all lessons or a specific lesson set next when theory coverage is enabled.'}
@@ -1159,7 +1159,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                         ? 'ඔව්, විෂය නිර්දේශ සිද්ධාන්ත + පසුගිය ප්‍රශ්න පත්‍ර ආවරණය කරන්න'
                         : 'Yes, Cover Syllabus Theory + Past Papers'}
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="muted-xs mt-0.5">
                       {isSi
                         ? 'කාලගණන ප්‍රශ්න පත්‍ර සමඟ ඔබේ විෂයයට අදාළ සියලු පාඩම් හෝ තෝරාගත් ඒකක එක් කරන්න'
                         : 'Choose all lessons or specific units relevant to your subject alongside timed papers'}
@@ -1178,7 +1178,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {isSi ? 'නැත, කාලගණන පසුගිය ප්‍රශ්න පත්‍ර පමණයි' : 'No, Timed Past Papers Only'}
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="muted-xs mt-0.5">
                       {isSi
                         ? 'වේග සැලසුම් කාලය 100% ක්ම කාලගණන ප්‍රශ්න පත්‍ර අභ්‍යාස සඳහා යොදවන්න'
                         : 'Focus 100% of sprint time on timed past paper drills'}
@@ -1211,7 +1211,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                       ? `ආවරණය කළ යුතු පාඩම් / ඒකක තෝරන්න (${examSelectedUnitIds.length}/${examSubjectUnits.length})`
                       : `Select lessons / units to cover (${examSelectedUnitIds.length}/${examSubjectUnits.length})`}
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="muted-xs mt-1">
                     {isSi
                       ? 'විභාගයට පෙර සැලසුම් කිරීමට සියලු පාඩම් හෝ විශේෂිත මාතෘකා කට්ටලය පමණක් තෝරන්න.'
                       : 'Pick all lessons or only the specific topic set you want scheduled before your exam.'}
@@ -1299,7 +1299,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විභාගයට පෙර ප්‍රශ්න පත්‍ර කීයක් සම්පූර්ණ කරන්නද?' : 'How many past papers before the exam?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'ඔබේ පවතින අධ්‍යයන කාල රාමුවට අනුව ප්‍රශ්න පත්‍ර දිග ස්වයංක්‍රීයව ගැළපේ.'
                     : 'Paper lengths adapt cleanly to your available study window.'}
@@ -1348,7 +1348,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'කුමන ආකාරයේ සැසියක් එක් කරන්නද?' : 'What kind of block do you want to add?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? `ඔබේ ${db.academicProfile?.streamOrProgram || 'සක්‍රීය අධ්‍යයන'} සැකසුමට ගැළපෙන පරිදි.`
                     : `Tailored to your ${db.academicProfile?.streamOrProgram || 'active study'} setup.`}
@@ -1397,7 +1397,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                       setAddUnit('');
                       if (cid === 'class_session') {
                         setAddDur((prev) =>
-                          Math.max(60, Math.min(600, Math.round(prev / 30) * 30))
+                          clamp(Math.round(prev / 30) * 30, 60, 600)
                         );
                       } else {
                         setAddDur((prev) => (prev > 150 ? 60 : prev));
@@ -1419,7 +1419,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'මෙය කුමන පන්තියද? (විකල්ප)' : 'Which class is this? (Optional)'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'ඉක්මන් නාමයක් තෝරන්න, පන්ති නම ටයිප් කරන්න, නැතිනම් “පන්ති සැසිය” සඳහා මඟහරින්න.'
                     : 'Pick a quick label, type a class name, or click Skip for “Class Session”.'}
@@ -1470,7 +1470,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විෂය නිර්දේශ ඒකකයක් සම්බන්ධ කරන්නද? (විකල්ප)' : 'Link a syllabus unit? (Optional)'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'පහතින් ඒකකයක් සොයන්න හෝ තෝරන්න, නැතිනම් පොදු සැසියක් එක් කිරීමට මඟහරින්න.'
                     : 'Search or pick a unit below, or click Skip to add a general block.'}
@@ -1521,7 +1521,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                     ? isSi ? 'මෙම පන්තිය කොපමණ වේලාවක් පවතීද?' : 'How long is this class?'
                     : isSi ? 'මෙම සැසිය කොපමණ වේලාවක් පැවතිය යුතුද?' : 'How long should this block be?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {addCat === 'class_session'
                     ? isSi
                       ? 'පැය 1 සිට 10 දක්වා (පැය භාග පියවර) කාලසීමාවක් තෝරන්න හෝ පැය 1 සඳහා මඟහරින්න.'
@@ -1607,13 +1607,13 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'කැමති ආරම්භක වේලාව? (විකල්ප)' : 'Preferred start time? (Optional)'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'ඊළඟ හිස් කාල පරාසයට ස්වයංක්‍රීයව එක් කිරීමට හිස්ව තබන්න හෝ මඟහරින්න.'
                     : 'Leave blank or click Skip to let Auto-Pack fit it into your next free gap.'}
                 </p>
               </div>
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div className="field-label">
                 <div className="flex items-center justify-between gap-2">
                   <span>{isSi ? 'අභිරුචි ආරම්භක වේලාව:' : 'Custom start time:'}</span>
                   {selectedDate === today && (
@@ -1643,7 +1643,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? `${selectedDate} සඳහා කුමන කාලසටහන් ධාරාවද?` : `Which schedule track for ${selectedDate}?`}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi ? 'දැනට: ' : 'Currently: '}
                   {track === 'class'
                     ? hasSchoolConfigured
@@ -1668,7 +1668,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                         ? isSi ? 'පාසල් දිනය' : 'School Day'
                         : isSi ? 'පන්ති දිනය' : 'Class Day'}
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="muted-xs mt-0.5">
                       {isSi
                         ? 'ඔබේ පාසල්/පන්ති සැසි ස්ථාවරව තබා අධ්‍යයන සැසි ඒ අවට පිළිවෙළට අසුරයි'
                         : 'Anchors your school/class sessions and packs study cleanly around them'}
@@ -1685,7 +1685,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 >
                   <div>
                     <div className="font-medium">{isSi ? 'නිවසේ දිනය' : 'Home Day'}</div>
-                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="muted-xs mt-0.5">
                       {isSi
                         ? `${formatMin12(getWakeMinForTrack('home', db), lang)} සිට පූර්ණ-දින නිවසේ අධ්‍යයන කාල රාමුව`
                         : `Full-day home study window from ${formatMin12(getWakeMinForTrack('home', db), lang)}`}
@@ -1702,7 +1702,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'වේගය හා තීව්‍රතා මාදිලිය තෝරන්න' : 'Select pace & intensity mode'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? `දැඩි මාදිලිය පැය 1–${capInfo.maxFreeHours} දෛනික අධ්‍යයන සීමා ස්ලයිඩරය විවෘත කරයි.`
                     : `Hardcore mode unlocks the 1h–${capInfo.maxFreeHours}h daily budget slider.`}
@@ -1732,7 +1732,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                   >
                     <div>
                       <div className="font-medium">{lbl}</div>
-                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sub}</div>
+                      <div className="muted-xs mt-0.5">{sub}</div>
                     </div>
                   </button>
                 ))}
@@ -1746,7 +1746,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'අද නම්‍යශීලී අධ්‍යයන පැය කීයක්ද?' : 'How many flexible study hours today?'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? `අද ලබාගත හැකි උපරිමය පැය ${capInfo.maxFreeHours} කි. අමතර ඒකක ස්වයංක්‍රීයව ඇද ගනී හෝ ඉදිරි දිනට යවයි.`
                     : `Maximum available today is ${capInfo.maxFreeHours}h. Extra units are pulled in or overflowed automatically.`}
@@ -1780,7 +1780,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'විවේක කාලසීමාව හා නින්දේ ඉලක්කය' : 'Break duration & sleep target'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'ඕනෑම සැකසුමක් වෙනස් කරන්න හෝ දැනට පවතින අගයන් තබා ගැනීමට මඟහරින්න.'
                     : 'Adjust either setting or click Skip to keep your current values.'}
@@ -1867,7 +1867,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                   >
                     <div>
                       <div className="font-medium">{lbl}</div>
-                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sub}</div>
+                      <div className="muted-xs mt-0.5">{sub}</div>
                     </div>
                   </button>
                 ))}
@@ -2008,7 +2008,7 @@ export const GuidedTaskWizard: React.FC<GuidedTaskWizardProps> = ({
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
                   {isSi ? 'යෙදීමට සූදානම්' : 'Ready to apply'}
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                <p className="muted-xs mt-1">
                   {isSi
                     ? 'නිශ්චිත කාලසටහන් යාවත්කාලීන කිරීම — ඔබේ කාලසටහනට සෘජුවම යෙදේ.'
                     : 'Pure deterministic update — applied directly to your schedule.'}

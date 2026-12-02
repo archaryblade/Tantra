@@ -121,6 +121,7 @@
     "@types/katex": "^0.16.8",
     "@types/qrcode": "^1.5.6",
     "@types/rbush": "^4.0.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.1",
     "cmdk": "^1.1.1",
     "dotenv": "^17.2.3",
@@ -128,6 +129,7 @@
     "katex": "^0.19.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "parakeet.js": "^1.4.4",
     "qrcode": "^1.5.4",
     "radix-ui": "^1.8.1",
     "rbush": "^4.0.1",
@@ -138,6 +140,7 @@
     "trystero": "^0.27.0",
     "ts-fsrs": "^6.0.1",
     "vite": "^8.3.0",
+    "ws": "^8.23.1",
     "youtubei.js": "^18.3.0"
   },
   "devDependencies": {

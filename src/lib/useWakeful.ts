@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { Language } from './i18n.ts';
+import { clamp } from './math.ts';
+import { readJSON, writeJSON } from './safeStorage.ts';
 
 export type WakefulRotationSetting = 'auto' | '0' | '90' | '270' | '180';
 export type WakefulStageState = 'idle' | 'awake' | 'warn' | 'alarm';
@@ -137,56 +139,42 @@ async function idbSet(k: string, v: ArrayBuffer): Promise<void> {
 }
 
 function loadStoredSettings(): WakefulSettings {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY.set) || '{}') as Partial<
-      Record<keyof WakefulSettings, unknown>
-    >;
-    return {
-      sRot:
-        raw.sRot === 'auto' ||
-        raw.sRot === '0' ||
-        raw.sRot === '90' ||
-        raw.sRot === '270' ||
-        raw.sRot === '180'
-          ? raw.sRot
-          : DEFAULT_SETTINGS.sRot,
-      cLearn: raw.cLearn !== undefined ? Boolean(raw.cLearn) : DEFAULT_SETTINGS.cLearn,
-      cRead: raw.cRead !== undefined ? Boolean(raw.cRead) : DEFAULT_SETTINGS.cRead,
-      cReuse: raw.cReuse !== undefined ? Boolean(raw.cReuse) : DEFAULT_SETTINGS.cReuse,
-      cLost: raw.cLost !== undefined ? Boolean(raw.cLost) : DEFAULT_SETTINGS.cLost,
-      sClose: Math.max(1, Math.min(8, Number(raw.sClose) || DEFAULT_SETTINGS.sClose)),
-      sThr: Math.max(30, Math.min(85, Number(raw.sThr) || DEFAULT_SETTINGS.sThr)),
-      sVol: Math.max(10, Math.min(100, Number(raw.sVol) || DEFAULT_SETTINGS.sVol)),
-    };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  const raw = readJSON<Partial<Record<keyof WakefulSettings, unknown>>>(KEY.set, {});
+  return {
+    sRot:
+      raw.sRot === 'auto' ||
+      raw.sRot === '0' ||
+      raw.sRot === '90' ||
+      raw.sRot === '270' ||
+      raw.sRot === '180'
+        ? raw.sRot
+        : DEFAULT_SETTINGS.sRot,
+    cLearn: raw.cLearn !== undefined ? Boolean(raw.cLearn) : DEFAULT_SETTINGS.cLearn,
+    cRead: raw.cRead !== undefined ? Boolean(raw.cRead) : DEFAULT_SETTINGS.cRead,
+    cReuse: raw.cReuse !== undefined ? Boolean(raw.cReuse) : DEFAULT_SETTINGS.cReuse,
+    cLost: raw.cLost !== undefined ? Boolean(raw.cLost) : DEFAULT_SETTINGS.cLost,
+    sClose: clamp(Number(raw.sClose) || DEFAULT_SETTINGS.sClose, 1, 8),
+    sThr: clamp(Number(raw.sThr) || DEFAULT_SETTINGS.sThr, 30, 85),
+    sVol: clamp(Number(raw.sVol) || DEFAULT_SETTINGS.sVol, 10, 100),
+  };
 }
 
 function loadStoredCal(): WakefulCalibration | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY.cal) || 'null') as WakefulCalibration | null;
-    if (raw && typeof raw.ear === 'number' && raw.ear > 0) return raw;
-    return null;
-  } catch {
-    return null;
-  }
+  const raw = readJSON<WakefulCalibration | null>(KEY.cal, null);
+  if (raw && typeof raw.ear === 'number' && raw.ear > 0) return raw;
+  return null;
 }
 
 function loadStoredHist(): WakefulHistoryEntry[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY.hist) || '[]');
-    if (!Array.isArray(raw)) return [];
-    return raw.slice(-300).map((h, idx) => ({
-      id: typeof h.id === 'string' ? h.id : `wh_${h.t || idx}_${idx}`,
-      t: Number(h.t) || Date.now(),
-      reason: String(h.reason || 'Alert'),
-      rating: h.rating === 1 || h.rating === -1 ? h.rating : null,
-      feat: h.feat || null,
-    }));
-  } catch {
-    return [];
-  }
+  const raw = readJSON<unknown>(KEY.hist, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(-300).map((h, idx) => ({
+    id: typeof h.id === 'string' ? h.id : `wh_${h.t || idx}_${idx}`,
+    t: Number(h.t) || Date.now(),
+    reason: String(h.reason || 'Alert'),
+    rating: h.rating === 1 || h.rating === -1 ? h.rating : null,
+    feat: h.feat || null,
+  }));
 }
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
@@ -480,11 +468,7 @@ export function useWakeful(lang: Language = 'en') {
     const trimmed = next.slice(-300);
     histRef.current = trimmed;
     setHistory(trimmed);
-    try {
-      localStorage.setItem(KEY.hist, JSON.stringify(trimmed));
-    } catch {
-      // ignore storage quota errors
-    }
+    writeJSON(KEY.hist, trimmed);
   }, []);
 
   const updateSettings = useCallback(
@@ -493,9 +477,9 @@ export function useWakeful(lang: Language = 'en') {
       const next: WakefulSettings = {
         ...prev,
         ...patch,
-        sClose: Math.max(1, Math.min(8, Number(patch.sClose ?? prev.sClose))),
-        sThr: Math.max(30, Math.min(85, Number(patch.sThr ?? prev.sThr))),
-        sVol: Math.max(10, Math.min(100, Number(patch.sVol ?? prev.sVol))),
+        sClose: clamp(Number(patch.sClose ?? prev.sClose), 1, 8),
+        sThr: clamp(Number(patch.sThr ?? prev.sThr), 30, 85),
+        sVol: clamp(Number(patch.sVol ?? prev.sVol), 10, 100),
       };
       if (patch.sRot !== undefined) {
         curRotRef.current = next.sRot === 'auto' ? 0 : Number(next.sRot);
@@ -506,11 +490,7 @@ export function useWakeful(lang: Language = 'en') {
       setMetrics((m) =>
         m.closeTargetSecs === next.sClose ? m : { ...m, closeTargetSecs: next.sClose }
       );
-      try {
-        localStorage.setItem(KEY.set, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      writeJSON(KEY.set, next);
 
       if (patch.sRot !== undefined && patch.sRot !== prev.sRot) {
         pushLog(
@@ -574,11 +554,7 @@ export function useWakeful(lang: Language = 'en') {
         targetReason = entry.reason;
         const next = prev.map((h) => (h.id === alertId ? { ...h, rating } : h)).slice(-300);
         histRef.current = next;
-        try {
-          localStorage.setItem(KEY.hist, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        writeJSON(KEY.hist, next);
         return next;
       });
       if (!didRate) return;
@@ -819,8 +795,8 @@ export function useWakeful(lang: Language = 'en') {
       cv.height
     );
     if (!side || side <= 0) return null;
-    const x = Math.max(0, Math.min(cv.width - side, (box.x0 + box.x1) / 2 - side / 2));
-    const y = Math.max(0, Math.min(cv.height - side, (box.y0 + box.y1) / 2 - side / 2));
+    const x = clamp((box.x0 + box.x1) / 2 - side / 2, 0, cv.width - side);
+    const y = clamp((box.y0 + box.y1) / 2 - side / 2, 0, cv.height - side);
     zctx.drawImage(cv, x, y, side, side, 0, 0, 256, 256);
     return packFace(lm.detect(zc), (q) => ({ x: x + q.x * side, y: y + q.y * side }));
   }, []);
@@ -928,7 +904,7 @@ export function useWakeful(lang: Language = 'en') {
     if (!frame && (!video || video.readyState < 2)) return;
 
     const now = performance.now();
-    const dt = Math.min(0.25, Math.max(0.01, (now - lastFrameTimeRef.current) / 1000));
+    const dt = clamp((now - lastFrameTimeRef.current) / 1000, 0.01, 0.25);
     lastFrameTimeRef.current = now;
 
     senseMotion(now);
@@ -1009,11 +985,8 @@ export function useWakeful(lang: Language = 'en') {
               : `Calibrated (open-eye reading ${baseEar.toFixed(2)})`
           );
           if (!usingFileRef.current) {
-            try {
-              localStorage.setItem(KEY.cal, JSON.stringify({ ear: baseEar, t: Date.now() }));
+            if (writeJSON(KEY.cal, { ear: baseEar, t: Date.now() })) {
               void refreshSavedInfo();
-            } catch {
-              // ignore
             }
           }
         }
@@ -1022,7 +995,7 @@ export function useWakeful(lang: Language = 'en') {
 
       look = r?.look == null ? 0 : r.look;
       const base = calRef.current.ear * (1 - 0.45 * look);
-      const c1 = Math.min(1, Math.max(0, (1 - e / base) / 0.7));
+      const c1 = clamp((1 - e / base) / 0.7, 0, 1);
       const bl = r?.blink == null ? null : Math.max(0, r.blink - 0.35 * look);
       c = bl == null ? c1 : (c1 + bl) / 2;
       const strict = cfg.sThr / 100;
@@ -1401,7 +1374,7 @@ export function useWakeful(lang: Language = 'en') {
         if (o.app !== 'wakeful') throw new Error('Invalid file');
         if (o.settings) updateSettings(o.settings);
         if (o.calibration && typeof o.calibration.ear === 'number') {
-          localStorage.setItem(KEY.cal, JSON.stringify(o.calibration));
+          writeJSON(KEY.cal, o.calibration);
         }
         if (Array.isArray(o.history)) {
           persistHistory(

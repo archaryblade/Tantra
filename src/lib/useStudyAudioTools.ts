@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clamp } from './math.ts';
+import { readJSON, writeJSON } from './safeStorage.ts';
 
 export type AmbientLayerKey = 'rain' | 'cafe' | 'fan' | 'fireplace';
 
@@ -361,9 +363,9 @@ export const DEFAULT_LAYER_VOLUMES: AmbientLayerVolumes = {
  */
 export function computeSleepFadeMultiplier(remainingSec: number, totalSec: number): number {
   if (totalSec <= 0 || remainingSec <= 0) return 1;
-  const fadeWindowSec = Math.min(120, Math.max(20, Math.round(totalSec * 0.4)));
+  const fadeWindowSec = clamp(Math.round(totalSec * 0.4), 20, 120);
   if (remainingSec >= fadeWindowSec) return 1;
-  const ratio = Math.max(0, Math.min(1, remainingSec / fadeWindowSec));
+  const ratio = clamp(remainingSec / fadeWindowSec, 0, 1);
   return Number((ratio * ratio).toFixed(4));
 }
 
@@ -386,7 +388,7 @@ function createNoiseBuffer(
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buf.getChannelData(0);
   for (let i = 0; i < len; i++) {
-    data[i] = Math.max(-1, Math.min(1, generator(i, ctx.sampleRate)));
+    data[i] = clamp(generator(i, ctx.sampleRate), -1, 1);
   }
   return buf;
 }
@@ -866,30 +868,19 @@ interface PersistedAudioTimers {
 }
 
 function readPersistedAudioTimers(): PersistedAudioTimers | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(AUDIO_TIMER_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedAudioTimers>;
-    return {
-      chimeIntervalMin: Math.max(5, Math.min(180, Math.round(Number(parsed.chimeIntervalMin) || 25))),
-      chimeActive: Boolean(parsed.chimeActive),
-      chimeEndAt: typeof parsed.chimeEndAt === 'number' ? parsed.chimeEndAt : null,
-      sleepTimerTotalMin: Math.max(0, Math.min(180, Math.round(Number(parsed.sleepTimerTotalMin) || 0))),
-      sleepTimerEndAt: typeof parsed.sleepTimerEndAt === 'number' ? parsed.sleepTimerEndAt : null,
-    };
-  } catch {
-    return null;
-  }
+  const parsed = readJSON<Partial<PersistedAudioTimers> | null>(AUDIO_TIMER_STORAGE_KEY, null);
+  if (!parsed) return null;
+  return {
+    chimeIntervalMin: clamp(Math.round(Number(parsed.chimeIntervalMin) || 25), 5, 180),
+    chimeActive: Boolean(parsed.chimeActive),
+    chimeEndAt: typeof parsed.chimeEndAt === 'number' ? parsed.chimeEndAt : null,
+    sleepTimerTotalMin: clamp(Math.round(Number(parsed.sleepTimerTotalMin) || 0), 0, 180),
+    sleepTimerEndAt: typeof parsed.sleepTimerEndAt === 'number' ? parsed.sleepTimerEndAt : null,
+  };
 }
 
 function writePersistedAudioTimers(state: PersistedAudioTimers): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(AUDIO_TIMER_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore storage quota errors
-  }
+  writeJSON(AUDIO_TIMER_STORAGE_KEY, state);
 }
 
 export function useStudyAudioTools() {
@@ -1031,7 +1022,7 @@ export function useStudyAudioTools() {
 
   const setSoundVolume = useCallback(
     (key: MoodistSoundId, rawVol: number) => {
-      const vol = Math.max(0, Math.min(100, Math.round(rawVol)));
+      const vol = clamp(Math.round(rawVol), 0, 100);
       setSoundVolumes((prev) => ({ ...prev, [key]: vol }));
 
       if (vol === 0) {
@@ -1164,7 +1155,7 @@ export function useStudyAudioTools() {
 
   const startSleepTimer = useCallback(
     (minutes: number) => {
-      const cleanMin = Math.max(0, Math.min(180, Math.round(minutes)));
+      const cleanMin = clamp(Math.round(minutes), 0, 180);
       setSleepTimerTotalMin(cleanMin);
       const secs = cleanMin * 60;
       const endAt = cleanMin > 0 ? Date.now() + secs * 1000 : null;

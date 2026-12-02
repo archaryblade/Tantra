@@ -709,8 +709,8 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
     <div className="space-y-4">
       {/* Compact Header & Sub-Mode Strip */}
       <section className="glass-panel rounded-2xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="row-between">
+          <div className="section-heading">
             <BookOpen className="accent-text h-4 w-4 shrink-0" />
             <span>{t('formula.title')}</span>
           </div>
@@ -744,7 +744,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       {subTab === 'sheet' && (
         <>
           <section className="glass-panel rounded-2xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="row-between">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
@@ -841,7 +841,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
                     required
                     className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                   />
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="row-wrap">
                     <input
                       type="text"
                       placeholder={isSi ? 'ඒකක සටහන (ගණිත සූත්‍ර සහිතව)' : 'Unit note (supports $KaTeX$)'}
@@ -945,8 +945,8 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       )}
 
       {subTab === 'solver' && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
+        <section className="glass-panel panel-card">
+          <div className="row-wrap">
             {SYMBOLIC_EQUATIONS.map((eq) => (
               <button
                 key={eq.key}
@@ -1082,7 +1082,7 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       )}
 
       {subTab === 'dimensions' && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <section className="glass-panel panel-card">
           <div className="flex flex-wrap gap-1.5 text-xs">
             {[
               'v^2 = u^2 + 2*a*s',
@@ -1146,9 +1146,9 @@ const FormulaSheetPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
       )}
 
       {subTab === 'packer' && (
-        <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <section className="glass-panel panel-card">
           <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="muted-xs">
               {isSi
                 ? `ස්ථිර කළ සූත්‍ර ${packedCheat.packed.length} ක් එක් පිටුවකට සැකසී ඇත`
                 : `Packed ${packedCheat.packed.length} pinned cards onto 1 sheet`}

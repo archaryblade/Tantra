@@ -10,6 +10,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import { addDays, formatDurationSec, getTodayKey } from '../lib/time.ts';
+import { clamp } from '../lib/math.ts';
 import {
   canonicalizeSubjectName,
   getActiveExamSubjects,
@@ -313,7 +314,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         ? `ප්‍රශ්න පත්‍රය #${(activeClass.entries?.length || 0) + 1}`
         : `Paper #${(activeClass.entries?.length || 0) + 1}`);
     const safeTotal = Math.max(1, Number(paperTotal) || 100);
-    const safeGot = Math.max(0, Math.min(safeTotal, Number(paperGot) || 0));
+    const safeGot = clamp(Number(paperGot) || 0, 0, safeTotal);
     onAddPaperClassEntry(activeClass.id, {
       paperName: title,
       date: paperDate || today,
@@ -487,7 +488,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {t('progress.paperClasses')} ({stats.paperClassCount})
             </h3>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="muted-xs mt-0.5">
               {t('progress.subtitle')}
             </p>
           </div>
@@ -574,7 +575,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         {/* Class Selector Tabs */}
         {paperClasses.length === 0 && !showNewClassForm ? (
           <div className="mt-4 rounded-xl border border-dashed border-slate-300/60 p-6 text-center dark:border-white/15">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="muted-xs">
               {lang === 'si'
                 ? 'තවම ප්‍රශ්න පත්‍ර පන්ති එක් කර නැත.'
                 : 'No paper classes added yet.'}
@@ -663,7 +664,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
             <form
               onSubmit={handleCreatePaperEntry}
-              className="glass-subtle space-y-3 rounded-xl p-4"
+              className="glass-subtle subcard-pad"
             >
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 sm:items-end">
                 <label className="col-span-2 text-xs text-slate-600 dark:text-slate-300">
@@ -719,7 +720,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="row-between">
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                   <input
                     type="checkbox"
@@ -744,7 +745,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
               {showSectionBreakdown && (
                 <div className="grid grid-cols-2 gap-3 border-t border-slate-200/50 pt-3 dark:border-white/10 sm:grid-cols-6">
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.mcqLabel')} ({t('marks.got')})
                     <input
                       type="number"
@@ -754,7 +755,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.mcqLabel')} ({t('marks.total')})
                     <input
                       type="number"
@@ -764,7 +765,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.structuredLabel')} ({t('marks.got')})
                     <input
                       type="number"
@@ -774,7 +775,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.structuredLabel')} ({t('marks.total')})
                     <input
                       type="number"
@@ -784,7 +785,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.essayLabel')} ({t('marks.got')})
                     <input
                       type="number"
@@ -794,7 +795,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                     />
                   </label>
-                  <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="muted-2xs">
                     {t('marks.essayLabel')} ({t('marks.total')})
                     <input
                       type="number"
@@ -911,7 +912,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   : 0;
               return (
                 <AnimatedCircularProgressBar
-                  value={Math.min(100, Math.max(0, avgTermPct))}
+                  value={clamp(avgTermPct, 0, 100)}
                   size={44}
                   strokeWidth={9}
                   className="shrink-0 text-slate-900 dark:text-slate-100"
@@ -922,7 +923,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {t('progress.termTests')}
               </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="muted-xs mt-0.5">
                 {lang === 'si'
                   ? 'සෑම වාර විභාගයකම ප්‍රධාන සහ අමතර විෂය ලකුණු සටහන් කරන්න.'
                   : 'Record core scores plus any custom modules or subjects from your active program.'}
@@ -983,7 +984,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
-                      <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <label className="muted-2xs">
                         {t('marks.got')}
                         <input
                           type="number"
@@ -1007,7 +1008,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           className="mt-0.5 w-full rounded border border-slate-300/70 bg-white/80 px-2 py-1 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
                         />
                       </label>
-                      <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <label className="muted-2xs">
                         {t('marks.total')}
                         <input
                           type="number"

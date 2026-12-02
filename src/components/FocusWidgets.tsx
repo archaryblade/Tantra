@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../lib/i18n.ts';
 import { translateBlockTitle } from '../lib/scheduleI18n.ts';
+import { fmtMinSec } from '../lib/format.ts';
+import { clamp } from '../lib/math.ts';
 import { formatHms, formatMin12 } from '../lib/time.ts';
 import type { BodyDoublingController } from '../lib/useBodyDoubling.ts';
 import type { StudyAudioToolsController } from '../lib/useStudyAudioTools.ts';
@@ -185,7 +187,7 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
         : activeBreakBlock.brk
           ? Math.max(60, (activeBreakBlock.brk[1] - activeBreakBlock.brk[0]) * 60)
           : 600;
-    const remPct = Math.max(0, Math.min(100, Math.round((breakRemainingSec / totalBrkSec) * 100)));
+    const remPct = clamp(Math.round((breakRemainingSec / totalBrkSec) * 100), 0, 100);
 
     return (
       <div className="glass-overlay fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border-emerald-500/40 p-4 shadow-xl">
@@ -402,11 +404,6 @@ export const FloatingTimer: React.FC<FloatingTimerProps> = ({
   );
 };
 
-function fmtMinSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 interface MiniTimerDockProps {
   wakeful?: WakefulController;

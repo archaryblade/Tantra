@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { clamp } from '../lib/math.ts';
 import type { CursorStyleId, SnapCursorConfig } from '../types.ts';
 import { SmartSnapCursor } from './SmartSnapCursor.tsx';
 
@@ -102,8 +103,8 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
           targetCenterRef.current.style.transform = `translate3d(${rawX - 2.5}px, ${rawY - 2.5}px, 0) scale(${pressed ? 0.75 : 1})`;
         }
         if (targetBoxRef.current) {
-          const destW = hoveredRect ? Math.min(340, Math.max(24, hoveredRect.width + 8)) : pressed ? 16 : 22;
-          const destH = hoveredRect ? Math.min(180, Math.max(24, hoveredRect.height + 8)) : pressed ? 16 : 22;
+          const destW = hoveredRect ? clamp(hoveredRect.width + 8, 24, 340) : pressed ? 16 : 22;
+          const destH = hoveredRect ? clamp(hoveredRect.height + 8, 24, 180) : pressed ? 16 : 22;
           const destX = hoveredRect ? hoveredRect.left - 4 : rawX - destW / 2;
           const destY = hoveredRect ? hoveredRect.top - 4 : rawY - destH / 2;
           const bEase = reducedMotion ? 1 : 0.28;

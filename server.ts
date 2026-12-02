@@ -1,8 +1,10 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { Innertube, Log, Parser } from 'youtubei.js';
+import { WebSocketServer, type WebSocket } from 'ws';
 import 'dotenv/config';
 import {
   applyPortablePlanDataToDb,
@@ -17,6 +19,11 @@ import {
   type RawSyllabus,
 } from './src/lib/planImport.ts';
 import { sanitizeWorklogDB } from './src/lib/migrate.ts';
+import {
+  sanitizePortalInputEvent,
+  type PortalPeerState,
+  type PortalRole,
+} from './src/lib/portalProtocol.ts';
 import { searchCuratedStudyMusic } from './src/lib/youtube.ts';
 import type {
   ExamCampaign,
@@ -334,14 +341,15 @@ async function startServer() {
     const scriptInline = isProd ? '' : "'unsafe-inline' ";
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptInline}https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss: ws: https://storage.googleapis.com https://cdn.jsdelivr.net; frame-src 'self' blob: https://www.youtube-nocookie.com; worker-src 'self' blob:; object-src 'self' blob:; base-uri 'self';`
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' ${scriptInline}https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' wss: ws: https://storage.googleapis.com https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://*.huggingface.co; frame-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'self' blob:; base-uri 'self';`
     );
     next();
   });
 
-  // Explicitly serve MediaPipe WASM & JS assets with strict MIME types and zero SPA HTML fallback
+  // Explicitly serve MediaPipe & ONNX Runtime Web WASM/JS assets with strict MIME types and zero SPA HTML fallback
   const publicWasmDir = path.join(APP_DIR, 'public', 'mediapipe-wasm');
   const nodeModulesWasmDir = path.join(APP_DIR, 'node_modules', '@mediapipe', 'tasks-vision', 'wasm');
+  const ortWasmDir = path.join(APP_DIR, 'node_modules', 'onnxruntime-web', 'dist');
   const setWasmHeaders = (res: express.Response, filePath: string) => {
     if (filePath.endsWith('.wasm')) {
       res.setHeader('Content-Type', 'application/wasm');
@@ -357,6 +365,16 @@ async function startServer() {
   }
   app.use('/mediapipe-wasm', (_req, res) => {
     res.status(404).type('text/plain').send('MediaPipe WASM asset not found');
+  });
+
+  const distOrtWasmDir = path.join(APP_DIR, 'dist', 'ort-wasm');
+  if (fs.existsSync(ortWasmDir)) {
+    app.use('/ort-wasm', express.static(ortWasmDir, { setHeaders: setWasmHeaders }));
+  } else if (fs.existsSync(distOrtWasmDir)) {
+    app.use('/ort-wasm', express.static(distOrtWasmDir, { setHeaders: setWasmHeaders }));
+  }
+  app.use('/ort-wasm', (_req, res) => {
+    res.status(404).type('text/plain').send('ONNX Runtime WASM asset not found');
   });
 
   // Ensure initial blank db.json exists if missing (and preserve corrupt db.json safely on startup)
@@ -787,6 +805,314 @@ async function startServer() {
     });
   });
 
+  // Ephemeral ScreenCapture & Remote Control Portal Relay (/api/portal/* & /ws/portal)
+  interface PortalRoom {
+    id: string;
+    hostToken: string;
+    viewerToken: string;
+    agentToken: string;
+    createdAt: number;
+    lastActiveAt: number;
+    host: WebSocket | null;
+    viewers: Set<WebSocket>;
+    agent: WebSocket | null;
+    agentArmed: boolean;
+    agentDryRun: boolean;
+    agentPlatform?: string;
+  }
+
+  const PORTAL_ROOM_TTL_MS = 2 * 60 * 60_000;
+  const MAX_PORTAL_ROOMS = 64;
+  const portalRooms = new Map<string, PortalRoom>();
+  const portalCreateRateLimit = createSlidingWindowRateLimiter(20, 60_000);
+
+  const timingSafeTokenMatch = (candidate: string, expected: string): boolean => {
+    const a = Buffer.from(candidate, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || a.length === 0) return false;
+    return crypto.timingSafeEqual(a, b);
+  };
+
+  const cleanupExpiredPortalRooms = () => {
+    const now = Date.now();
+    for (const [roomId, room] of portalRooms.entries()) {
+      if (now - room.lastActiveAt > PORTAL_ROOM_TTL_MS) {
+        try {
+          room.host?.close(4000, 'Session expired');
+          room.agent?.close(4000, 'Session expired');
+          for (const v of room.viewers) v.close(4000, 'Session expired');
+        } catch {
+          // Ignore close cleanup errors
+        }
+        portalRooms.delete(roomId);
+      }
+    }
+  };
+
+  const broadcastPortalPeerState = (room: PortalRoom) => {
+    const state: PortalPeerState = {
+      roomId: room.id,
+      hostConnected: Boolean(room.host && room.host.readyState === 1),
+      viewerCount: Array.from(room.viewers).filter((v) => v.readyState === 1).length,
+      agentConnected: Boolean(room.agent && room.agent.readyState === 1),
+      agentArmed: Boolean(room.agent && room.agent.readyState === 1 && room.agentArmed),
+      agentPlatform: room.agentPlatform,
+      agentDryRun: room.agentDryRun,
+    };
+    const msg = JSON.stringify({ type: 'peer_state', state });
+    if (room.host?.readyState === 1) room.host.send(msg);
+    for (const v of room.viewers) {
+      if (v.readyState === 1) v.send(msg);
+    }
+  };
+
+  app.post('/api/portal/session', portalCreateRateLimit, (_req, res) => {
+    cleanupExpiredPortalRooms();
+    if (portalRooms.size >= MAX_PORTAL_ROOMS) {
+      const oldest = portalRooms.keys().next().value;
+      if (oldest) portalRooms.delete(oldest);
+    }
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const rawBytes = crypto.randomBytes(8);
+    let roomId = '';
+    for (let i = 0; i < 8; i++) roomId += alphabet[rawBytes[i] % alphabet.length];
+    const hostToken = crypto.randomBytes(24).toString('base64url');
+    const viewerToken = crypto.randomBytes(24).toString('base64url');
+    const agentToken = crypto.randomBytes(24).toString('base64url');
+    const now = Date.now();
+    portalRooms.set(roomId, {
+      id: roomId,
+      hostToken,
+      viewerToken,
+      agentToken,
+      createdAt: now,
+      lastActiveAt: now,
+      host: null,
+      viewers: new Set(),
+      agent: null,
+      agentArmed: false,
+      agentDryRun: true,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ roomId, hostToken, viewerToken, agentToken, expiresInSec: PORTAL_ROOM_TTL_MS / 1000 });
+  });
+
+  app.get('/api/portal/agent', (_req, res) => {
+    const scriptsBase = path.resolve(APP_DIR, 'scripts');
+    const agentFile = path.resolve(scriptsBase, 'portal-host-agent.mjs');
+    if (!agentFile.startsWith(scriptsBase + path.sep) || !fs.existsSync(agentFile)) {
+      res.status(404).type('text/plain').send('Companion host agent script not found on server.');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="portal-host-agent.mjs"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(agentFile);
+  });
+
+  // Dictionary Lookup API (/api/dictionary?word=...) — rate-limited & sanitized
+  interface DictDefinitionPayload {
+    definition: string;
+    example?: string;
+    synonyms?: string[];
+    antonyms?: string[];
+  }
+  interface DictMeaningPayload {
+    partOfSpeech: string;
+    definitions: DictDefinitionPayload[];
+    synonyms?: string[];
+    antonyms?: string[];
+  }
+  interface DictEntryPayload {
+    word: string;
+    phonetic?: string;
+    audioUrl?: string;
+    origin?: string;
+    source: 'dictionaryapi' | 'datamuse' | 'not_found';
+    meanings: DictMeaningPayload[];
+    suggestions?: string[];
+  }
+
+  const dictRateLimit = createSlidingWindowRateLimiter(45, 60_000);
+  const dictCache = new Map<string, { ts: number; entry: DictEntryPayload }>();
+  const DICT_CACHE_TTL_MS = 30 * 60_000;
+
+  const normalizeSafeHttpsAudio = (rawUrl: unknown): string | undefined => {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return undefined;
+    const candidate = rawUrl.trim().startsWith('//') ? `https:${rawUrl.trim()}` : rawUrl.trim();
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:') return parsed.toString();
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  };
+
+  app.get('/api/dictionary', dictRateLimit, async (req, res) => {
+    const rawWord = typeof req.query.word === 'string' ? req.query.word.trim() : '';
+    const cleaned = rawWord.replace(/\s+/g, ' ').slice(0, 64);
+    if (!cleaned || !/^[a-zA-Z][a-zA-Z\s'-]{0,63}$/.test(cleaned)) {
+      res.status(400).json({ error: 'Enter a valid English word (letters, spaces, hyphens, or apostrophes).' });
+      return;
+    }
+    const cacheKey = cleaned.toLowerCase();
+    const cached = dictCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < DICT_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(cached.entry);
+      return;
+    }
+
+    const saveDictCache = (entry: DictEntryPayload) => {
+      if (dictCache.size >= 250) {
+        const oldest = dictCache.keys().next().value;
+        if (oldest !== undefined) dictCache.delete(oldest);
+      }
+      dictCache.set(cacheKey, { ts: Date.now(), entry });
+    };
+
+    try {
+      const upstreamRes = await fetch(
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cacheKey)}`,
+        { signal: AbortSignal.timeout(4500), headers: { Accept: 'application/json' } }
+      );
+      if (upstreamRes.ok) {
+        const payload = (await upstreamRes.json()) as Array<{
+          word?: string;
+          phonetic?: string;
+          origin?: string;
+          phonetics?: Array<{ text?: string; audio?: string }>;
+          meanings?: Array<{
+            partOfSpeech?: string;
+            definitions?: Array<{
+              definition?: string;
+              example?: string;
+              synonyms?: string[];
+              antonyms?: string[];
+            }>;
+            synonyms?: string[];
+            antonyms?: string[];
+          }>;
+        }>;
+        const first = Array.isArray(payload) ? payload[0] : undefined;
+        if (first && Array.isArray(first.meanings) && first.meanings.length > 0) {
+          const phoneticText =
+            first.phonetic ||
+            first.phonetics?.find((p) => typeof p?.text === 'string' && p.text.trim())?.text;
+          const audioUrl = first.phonetics
+            ?.map((p) => normalizeSafeHttpsAudio(p?.audio))
+            .find((u): u is string => Boolean(u));
+
+          const entry: DictEntryPayload = {
+            word: String(first.word || cleaned).slice(0, 80),
+            ...(phoneticText ? { phonetic: phoneticText.slice(0, 80) } : {}),
+            ...(audioUrl ? { audioUrl } : {}),
+            ...(typeof first.origin === 'string' && first.origin.trim()
+              ? { origin: first.origin.trim().slice(0, 400) }
+              : {}),
+            source: 'dictionaryapi',
+            meanings: first.meanings.slice(0, 8).map((m) => ({
+              partOfSpeech: String(m.partOfSpeech || 'term').slice(0, 32),
+              definitions: (m.definitions || [])
+                .filter((d) => typeof d?.definition === 'string' && d.definition.trim())
+                .slice(0, 8)
+                .map((d) => ({
+                  definition: String(d.definition).trim().slice(0, 500),
+                  ...(typeof d.example === 'string' && d.example.trim()
+                    ? { example: d.example.trim().slice(0, 300) }
+                    : {}),
+                  ...(Array.isArray(d.synonyms) && d.synonyms.length > 0
+                    ? { synonyms: d.synonyms.slice(0, 8).map((s) => String(s).slice(0, 40)) }
+                    : {}),
+                  ...(Array.isArray(d.antonyms) && d.antonyms.length > 0
+                    ? { antonyms: d.antonyms.slice(0, 8).map((s) => String(s).slice(0, 40)) }
+                    : {}),
+                })),
+              ...(Array.isArray(m.synonyms) && m.synonyms.length > 0
+                ? { synonyms: m.synonyms.slice(0, 10).map((s) => String(s).slice(0, 40)) }
+                : {}),
+              ...(Array.isArray(m.antonyms) && m.antonyms.length > 0
+                ? { antonyms: m.antonyms.slice(0, 10).map((s) => String(s).slice(0, 40)) }
+                : {}),
+            })),
+          };
+          saveDictCache(entry);
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(entry);
+          return;
+        }
+      }
+    } catch {
+      // Fall through to Datamuse spell/def lookup
+    }
+
+    try {
+      const dmRes = await fetch(
+        `https://api.datamuse.com/words?sp=${encodeURIComponent(cacheKey)}&md=dp&max=8`,
+        { signal: AbortSignal.timeout(4000), headers: { Accept: 'application/json' } }
+      );
+      if (dmRes.ok) {
+        const dmItems = (await dmRes.json()) as Array<{
+          word?: string;
+          defs?: string[];
+          tags?: string[];
+        }>;
+        const exact = dmItems.find(
+          (item) => typeof item.word === 'string' && item.word.toLowerCase() === cacheKey && Array.isArray(item.defs) && item.defs.length > 0
+        );
+        const suggestions = dmItems
+          .map((item) => item.word)
+          .filter((w): w is string => typeof w === 'string' && w.toLowerCase() !== cacheKey)
+          .slice(0, 6);
+        if (exact && exact.defs) {
+          const grouped = new Map<string, DictDefinitionPayload[]>();
+          for (const rawDef of exact.defs.slice(0, 12)) {
+            const tabIdx = rawDef.indexOf('\t');
+            const pos = tabIdx > 0 ? rawDef.slice(0, tabIdx) : 'term';
+            const posFull =
+              pos === 'n' ? 'noun' : pos === 'v' ? 'verb' : pos === 'adj' ? 'adjective' : pos === 'adv' ? 'adverb' : pos;
+            const defText = (tabIdx >= 0 ? rawDef.slice(tabIdx + 1) : rawDef).trim();
+            if (!defText) continue;
+            const list = grouped.get(posFull) || [];
+            list.push({ definition: defText.slice(0, 500) });
+            grouped.set(posFull, list);
+          }
+          const entry: DictEntryPayload = {
+            word: exact.word || cleaned,
+            source: 'datamuse',
+            meanings: Array.from(grouped.entries()).map(([partOfSpeech, definitions]) => ({
+              partOfSpeech,
+              definitions,
+            })),
+            ...(suggestions.length > 0 ? { suggestions } : {}),
+          };
+          saveDictCache(entry);
+          res.setHeader('Cache-Control', 'no-store');
+          res.json(entry);
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          word: cleaned,
+          source: 'not_found',
+          meanings: [],
+          suggestions,
+        } satisfies DictEntryPayload);
+        return;
+      }
+    } catch {
+      // Upstream unavailable
+    }
+
+    res.status(503).json({
+      error: 'Dictionary lookup service is currently unavailable.',
+      word: cleaned,
+      source: 'not_found',
+      meanings: [],
+    });
+  });
+
   // Never let unknown /api/* paths fall through to SPA index.html
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Unknown API route' });
@@ -807,6 +1133,186 @@ async function startServer() {
     });
   }
 
+  const httpServer = http.createServer(app);
+  const portalWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      if (reqUrl.pathname !== '/ws/portal') {
+        return;
+      }
+      portalWss.handleUpgrade(req, socket, head, (ws) => {
+        portalWss.emit('connection', ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  portalWss.on('connection', (ws) => {
+    let authedRoom: PortalRoom | null = null;
+    let authedRole: PortalRole | null = null;
+    let eventsInWindow = 0;
+    let windowStart = Date.now();
+
+    const authTimeout = setTimeout(() => {
+      if (!authedRoom) {
+        ws.close(4001, 'Auth timeout');
+      }
+    }, 5000);
+
+    ws.on('message', (rawBuf) => {
+      const now = Date.now();
+      if (now - windowStart >= 1000) {
+        windowStart = now;
+        eventsInWindow = 0;
+      }
+      if (++eventsInWindow > 150) {
+        return;
+      }
+
+      let msg: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(rawBuf.toString('utf8')) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (!authedRoom || !authedRole) {
+        if (msg.type !== 'auth') {
+          ws.close(4002, 'Authentication required');
+          return;
+        }
+        const roomId = typeof msg.roomId === 'string' ? msg.roomId.trim().toUpperCase() : '';
+        const role = msg.role as PortalRole;
+        const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+        const room = portalRooms.get(roomId);
+        if (!room || (role !== 'host' && role !== 'viewer' && role !== 'agent')) {
+          ws.close(4003, 'Invalid room or role');
+          return;
+        }
+        const expectedToken =
+          role === 'host'
+            ? room.hostToken
+            : role === 'agent'
+              ? room.agentToken
+              : room.viewerToken;
+        if (!timingSafeTokenMatch(token, expectedToken)) {
+          ws.close(4003, 'Invalid token');
+          return;
+        }
+        clearTimeout(authTimeout);
+        authedRoom = room;
+        authedRole = role;
+        room.lastActiveAt = now;
+
+        if (role === 'host') {
+          if (room.host && room.host !== ws && room.host.readyState === 1) {
+            room.host.close(4009, 'Replaced by new host');
+          }
+          room.host = ws;
+        } else if (role === 'agent') {
+          if (room.agent && room.agent !== ws && room.agent.readyState === 1) {
+            room.agent.close(4009, 'Replaced by new agent');
+          }
+          room.agent = ws;
+          room.agentArmed = Boolean(msg.armed);
+          room.agentDryRun = msg.dryRun !== false;
+          room.agentPlatform =
+            typeof msg.platform === 'string' ? msg.platform.slice(0, 48) : 'desktop';
+        } else {
+          if (room.viewers.size >= 4) {
+            ws.close(4008, 'Viewer limit reached');
+            return;
+          }
+          room.viewers.add(ws);
+        }
+
+        ws.send(JSON.stringify({ type: 'auth_ok', roomId: room.id, role }));
+        broadcastPortalPeerState(room);
+        return;
+      }
+
+      authedRoom.lastActiveAt = now;
+      const msgType = String(msg.type || '');
+
+      if (msgType === 'ping') {
+        ws.send(JSON.stringify({ type: 'pong', ts: now }));
+        return;
+      }
+
+      if (
+        (msgType === 'rtc_offer' || msgType === 'rtc_answer' || msgType === 'rtc_ice') &&
+        (authedRole === 'host' || authedRole === 'viewer')
+      ) {
+        const relay = JSON.stringify({
+          type: msgType,
+          from: authedRole,
+          payload: msg.payload ?? null,
+        });
+        if (authedRole === 'host') {
+          for (const v of authedRoom.viewers) {
+            if (v.readyState === 1) v.send(relay);
+          }
+        } else if (authedRoom.host?.readyState === 1) {
+          authedRoom.host.send(relay);
+        }
+        return;
+      }
+
+      if (msgType === 'agent_arm' && authedRole === 'host') {
+        if (authedRoom.agent?.readyState === 1) {
+          authedRoom.agent.send(JSON.stringify({ type: 'agent_arm', armed: Boolean(msg.armed) }));
+        }
+        return;
+      }
+
+      if (msgType === 'agent_status' && authedRole === 'agent') {
+        authedRoom.agentArmed = Boolean(msg.armed);
+        authedRoom.agentDryRun = msg.dryRun !== false;
+        if (typeof msg.platform === 'string') {
+          authedRoom.agentPlatform = msg.platform.slice(0, 48);
+        }
+        broadcastPortalPeerState(authedRoom);
+        return;
+      }
+
+      if (msgType === 'portal_input' && (authedRole === 'host' || authedRole === 'viewer')) {
+        const safeEvt = sanitizePortalInputEvent(msg.event);
+        if (!safeEvt) return;
+        const payload = JSON.stringify({
+          type: 'portal_input',
+          from: authedRole,
+          event: safeEvt,
+        });
+        if (authedRoom.agent?.readyState === 1) {
+          authedRoom.agent.send(payload);
+        }
+        // Echo sanitized event to host telemetry so host sees incoming viewer interactions
+        if (authedRole === 'viewer' && authedRoom.host?.readyState === 1) {
+          authedRoom.host.send(payload);
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      clearTimeout(authTimeout);
+      if (!authedRoom || !authedRole) return;
+      if (authedRole === 'host' && authedRoom.host === ws) {
+        authedRoom.host = null;
+      } else if (authedRole === 'agent' && authedRoom.agent === ws) {
+        authedRoom.agent = null;
+        authedRoom.agentArmed = false;
+      } else if (authedRole === 'viewer') {
+        authedRoom.viewers.delete(ws);
+      }
+      broadcastPortalPeerState(authedRoom);
+    });
+  });
+
   const portFlagIdx = process.argv.indexOf('--port');
   const cliPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
   const PORT =
@@ -820,9 +1326,29 @@ async function startServer() {
             ? Number(process.env.PORT || 3000)
             : 3000;
   const hostFlagIdx = process.argv.indexOf('--host');
-  const cliHost = hostFlagIdx >= 0 ? process.argv[hostFlagIdx + 1] : '';
-  const bindHost = cliHost === '127.0.0.1' || cliHost === 'localhost' ? '127.0.0.1' : '0.0.0.0';
-  app.listen(PORT, bindHost, () => {
+  const cliHost = hostFlagIdx >= 0 ? String(process.argv[hostFlagIdx + 1] || '').trim() : '';
+  const hasLanFlag = process.argv.includes('--lan');
+  const envLan = /^(1|true|yes)$/i.test(String(process.env.TANTRA_LAN || '').trim());
+  const envHost = String(process.env.TANTRA_HOST || '').trim();
+  const requestedHost = cliHost || envHost;
+
+  let bindHost = '127.0.0.1';
+  if (requestedHost === '127.0.0.1' || requestedHost === 'localhost') {
+    bindHost = '127.0.0.1';
+  } else if (hasLanFlag || envLan) {
+    bindHost = requestedHost || '0.0.0.0';
+  } else if (requestedHost) {
+    bindHost = requestedHost;
+  }
+
+  const isLoopbackBind = bindHost === '127.0.0.1' || bindHost === '::1' || bindHost === 'localhost';
+  if (!isLoopbackBind) {
+    console.warn(
+      `[SECURITY WARNING] Binding to "${bindHost}" exposes unauthenticated workspace routes (/db.json, /api/worklog, /api/import) on the network.`
+    );
+  }
+
+  httpServer.listen(PORT, bindHost, () => {
     console.log(`Tantra Nous listening on http://${bindHost}:${PORT}`);
   });
 }

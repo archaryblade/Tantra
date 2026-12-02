@@ -1,3 +1,5 @@
+import { clamp } from './math.ts';
+
 export interface DimensionVec {
   M: number; // mass kg
   L: number; // length m
@@ -285,7 +287,7 @@ export function checkDimensionalConsistency(equation: string): {
 export function formatSigFigs(val: number, sigFigs = 3): string {
   if (!Number.isFinite(val)) return 'NaN';
   if (val === 0) return '0';
-  const sf = Math.max(2, Math.min(6, sigFigs));
+  const sf = clamp(sigFigs, 2, 6);
   if (Math.abs(val) >= 1e5 || (Math.abs(val) > 0 && Math.abs(val) < 1e-3)) {
     return Number(val.toPrecision(sf)).toExponential(sf - 1);
   }
