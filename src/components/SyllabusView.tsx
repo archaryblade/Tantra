@@ -2,7 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckSquare, ChevronDown, ChevronRight, FileSpreadsheet, GitFork, List, Search, Square } from 'lucide-react';
 import type { PlanConfig, UnifiedUnit, WorklogDB } from '../types.ts';
 import { getActiveExamSubjects, getAllActiveSubjects } from '../lib/examPrep.ts';
-import { getConfiguredPaperYears, getSubjectDisplayName, isTrainingEnabled } from '../lib/studyEngine.ts';
+import {
+  getConfiguredPaperYears,
+  getSubjectDisplayName,
+  isTrainingEnabled,
+  rankTopicsByMarksPerHour,
+} from '../lib/studyEngine.ts';
 import { calcUnitStats, getBlockEffectiveSec } from '../lib/xp.ts';
 import { buildSyllabusPrerequisiteGraph } from '../lib/trustAndGraph.ts';
 import { getSubjectLabelI18n } from '../lib/i18n.ts';
@@ -23,6 +28,7 @@ interface SyllabusViewProps {
   plan: PlanConfig;
   onToggleTheory: (unitId: string) => void;
   onToggleLessonCheck: (unitId: string, level: string) => void;
+  onToggleEssayUnit?: (unitId: string) => void;
   onOpenMarksModal: (unit: UnifiedUnit) => void;
   onUpdatePaperYears?: (startYear: number, endYear: number) => void;
   onOpenSetupModal?: () => void;
@@ -76,12 +82,14 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
   plan,
   onToggleTheory,
   onToggleLessonCheck,
+  onToggleEssayUnit,
   onOpenMarksModal,
   onUpdatePaperYears,
   onOpenSetupModal,
 }) => {
   const { lang, t } = useI18n();
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [sortMode, setSortMode] = useState<'order' | 'roi'>('order');
   const [query, setQuery] = useState('');
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'graph'>('list');
@@ -115,9 +123,14 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
     return filter;
   }, [filter, activeSubjects, mathsPart]);
 
+  const roiRankMap = useMemo(() => {
+    const ranked = rankTopicsByMarksPerHour(db, plan, { highYieldOnly: false });
+    return new Map(ranked.map((r, idx) => [r.unitId, { rankIdx: idx, roi: r }]));
+  }, [db, plan]);
+
   const filteredUnits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return scopedUnits.filter((u) => {
+    const list = scopedUnits.filter((u) => {
       const stats = calcUnitStats(db, u.id);
       const theoryDone = Boolean(db.theoryUnits?.[u.id]);
       if (effectiveFilter === 'maths' && u.subject !== 'maths') return false;
@@ -136,7 +149,15 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
       }
       return true;
     });
-  }, [db, scopedUnits, effectiveFilter, query, lang]);
+    if (sortMode === 'roi') {
+      return [...list].sort((a, b) => {
+        const ra = roiRankMap.get(a.id)?.roi.score ?? 0;
+        const rb = roiRankMap.get(b.id)?.roi.score ?? 0;
+        return rb - ra;
+      });
+    }
+    return list;
+  }, [db, scopedUnits, effectiveFilter, query, lang, sortMode, roiRankMap]);
 
   const totalTheoryDone = scopedUnits.filter((u) => db.theoryUnits?.[u.id]).length;
   const totalMastered = scopedUnits.filter((u) => calcUnitStats(db, u.id).mastered).length;
@@ -522,6 +543,18 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
               <div className="glass-subtle inline-flex items-center gap-1 rounded-xl p-1 shrink-0">
                 <button
                   type="button"
+                  onClick={() => setSortMode(sortMode === 'roi' ? 'order' : 'roi')}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    sortMode === 'roi'
+                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {lang === 'si' ? 'ලකුණු ROI පිළිවෙල' : 'Mark ROI Sort'}
+                </button>
+                <span className="h-4 w-px bg-slate-200/70 dark:bg-white/10" aria-hidden="true" />
+                <button
+                  type="button"
                   onClick={() => setViewMode('list')}
                   className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus:outline-none ${
                     viewMode === 'list'
@@ -865,6 +898,39 @@ export const SyllabusView: React.FC<SyllabusViewProps> = ({
                       <span className="font-mono tabular-nums">
                         {u.periods} {t('syllabus.periods')}
                       </span>
+                      {typeof u.paperWeightMarks === 'number' && u.paperWeightMarks > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                            {lang === 'si' ? `ලකුණු ${u.paperWeightMarks}` : `${u.paperWeightMarks} marks`}
+                          </span>
+                        </>
+                      )}
+                      {u.isPractical && (
+                        <span className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                          {lang === 'si' ? 'ප්‍රායෝගික / Lab' : 'Lab / Practical'}
+                        </span>
+                      )}
+                      {u.examRole === 'compulsory_core' && (
+                        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          {lang === 'si' ? 'අනිවාර්ය Core' : 'Compulsory Core'}
+                        </span>
+                      )}
+                      {u.examRole === 'essay_choice' && onToggleEssayUnit && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleEssayUnit(u.id)}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                            db.selectedEssayUnitIds?.includes(u.id)
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] accent-text'
+                              : 'border-slate-300/60 text-slate-600 hover:border-[var(--accent-primary)] dark:border-white/15 dark:text-slate-300'
+                          }`}
+                        >
+                          {db.selectedEssayUnitIds?.includes(u.id)
+                            ? lang === 'si' ? 'රචනා තේරීම ✓' : 'Essay Pick ✓'
+                            : lang === 'si' ? '+ රචනා තේරීම' : '+ Essay Choice'}
+                        </button>
+                      )}
                       {u.part && (
                         <>
                           <span aria-hidden="true">·</span>

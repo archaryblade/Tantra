@@ -10,6 +10,30 @@ import { ensureDayRecord } from '../lib/migrate.ts';
 import { replanFromToday } from '../lib/scheduler.ts';
 import { nowMs } from '../lib/time.ts';
 
+export function addWeightLog(
+  draft: WorklogDB,
+  args: { date: string; kg: number }
+): { date: string; kg: number } | null {
+  if (!Number.isFinite(args.kg) || args.kg <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(args.date)) {
+    return null;
+  }
+  const kg = Math.max(25, Math.min(250, Number(args.kg.toFixed(1))));
+  const list = [...(draft.weightLogs || [])];
+  const idx = list.findIndex((w) => w.date === args.date);
+  if (idx >= 0) {
+    list[idx] = { date: args.date, kg };
+  } else {
+    list.push({ date: args.date, kg });
+  }
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  draft.weightLogs = list.slice(-104);
+  const latest = draft.weightLogs[draft.weightLogs.length - 1];
+  if (latest && latest.date === args.date) {
+    draft.userProfile = { ...(draft.userProfile || {}), bodyWeightKg: kg };
+  }
+  return { date: args.date, kg };
+}
+
 export function updateDayLog(
   draft: WorklogDB,
   plan: PlanConfig,
@@ -37,6 +61,7 @@ export function updateDayLog(
     if (typeof next.weightKg === 'number' && Number.isFinite(next.weightKg)) {
       next.weightKg = Math.max(25, Math.min(250, Number(next.weightKg.toFixed(1))));
       draft.userProfile = { ...(draft.userProfile || {}), bodyWeightKg: next.weightKg };
+      addWeightLog(draft, { date: args.date, kg: next.weightKg });
     }
     d.bodyCheckIn = next;
     d.fitnessLog = next;

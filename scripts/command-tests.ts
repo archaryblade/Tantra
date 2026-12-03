@@ -713,6 +713,86 @@ async function main() {
     assert.ok(qRecall && qRecall.progress >= 1);
   });
 
+  await test('C11. Deep Focus duration override, 4h sleep floor, essay choice toggle, weight log & rootCause', () => {
+    const { db, plan } = cloneSeed();
+    const u0 = plan.units[0]!;
+
+    // 1) updateCoachGoals accepts 4h minimum sleep floor
+    planning.updateCoachGoals(db, plan, { minSleepHours: 4 });
+    assert.equal(db.minSleepHours, 4);
+    assert.equal(db.routineBlueprint?.minSleepHours, 4);
+
+    // 2) setBlockDuration scales block between 30m and 480m
+    const day = ensureDayRecord(db, TODAY_KEY, plan);
+    const targetBlk = (day[day.track] || []).find((b) => !b.fixed && b.status === 'pending');
+    assert.ok(targetBlk, 'Expected a mutable pending block in seed day');
+    const resDur = planning.setBlockDuration(db, plan, {
+      date: TODAY_KEY,
+      blockId: targetBlk.id,
+      durMin: 360,
+    });
+    assert.equal(resDur.ok, true);
+    assert.equal(resDur.durMin, 360);
+    assert.equal(targetBlk.end - targetBlk.start, 360);
+
+    // Clamps to 30m..480m
+    const resClamp = planning.setBlockDuration(db, plan, {
+      date: TODAY_KEY,
+      blockId: targetBlk.id,
+      durMin: 900,
+    });
+    assert.equal(resClamp.durMin, 480);
+
+    // 3) curriculum.toggleEssayUnit adds/removes unitId in selectedEssayUnitIds
+    curriculum.toggleEssayUnit(db, { unitId: u0.id });
+    assert.ok(db.selectedEssayUnitIds?.includes(u0.id));
+    curriculum.toggleEssayUnit(db, { unitId: u0.id });
+    assert.ok(!db.selectedEssayUnitIds?.includes(u0.id));
+
+    // 4) progress.addWeightLog inserts sorted weigh-ins
+    const wLog = progress.addWeightLog(db, { date: '2026-11-30', kg: 67.4 });
+    assert.deepEqual(wLog, { date: '2026-11-30', kg: 67.4 });
+    assert.ok(db.weightLogs?.some((w) => w.date === '2026-11-30' && w.kg === 67.4));
+
+    // 5) paperCompletion rootCause stored in mistakeNotebook
+    day[day.track] = [
+      {
+        id: 'rc_paper',
+        start: 480,
+        end: 540,
+        orig: [480, 540],
+        ideal: 60,
+        cat: 'physics_practice',
+        isPaper: true,
+        unit: u0.id,
+        stage: null,
+        status: 'running',
+        elapsedSec: 2400,
+        lastStartedAt: FIXED_MS - 2400_000,
+        title: 'Root Cause Timed Paper',
+      },
+    ];
+    const rPaper = planning.performBlockAction(db, plan, {
+      selectedDate: TODAY_KEY,
+      blockId: 'rc_paper',
+      action: 'done',
+      paperCompletion: {
+        got: 62,
+        total: 100,
+        unitId: u0.id,
+        mistakeReason: 'Missed marking keyword on impulse',
+        fixRule: 'Include rate of change of momentum explicitly',
+        rootCause: 'marking_keyword',
+      },
+    });
+    assert.equal(rPaper.ok, true);
+    assert.ok(
+      (db.mistakeNotebook || []).some(
+        (m) => m.rootCause === 'marking_keyword' && m.reason === 'Missed marking keyword on impulse'
+      )
+    );
+  });
+
   console.log(`\nALL ${passed} COMMAND TESTS PASSED`);
 }
 

@@ -17,6 +17,7 @@ import {
   getUpcomingDefaultSitting,
 } from '../../lib/studyEngine.ts';
 import { formatMin12, getTodayKey } from '../../lib/time.ts';
+import { clamp } from '../../lib/math.ts';
 import { getSubjectLabelI18n } from '../../lib/i18n.ts';
 import { useI18n } from '../../hooks/useI18n.ts';
 import { AppSelect } from '../ui.tsx';
@@ -406,86 +407,150 @@ export const SetupStepTrack: React.FC<SetupStepTrackProps> = ({
               </div>
             </div>
 
-            {/* Pacing & Wake Window */}
-            <div className="glass-subtle grid grid-cols-1 gap-3 rounded-xl p-3.5 sm:grid-cols-3">
-              <div className="field-label">
-                <div className="mb-1">
-                  {isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
+            {/* Pacing, Wake Window & User-Controlled Sleep Floor */}
+            {(() => {
+              const sleepMod = ((Math.round(sleepMin) % 1440) + 1440) % 1440;
+              const calcSleepHrs = (wakeMin: number) => {
+                const wMod = ((Math.round(wakeMin) % 1440) + 1440) % 1440;
+                const diff = wMod > sleepMod ? wMod - sleepMod : wMod + 1440 - sleepMod;
+                return (diff / 60).toFixed(1);
+              };
+              const classSleepHrs = calcSleepHrs(blueprint.wakeUpClassMin);
+              const homeSleepHrs = calcSleepHrs(blueprint.wakeUpHomeMin);
+              const minSleepVal = clamp(blueprint.minSleepHours ?? 7, 4, 11);
+              const sleepFloorOptions = Array.from({ length: 15 }, (_, i) => 4 + i * 0.5);
+
+              return (
+                <div className="glass-subtle space-y-3.5 rounded-xl p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {isSi ? 'අවදි වීම හා නින්ද කාල කවුළුව' : 'Wake-Up & Sleep Window'}
+                    </span>
+                    <span
+                      data-testid="live-sleep-window-pill"
+                      className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-sky-700 dark:text-sky-300"
+                    >
+                      {isSi
+                        ? `නින්ද: පැ ${classSleepHrs} (පන්ති) · පැ ${homeSleepHrs} (නිවස) · ${formatMin12(sleepMin, lang)} → ${formatMin12(blueprint.wakeUpClassMin, lang)}`
+                        : `Sleep window: ${classSleepHrs}h class · ${homeSleepHrs}h home · ${formatMin12(sleepMin, lang)} → ${formatMin12(blueprint.wakeUpClassMin, lang)}`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="field-label">
+                      <div className="mb-1">
+                        {isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
+                      </div>
+                      <AppSelect
+                        value={String(blueprint.studyBlockMin)}
+                        onValueChange={(val) =>
+                          onUpdateBlueprint((prev) => ({
+                            ...prev,
+                            studyBlockMin: Number(val) as 45 | 60 | 90,
+                          }))
+                        }
+                        ariaLabel={isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
+                        className="w-full font-mono"
+                        options={[
+                          { value: '45', label: isSi ? 'මිනිත්තු 45' : '45 min' },
+                          { value: '60', label: isSi ? 'මිනිත්තු 60' : '60 min' },
+                          { value: '90', label: isSi ? 'මිනිත්තු 90' : '90 min' },
+                        ]}
+                      />
+                    </div>
+                    <label className="field-label">
+                      {isSi ? 'අවදි වීම (පන්ති/පාසල්)' : 'Wake (Class/School)'}
+                      <input
+                        type="time"
+                        value={minToTimeInput(blueprint.wakeUpClassMin)}
+                        onChange={(e) =>
+                          onUpdateBlueprint((prev) => ({
+                            ...prev,
+                            wakeUpClassMin: timeInputToMin(e.target.value, 360),
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="field-label">
+                      {isSi ? 'අවදි වීම (නිවසේ දින)' : 'Wake (Home Day)'}
+                      <input
+                        type="time"
+                        value={minToTimeInput(blueprint.wakeUpHomeMin)}
+                        onChange={(e) =>
+                          onUpdateBlueprint((prev) => ({
+                            ...prev,
+                            wakeUpHomeMin: timeInputToMin(e.target.value, 420),
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="field-label">
+                      {isSi ? 'ඉලක්ක නින්දට යන වේලාව' : 'Target Bedtime'}
+                      <input
+                        type="time"
+                        value={minToTimeInput(sleepMin)}
+                        onChange={(e) => {
+                          const parsed = timeInputToMin(e.target.value, 1380);
+                          const normalized = parsed < 720 ? parsed + 1440 : parsed;
+                          onChangeSleepMin(normalized);
+                        }}
+                        className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                      />
+                    </label>
+                    <div className="field-label">
+                      <div className="mb-1">
+                        {isSi ? 'අවම නින්ද සීමාව' : 'Min Sleep Floor'}
+                      </div>
+                      <AppSelect
+                        value={String(minSleepVal)}
+                        onValueChange={(val) =>
+                          onUpdateBlueprint((prev) => ({
+                            ...prev,
+                            minSleepHours: Number(val),
+                          }))
+                        }
+                        ariaLabel={isSi ? 'අවම නින්ද සීමාව' : 'Min Sleep Floor'}
+                        className="w-full font-mono"
+                        options={sleepFloorOptions.map((h) => ({
+                          value: String(h),
+                          label: isSi ? `පැ ${h.toFixed(1)}` : `${h.toFixed(1)}h`,
+                        }))}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      <span>{isSi ? 'ඉක්මන් නින්දට යන සීමාව' : 'Quick Sleep Cutoff'}</span>
+                      <span className="accent-text font-mono tabular-nums">
+                        {formatMin12(sleepMin, lang)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                      {SLEEP_OPTION_MINS.map((min) => (
+                        <button
+                          key={min}
+                          type="button"
+                          onClick={() => onChangeSleepMin(min)}
+                          className={`rounded-lg border py-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                            sleepMin === min
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                              : 'glass-subtle text-slate-700 hover:brightness-110 dark:text-slate-200'
+                          }`}
+                        >
+                          {formatMin12(min, lang)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-                <AppSelect
-                  value={String(blueprint.studyBlockMin)}
-                  onValueChange={(val) =>
-                    onUpdateBlueprint((prev) => ({
-                      ...prev,
-                      studyBlockMin: Number(val) as 45 | 60 | 90,
-                    }))
-                  }
-                  ariaLabel={isSi ? 'අධ්‍යයන සැසි දිග' : 'Study Block Length'}
-                  className="w-full font-mono"
-                  options={[
-                    { value: '45', label: isSi ? 'මිනිත්තු 45 සැසි' : '45 min blocks' },
-                    { value: '60', label: isSi ? 'මිනිත්තු 60 සැසි' : '60 min blocks' },
-                    { value: '90', label: isSi ? 'මිනිත්තු 90 සැසි' : '90 min blocks' },
-                  ]}
-                />
-              </div>
-              <label className="field-label">
-                {isSi ? 'අවදි වීම (පන්ති/පාසල් දින)' : 'Wake (Class/School)'}
-                <input
-                  type="time"
-                  value={minToTimeInput(blueprint.wakeUpClassMin)}
-                  onChange={(e) =>
-                    onUpdateBlueprint((prev) => ({
-                      ...prev,
-                      wakeUpClassMin: timeInputToMin(e.target.value, 360),
-                    }))
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                />
-              </label>
-              <label className="field-label">
-                {isSi ? 'අවදි වීම (නිවසේ දින)' : 'Wake (Home Day)'}
-                <input
-                  type="time"
-                  value={minToTimeInput(blueprint.wakeUpHomeMin)}
-                  onChange={(e) =>
-                    onUpdateBlueprint((prev) => ({
-                      ...prev,
-                      wakeUpHomeMin: timeInputToMin(e.target.value, 420),
-                    }))
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300/70 bg-white/80 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                />
-              </label>
-            </div>
+              );
+            })()}
           </>
         );
       })()}
-
-      <div>
-        <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-          <span>{isSi ? 'නින්දට යන ඉලක්ක සීමාව' : 'Sleep Cutoff Target'}</span>
-          <span className="accent-text font-mono tabular-nums">
-            {formatMin12(sleepMin, lang)}
-          </span>
-        </div>
-        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
-          {SLEEP_OPTION_MINS.map((min) => (
-            <button
-              key={min}
-              type="button"
-              onClick={() => onChangeSleepMin(min)}
-              className={`rounded-lg border py-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors ${
-                sleepMin === min
-                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                  : 'glass-subtle text-slate-700 hover:brightness-110 dark:text-slate-200'
-              }`}
-            >
-              {formatMin12(min, lang)}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {/* Quick Autosave Choice in Step 1 */}
       <div className="glass-subtle flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5">

@@ -84,7 +84,7 @@ export const AcademicSetupModal: React.FC<AcademicSetupModalProps> = ({
     initialProfile?.mathsPart || 'all'
   );
   const [sleepMin, setSleepMin] = useState<number>(
-    clamp(initialSleepCutoffMin || 1380, 1260, 1680)
+    clamp(initialSleepCutoffMin || 1380, 1200, 1680)
   );
   const [autosaveEnabled, setAutosaveEnabled] = useState<boolean>(
     initialAutosaveEnabled !== false

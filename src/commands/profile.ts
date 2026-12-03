@@ -157,6 +157,7 @@ export function saveAcademicSetup(
   draft.academicProfile = args.profile;
   draft.sleepCutoffMin = args.sleepCutoffMin;
   draft.minSleepHours = args.routineBlueprint.minSleepHours ?? draft.minSleepHours ?? 7;
+  if (!draft.focus) draft.focus = 'deep_focus';
   draft.routineBlueprint = args.routineBlueprint;
   draft.autosaveEnabled = args.autosaveEnabled;
   regenerateUpcomingFromBlueprint(draft, plan, getTodayKey());

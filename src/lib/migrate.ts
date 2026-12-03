@@ -3,6 +3,7 @@ import type {
   CategoryId,
   CoachReplanRecord,
   DayRecord,
+  FocusMode,
   HobbyWindow,
   PaperClassGroup,
   PlanConfig,
@@ -390,9 +391,165 @@ function buildDayFromBlueprint(
     return idx % 2 === 0; // taper: light recall + targeted errors
   };
 
+  const activeFocus: FocusMode = db.days?.[dayKey]?.focus || db.focus || 'deep_focus';
   const allRankedUnits = rankTopicsByMarksPerHour(db, plan, { todayKey });
   const weak20Pool = allRankedUnits.filter((r) => r.isWeak20);
   const weak20Ids = new Set(weak20Pool.map((r) => r.unitId));
+
+  if (activeFocus === 'deep_focus') {
+    const activeCampaign = (db.examCampaigns || []).find(
+      (c) => dayKey >= c.startDate && dayKey <= c.targetDate
+    );
+    const campaignPool = activeCampaign
+      ? allRankedUnits.filter((r) => {
+          if (activeCampaign.subject !== 'all' && r.subject !== activeCampaign.subject) return false;
+          if (
+            activeCampaign.subject === 'maths' &&
+            activeCampaign.part &&
+            activeCampaign.part !== 'all'
+          ) {
+            const u = plan.units.find((x) => x.id === r.unitId);
+            if (u?.part && u.part !== activeCampaign.part) return false;
+          }
+          return true;
+        })
+      : [];
+    const candidatePool = campaignPool.length > 0 ? campaignPool : weak20Pool.length > 0 ? weak20Pool : allRankedUnits;
+    const pickIdx =
+      daysFromToday === 0 || candidatePool.length === 0
+        ? 0
+        : daysFromToday % Math.min(candidatePool.length, 5);
+    const pickedRank = candidatePool[pickIdx] || null;
+    const pickedUnit = pickedRank
+      ? plan.units.find((u) => u.id === pickedRank.unitId) || null
+      : null;
+
+    // Build contiguous free gaps inside [wakeMin, cutoffMin] around pinned classes/commute/workout/hobbies
+    const lockedGaps = blocks
+      .map((b): [number, number] => {
+        const postRec =
+          (b.cat === 'class_session' || b.cat === 'free_time') && b.end - b.start >= 180
+            ? 15
+            : b.cat === 'free_time'
+              ? 5
+              : brkGap;
+        const preBuf = b.cat === 'class_session' || b.cat === 'free_time' ? 0 : brkGap;
+        return [Math.max(wakeMin, b.start - preBuf), Math.min(cutoffMin, b.end + postRec)];
+      })
+      .sort((a, b) => a[0] - b[0]);
+
+    const freeGaps: Array<[number, number]> = [];
+    let gapCursor = wakeMin;
+    for (const [l0, l1] of lockedGaps) {
+      if (l1 <= gapCursor) continue;
+      if (l0 > gapCursor) freeGaps.push([gapCursor, Math.min(cutoffMin, l0)]);
+      gapCursor = Math.max(gapCursor, l1);
+      if (gapCursor >= cutoffMin) break;
+    }
+    if (gapCursor < cutoffMin) freeGaps.push([gapCursor, cutoffMin]);
+    freeGaps.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+
+    const bestGap = freeGaps[0] || [wakeMin, cutoffMin];
+    const bestGapSpan = Math.max(45, bestGap[1] - bestGap[0]);
+
+    const adaptiveTarget =
+      bp.autoAdaptEnabled === false
+        ? 450
+        : (insights?.deepFocusTargetMin ?? 420) >= 420
+          ? 450
+          : Math.max(60, insights?.deepFocusTargetMin ?? 420);
+
+    const levelPeriodsSum = (pickedUnit?.levels || []).reduce(
+      (sum, lv) => sum + (Number(lv.periods) || 0),
+      0
+    );
+    const effectivePeriods = Math.max(pickedUnit?.periods || 25, levelPeriodsSum);
+    const topicNeedMin = pickedUnit
+      ? clamp(
+          Math.round((effectivePeriods * (pickedRank?.theoryDone ? 6 : 10)) / 15) * 15,
+          60,
+          450
+        )
+      : adaptiveTarget;
+    const rawTargetMin = Math.min(topicNeedMin, adaptiveTarget);
+    const leaveMicroBreak = bestGapSpan >= 75 ? 10 : 0;
+    const allocatedDur = clamp(
+      Math.floor(Math.min(rawTargetMin, bestGapSpan - leaveMicroBreak) / 5) * 5,
+      45,
+      450
+    );
+
+    let dfCat: CategoryId = 'special_study';
+    let dfTitle = '';
+    let dfCustomSubject: string | undefined;
+    let dfWhyEn = 'Deep Focus single-topic completion block';
+    let dfWhySi = 'ගැඹුරු අවධානය — එක් ඒකකයක් සම්පූර්ණ කිරීම';
+
+    if (pickedUnit && pickedRank) {
+      const usePractice = pickedRank.theoryDone || phase === 'practice' || phase === 'simulation';
+      if (pickedUnit.subject === 'maths') {
+        dfCat = usePractice ? 'maths_practice' : 'maths_theory';
+      } else if (pickedUnit.subject === 'physics') {
+        dfCat = usePractice ? 'physics_practice' : 'physics_theory';
+      } else {
+        dfCat = usePractice ? 'chem_practice' : 'chem_theory';
+      }
+      const subjLabel = getSubjectDisplayName(pickedUnit.subject, db);
+      dfTitle = usePractice
+        ? `Deep Focus Mastery: ${pickedUnit.title} (${subjLabel} Drill)`
+        : `Deep Focus Mastery: ${pickedUnit.title}`;
+      dfWhyEn = `${pickedRank.whyEn} · Full topic completion block`;
+      dfWhySi = `${pickedRank.whySi} · සම්පූර්ණ ඒකක අවධාන සැසිය`;
+    } else {
+      const topSubj = activeSubjects[0] || 'Deep Work';
+      const displaySubj = getSubjectDisplayName(topSubj, db);
+      dfCustomSubject = displaySubj;
+      dfTitle = `Deep Focus Mastery: ${displaySubj}`;
+    }
+
+    const st = bestGap[0];
+    const en = st + allocatedDur;
+    blocks.push({
+      id: `${dayKey}${track[0]}_df_${blocks.length}`,
+      start: st,
+      end: en,
+      orig: [st, en],
+      ideal: allocatedDur,
+      baseIdeal: topicNeedMin,
+      cat: dfCat,
+      unit: pickedUnit ? pickedUnit.id : null,
+      customSubject: dfCustomSubject,
+      stage: null,
+      status: 'pending',
+      elapsedSec: 0,
+      title: dfTitle.slice(0, 120),
+      runwayPhase: phase,
+      whyThisTopic: dfWhyEn,
+      whyThisTopicSi: dfWhySi,
+    });
+
+    const remAfter = bestGap[1] - en;
+    if (remAfter >= 5) {
+      const microDur = Math.min(10, remAfter);
+      blocks.push({
+        id: `${dayKey}${track[0]}_dfbrk_${blocks.length}`,
+        start: en,
+        end: en + microDur,
+        orig: [en, en + microDur],
+        ideal: microDur,
+        cat: 'adaptive_buffer',
+        unit: null,
+        stage: null,
+        status: 'pending',
+        elapsedSec: 0,
+        title: 'Optional Micro-Break (Deep Focus Reset)',
+        whyThisTopic: 'Optional 5-10m reset after completing Deep Focus span',
+        whyThisTopicSi: 'ගැඹුරු අවධාන සැසියෙන් පසු විකල්ප විවේකය',
+      });
+    }
+
+    return deOverlapBlocks(blocks);
+  }
 
   for (let i = 0; i < targetStudyCount; i++) {
     const startRotate = daysFromToday === 0 ? 0 : daysFromToday;
@@ -659,7 +816,7 @@ export function ensureDayRecord(
     : {
         track,
         intensity: db.intensity || 'normal',
-        focus: db.focus || 'balanced',
+        focus: db.focus || 'deep_focus',
       };
   day.track = track;
 
@@ -706,7 +863,7 @@ export function regenerateUpcomingFromBlueprint(
       : {
           track,
           intensity: db.intensity || 'normal',
-          focus: db.focus || 'balanced',
+          focus: db.focus || 'deep_focus',
           cutoff: db.sleepCutoffMin,
         };
     delete nextDay[otherTrack];
@@ -736,7 +893,7 @@ export function resetTimelineFromDate(
   if (!hasAnyLockedToday) {
     // Full clean rebuild of `fromDayKey` from blueprint/template
     existing.intensity = db.intensity || 'normal';
-    existing.focus = db.focus || 'balanced';
+    existing.focus = db.focus || 'deep_focus';
     delete existing.breakMin;
     delete existing.hardcoreHours;
     delete existing.cutoff;
@@ -790,7 +947,7 @@ export function resetTimelineFromDate(
     delete existing.hardcoreHours;
     delete existing.cutoff;
     existing.intensity = db.intensity || 'normal';
-    existing.focus = db.focus || 'balanced';
+    existing.focus = db.focus || 'deep_focus';
   }
 
   let futureCleared = 0;
@@ -1112,7 +1269,7 @@ export function sanitizeWorklogDB(
     unitMarks: { ...(raw.unitMarks || {}) },
     units: { ...(raw.units || {}) },
     intensity: raw.intensity || 'normal',
-    focus: raw.focus || 'balanced',
+    focus: raw.focus || 'deep_focus',
     track: raw.track,
     breakMin: raw.breakMin,
     hardcoreHours: raw.hardcoreHours,
@@ -1122,7 +1279,7 @@ export function sanitizeWorklogDB(
         : 1380, // 11:00 PM preferred sleep guardrail (up to 4:00 AM)
     minSleepHours:
       typeof raw.minSleepHours === 'number' && Number.isFinite(raw.minSleepHours)
-        ? clamp(Math.round(raw.minSleepHours * 2) / 2, 5, 11)
+        ? clamp(Math.round(raw.minSleepHours * 2) / 2, 4, 11)
         : 7,
     soundMuted: raw.soundMuted,
     appearance: raw.appearance,
@@ -1310,9 +1467,9 @@ export function sanitizeWorklogDB(
               : {}),
             minSleepHours:
               typeof bp.minSleepHours === 'number' && Number.isFinite(bp.minSleepHours)
-                ? clamp(Math.round(bp.minSleepHours * 2) / 2, 5, 11)
+                ? clamp(Math.round(bp.minSleepHours * 2) / 2, 4, 11)
                 : typeof raw.minSleepHours === 'number' && Number.isFinite(raw.minSleepHours)
-                  ? clamp(Math.round(raw.minSleepHours * 2) / 2, 5, 11)
+                  ? clamp(Math.round(raw.minSleepHours * 2) / 2, 4, 11)
                   : 7,
             ...(bp.highYieldOnly ? { highYieldOnly: true } : {}),
           };
@@ -1623,6 +1780,31 @@ export function sanitizeWorklogDB(
           .filter((o) => o && typeof o.id === 'string' && typeof o.title === 'string')
           .slice(0, 300)
       : undefined,
+    ...(Array.isArray(raw.selectedEssayUnitIds)
+      ? {
+          selectedEssayUnitIds: Array.from(
+            new Set(raw.selectedEssayUnitIds.map((id) => String(id).trim()).filter(Boolean))
+          ),
+        }
+      : {}),
+    ...(Array.isArray(raw.weightLogs)
+      ? {
+          weightLogs: raw.weightLogs
+            .filter(
+              (w) =>
+                w &&
+                typeof w.date === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(w.date) &&
+                typeof w.kg === 'number' &&
+                Number.isFinite(w.kg) &&
+                w.kg >= 25 &&
+                w.kg <= 250
+            )
+            .map((w) => ({ date: w.date, kg: Number(w.kg.toFixed(1)) }))
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .slice(-180),
+        }
+      : {}),
   };
 
   for (const u of plan.units) {
@@ -1823,7 +2005,7 @@ export function resetPlansOnly(db: WorklogDB, plan: PlanConfig): WorklogDB {
     ...db,
     days: nextDays,
     intensity: 'normal',
-    focus: 'balanced',
+    focus: 'deep_focus',
     breakMin: undefined,
     hardcoreHours: undefined,
     examCampaigns: [],

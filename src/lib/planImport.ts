@@ -87,6 +87,117 @@ function cleanPdfNoise(text: string): string {
     .trim();
 }
 
+export const UNIT_EXAM_METADATA: Record<
+  string,
+  {
+    paperWeightMarks: number;
+    examRole: 'compulsory_core' | 'essay_choice' | 'mixed';
+    isPractical?: boolean;
+  }
+> = {
+  // Chemistry (NIE) — Organic ~23, Inorganic 22, Equilibrium 18, Industry 12.5, etc.
+  ch01: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  ch02: { paperWeightMarks: 5, examRole: 'compulsory_core' },
+  ch03: { paperWeightMarks: 9, examRole: 'compulsory_core', isPractical: true },
+  ch04: { paperWeightMarks: 3, examRole: 'mixed' },
+  ch05: { paperWeightMarks: 8, examRole: 'mixed', isPractical: true },
+  ch06: { paperWeightMarks: 22, examRole: 'compulsory_core', isPractical: true },
+  ch07: { paperWeightMarks: 3.5, examRole: 'compulsory_core' },
+  ch08: { paperWeightMarks: 6.5, examRole: 'compulsory_core' },
+  ch09: { paperWeightMarks: 8, examRole: 'compulsory_core' },
+  ch10: { paperWeightMarks: 5, examRole: 'compulsory_core' },
+  ch11: { paperWeightMarks: 6, examRole: 'mixed', isPractical: true },
+  ch12: { paperWeightMarks: 18, examRole: 'compulsory_core' },
+  ch13: { paperWeightMarks: 6, examRole: 'essay_choice', isPractical: true },
+  ch14: { paperWeightMarks: 12.5, examRole: 'essay_choice' },
+  // Physics (NIE) — Mechanics 22, Waves 16, Current Electricity 14, Thermal 12, Measurement 10, etc.
+  ph01: { paperWeightMarks: 10, examRole: 'compulsory_core', isPractical: true },
+  ph02: { paperWeightMarks: 22, examRole: 'compulsory_core', isPractical: true },
+  ph03: { paperWeightMarks: 16, examRole: 'mixed', isPractical: true },
+  ph04: { paperWeightMarks: 12, examRole: 'essay_choice', isPractical: true },
+  ph05: { paperWeightMarks: 4, examRole: 'essay_choice' },
+  ph06: { paperWeightMarks: 8, examRole: 'essay_choice' },
+  ph07: { paperWeightMarks: 7, examRole: 'essay_choice' },
+  ph08: { paperWeightMarks: 14, examRole: 'compulsory_core', isPractical: true },
+  ph09: { paperWeightMarks: 5, examRole: 'essay_choice' },
+  ph10: { paperWeightMarks: 6, examRole: 'mixed', isPractical: true },
+  ph11: { paperWeightMarks: 6, examRole: 'mixed' },
+  // Combined Mathematics — Pure (cm01..cm29)
+  cm01: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm02: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm03: { paperWeightMarks: 6, examRole: 'compulsory_core' },
+  cm04: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm05: { paperWeightMarks: 3, examRole: 'compulsory_core' },
+  cm06: { paperWeightMarks: 3, examRole: 'compulsory_core' },
+  cm07: { paperWeightMarks: 5, examRole: 'mixed' },
+  cm08: { paperWeightMarks: 4, examRole: 'mixed' },
+  cm09: { paperWeightMarks: 3.5, examRole: 'compulsory_core' },
+  cm10: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm11: { paperWeightMarks: 8, examRole: 'essay_choice' },
+  cm12: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm13: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm14: { paperWeightMarks: 7, examRole: 'compulsory_core' },
+  cm15: { paperWeightMarks: 4, examRole: 'mixed' },
+  cm16: { paperWeightMarks: 3, examRole: 'compulsory_core' },
+  cm17: { paperWeightMarks: 7, examRole: 'compulsory_core' },
+  cm18: { paperWeightMarks: 5, examRole: 'mixed' },
+  cm19: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm20: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm21: { paperWeightMarks: 8, examRole: 'compulsory_core' },
+  cm22: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm23: { paperWeightMarks: 4, examRole: 'mixed' },
+  cm24: { paperWeightMarks: 10, examRole: 'compulsory_core' },
+  cm25: { paperWeightMarks: 9, examRole: 'compulsory_core' },
+  cm26: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm27: { paperWeightMarks: 4, examRole: 'compulsory_core' },
+  cm28: { paperWeightMarks: 9, examRole: 'essay_choice' },
+  cm29: { paperWeightMarks: 6, examRole: 'mixed' },
+  // Combined Mathematics — Applied (cm30..cm44)
+  cm30: { paperWeightMarks: 6, examRole: 'compulsory_core' },
+  cm31: { paperWeightMarks: 6, examRole: 'compulsory_core' },
+  cm32: { paperWeightMarks: 7, examRole: 'compulsory_core' },
+  cm33: { paperWeightMarks: 6, examRole: 'mixed' },
+  cm34: { paperWeightMarks: 8, examRole: 'essay_choice' },
+  cm35: { paperWeightMarks: 8, examRole: 'essay_choice' },
+  cm36: { paperWeightMarks: 7, examRole: 'essay_choice' },
+  cm37: { paperWeightMarks: 6, examRole: 'compulsory_core' },
+  cm38: { paperWeightMarks: 7, examRole: 'mixed' },
+  cm39: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm40: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm41: { paperWeightMarks: 10, examRole: 'compulsory_core' },
+  cm42: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm43: { paperWeightMarks: 10, examRole: 'essay_choice' },
+  cm44: { paperWeightMarks: 12, examRole: 'essay_choice' },
+};
+
+export function enrichUnitExamMetadata(unit: UnifiedUnit): UnifiedUnit {
+  const known = UNIT_EXAM_METADATA[unit.id];
+  const levelsText = (unit.levels || [])
+    .map((l) => `${l.lesson} ${(l.topics || []).join(' ')}`)
+    .join(' ');
+  const detectedPractical =
+    (unit.subject === 'physics' || unit.subject === 'chemistry') &&
+    /\b(practical|experiment|titration|calorimet|potentiometer|metre\s*bridge|spectrometer|vernier|micrometer|spherometer|laboratory)\b/i.test(
+      `${unit.title} ${levelsText}`
+    );
+  const paperWeightMarks =
+    typeof unit.paperWeightMarks === 'number' && Number.isFinite(unit.paperWeightMarks) && unit.paperWeightMarks > 0
+      ? unit.paperWeightMarks
+      : known?.paperWeightMarks ?? Math.max(2, Math.round((Number(unit.periods) || 15) * 0.18 * 2) / 2);
+  const isPractical =
+    typeof unit.isPractical === 'boolean'
+      ? unit.isPractical
+      : Boolean(known?.isPractical || detectedPractical);
+  const examRole =
+    unit.examRole || (isPractical ? 'compulsory_core' : known?.examRole || 'mixed');
+  return {
+    ...unit,
+    paperWeightMarks,
+    examRole,
+    ...(isPractical ? { isPractical: true } : {}),
+  };
+}
+
 export function unifySyllabusUnits(
   planUnits: Array<{
     id: string;
@@ -96,6 +207,9 @@ export function unifySyllabusUnits(
     title: string;
     periods: number;
     allocMin: number;
+    paperWeightMarks?: number;
+    examRole?: 'compulsory_core' | 'essay_choice' | 'mixed';
+    isPractical?: boolean;
   }>,
   rawSyllabus: RawSyllabus
 ): UnifiedUnit[] {
@@ -128,11 +242,11 @@ export function unifySyllabusUnits(
       }
     }
 
-    return {
+    return enrichUnitExamMetadata({
       ...pu,
       nieIds,
       levels,
-    };
+    });
   });
 }
 
@@ -316,7 +430,7 @@ export function createBlankPlanConfig(): PlanConfig {
         vtaper: 0,
         al: 0,
       },
-      focus: 'balanced',
+      focus: 'deep_focus',
     },
     categories: { ...DEFAULT_PLAN_CATEGORIES },
     units: [],
@@ -344,7 +458,7 @@ export function createEmptyWorklogDb(): WorklogDB {
     unitMarks: {},
     units: {},
     intensity: 'normal',
-    focus: 'balanced',
+    focus: 'deep_focus',
     sleepCutoffMin: 1380,
     rev: 1,
     updated: 0,
@@ -392,17 +506,19 @@ export function synthesizeUnitsFromRawSyllabus(rawSyllabus: RawSyllabus): Unifie
         : [];
       const part: 'pure' | 'applied' | undefined =
         subj === 'maths' ? (raw.id.startsWith('ma') ? 'applied' : 'pure') : undefined;
-      units.push({
-        id: raw.id.trim(),
-        code: formatUnitCodeFromId(raw.id.trim(), subj, idx),
-        subject: subj,
-        part,
-        title: String(raw.title || raw.id).trim(),
-        periods,
-        allocMin: Math.max(20, Math.round(periods * 2.5)),
-        nieIds: [raw.id.trim()],
-        levels,
-      });
+      units.push(
+        enrichUnitExamMetadata({
+          id: raw.id.trim(),
+          code: formatUnitCodeFromId(raw.id.trim(), subj, idx),
+          subject: subj,
+          part,
+          title: String(raw.title || raw.id).trim(),
+          periods,
+          allocMin: Math.max(20, Math.round(periods * 2.5)),
+          nieIds: [raw.id.trim()],
+          levels,
+        })
+      );
     });
   }
   return units;
@@ -432,15 +548,17 @@ export function buildEffectivePlan(
   if (baseUnits.length > 0 && syllabusRaw) {
     effectiveUnits = unifySyllabusUnits(baseUnits, syllabusRaw);
   } else if (baseUnits.length > 0) {
-    effectiveUnits = baseUnits.map((u) => ({
-      ...u,
-      nieIds: Array.isArray(u.nieIds) ? u.nieIds : [u.id],
-      levels: Array.isArray(u.levels) ? u.levels : [],
-    }));
+    effectiveUnits = baseUnits.map((u) =>
+      enrichUnitExamMetadata({
+        ...u,
+        nieIds: Array.isArray(u.nieIds) ? u.nieIds : [u.id],
+        levels: Array.isArray(u.levels) ? u.levels : [],
+      })
+    );
   } else if (syllabusRaw) {
     effectiveUnits = synthesizeUnitsFromRawSyllabus(syllabusRaw);
   } else if (Array.isArray(directSyllabusUnits) && directSyllabusUnits.length > 0) {
-    effectiveUnits = directSyllabusUnits;
+    effectiveUnits = directSyllabusUnits.map((u) => enrichUnitExamMetadata(u));
   }
 
   const mergedScheduler: PlanConfig['scheduler'] = {
@@ -608,6 +726,7 @@ export function extractPortablePlanData(raw: Record<string, unknown>): PlanPorta
       ? raw.intensity
       : undefined;
   const focus: FocusMode | undefined =
+    raw.focus === 'deep_focus' ||
     raw.focus === 'balanced' ||
     raw.focus === 'theory' ||
     raw.focus === 'paper' ||

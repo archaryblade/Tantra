@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../hooks/useI18n.ts';
 import { focus } from '../commands/index.ts';
+import { addDays, getTodayKey } from '../lib/time.ts';
+import { getBlockEffectiveSec, isPaperBlock } from '../lib/xp.ts';
 import {
   computeBehavioralAnalytics,
   computeRunwayPlanForDb,
@@ -29,9 +31,114 @@ import {
 } from '../lib/trustAndGraph.ts';
 import type { ToolPlugin, ToolPluginContext } from './types.ts';
 
+type AuditRange = '7d' | '30d';
+type AuditSubjectFilter = 'all' | 'maths' | 'physics' | 'chemistry';
+
 const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   const { lang, t } = useI18n();
   const isSi = lang === 'si';
+  const [auditRange, setAuditRange] = useState<AuditRange>('7d');
+  const [auditSubj, setAuditSubj] = useState<AuditSubjectFilter>('all');
+
+  const hoursAudit = useMemo(() => {
+    const today = ctx.selectedDate || getTodayKey();
+    const span = auditRange === '7d' ? 7 : 30;
+    const minDate = addDays(today, -(span - 1));
+    const bucketNames: Array<'maths' | 'physics' | 'chemistry' | 'general'> = [
+      'maths',
+      'physics',
+      'chemistry',
+      'general',
+    ];
+    const inClassBySubj: Record<string, number> = { maths: 0, physics: 0, chemistry: 0, general: 0 };
+    const papersBySubj: Record<string, number> = { maths: 0, physics: 0, chemistry: 0, general: 0 };
+    const revisionBySubj: Record<string, number> = { maths: 0, physics: 0, chemistry: 0, general: 0 };
+
+    const detectSubj = (b: { cat: string; customSubject?: string; title: string; unit?: string | null }): 'maths' | 'physics' | 'chemistry' | 'general' => {
+      if (b.cat.startsWith('maths')) return 'maths';
+      if (b.cat.startsWith('physics')) return 'physics';
+      if (b.cat.startsWith('chem')) return 'chemistry';
+      if (b.unit) {
+        const u = ctx.plan.units.find((x) => x.id === b.unit);
+        if (u) return u.subject;
+      }
+      const txt = `${b.customSubject || ''} ${b.title}`.toLowerCase();
+      if (txt.includes('math')) return 'maths';
+      if (txt.includes('phys')) return 'physics';
+      if (txt.includes('chem')) return 'chemistry';
+      return 'general';
+    };
+
+    for (const [dk, dayRec] of Object.entries(ctx.db.days || {})) {
+      if (dk < minDate || dk > today) continue;
+      const trackList = dayRec[dayRec.track || 'home'] || [];
+      for (const b of trackList) {
+        if (b.cat === 'vtaper' || b.cat === 'walk' || b.cat === 'hobby' || b.cat === 'free_time' || b.cat === 'adaptive_buffer') {
+          continue;
+        }
+        if (b.status !== 'completed' && b.status !== 'running' && b.status !== 'paused') continue;
+        const subj = detectSubj(b);
+        if (auditSubj !== 'all' && subj !== auditSubj) continue;
+        const hrs = getBlockEffectiveSec(b) / 3600;
+        if (hrs <= 0) continue;
+        if (b.cat === 'class_session') {
+          inClassBySubj[subj] += hrs;
+        } else if (isPaperBlock(b, ctx.plan)) {
+          papersBySubj[subj] += hrs;
+        } else {
+          revisionBySubj[subj] += hrs;
+        }
+      }
+    }
+
+    const round1 = (v: number) => Number(v.toFixed(1));
+    const sumMap = (m: Record<string, number>) => round1(Object.values(m).reduce((a, b) => a + b, 0));
+    const totalClass = sumMap(inClassBySubj);
+    const totalPapers = sumMap(papersBySubj);
+    const totalRevision = sumMap(revisionBySubj);
+    const ownTotal = round1(totalPapers + totalRevision);
+
+    const rows = (map: Record<string, number>) =>
+      bucketNames
+        .filter((k) => (auditSubj === 'all' ? map[k] > 0 || k !== 'general' : k === auditSubj))
+        .map((k) => ({
+          key: k,
+          label:
+            k === 'maths'
+              ? isSi ? 'ගණිතය' : 'Combined Maths'
+              : k === 'physics'
+                ? isSi ? 'භෞතික විද්‍යාව' : 'Physics'
+                : k === 'chemistry'
+                  ? isSi ? 'රසායන විද්‍යාව' : 'Chemistry'
+                  : isSi ? 'පොදු / වෙනත්' : 'General / Mixed',
+          hours: round1(map[k] || 0),
+        }));
+
+    let diagnosticEn = 'Class & own work look balanced — keep at least 1h own revision per 1h of class.';
+    let diagnosticSi = 'පන්ති හා ස්වයං අධ්‍යයනය සමතුලිතයි — පන්ති පැයකට ස්වයං අධ්‍යයන පැයක් වත් පවත්වා ගන්න.';
+    if (totalClass + ownTotal === 0) {
+      diagnosticEn = `No completed study or class hours logged in this ${span}d window yet.`;
+      diagnosticSi = `පසුගිය දින ${span} තුළ සම්පූර්ණ කළ පන්ති හෝ අධ්‍යයන පැය තවම වාර්තා වී නැත.`;
+    } else if (totalClass > Math.max(2, totalRevision * 1.8)) {
+      diagnosticEn = `Balance alert: Class hours (${totalClass}h) outweigh own revision (${totalRevision}h) — protect Deep Focus time.`;
+      diagnosticSi = `අවධානයට: පන්ති පැය (${totalClass}h) ස්වයං පුනරීක්ෂණයට (${totalRevision}h) වඩා වැඩිය — Deep Focus කාලය රැකගන්න.`;
+    } else if (totalPapers < totalRevision * 0.25 && totalRevision >= 4) {
+      diagnosticEn = `Solid revision base (${totalRevision}h), but timed papers (${totalPapers}h) are light — schedule a full paper this week.`;
+      diagnosticSi = `හොඳ ස්වයං පුනරීක්ෂණයක් (${totalRevision}h), නමුත් කාලගණන ප්‍රශ්න පත්‍ර (${totalPapers}h) අඩුයි — සම්පූර්ණ පත්‍රයක් එක් කරන්න.`;
+    }
+
+    return {
+      totalClass,
+      totalPapers,
+      totalRevision,
+      classRows: rows(inClassBySubj),
+      paperRows: rows(papersBySubj),
+      revisionRows: rows(revisionBySubj),
+      diagnosticEn,
+      diagnosticSi,
+    };
+  }, [ctx.db.days, ctx.plan, ctx.selectedDate, auditRange, auditSubj, isSi]);
+
   const analytics = useMemo(
     () => computeBehavioralAnalytics(ctx.db, ctx.plan),
     [ctx.db, ctx.plan]
@@ -100,7 +207,114 @@ const InsightsLabPanel: React.FC<{ ctx: ToolPluginContext }> = ({ ctx }) => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      {/* Editorial 3-Column Time Audit: Where Your Hours Go */}
+      <section className="glass-panel panel-card space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/70 pb-4 dark:border-white/10">
+          <div>
+            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {isSi ? 'කාල විගණනය' : 'Editorial Time Audit'}
+            </div>
+            <h2 className="font-serif text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+              {isSi ? 'ඔබේ පැය ගණන වැය වන ආකාරය' : 'Where Your Hours Go'}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex rounded-lg bg-slate-900/[0.06] p-0.5 dark:bg-white/[0.06]">
+              {(['7d', '30d'] as AuditRange[]).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setAuditRange(r)}
+                  className={`rounded-md px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
+                    auditRange === r
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex flex-wrap rounded-lg bg-slate-900/[0.06] p-0.5 dark:bg-white/[0.06]">
+              {(
+                [
+                  ['all', isSi ? 'සියල්ල' : 'All'],
+                  ['maths', isSi ? 'ගණිතය' : 'Maths'],
+                  ['physics', isSi ? 'භෞතික' : 'Physics'],
+                  ['chemistry', isSi ? 'රසායන' : 'Chem'],
+                ] as Array<[AuditSubjectFilter, string]>
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setAuditSubj(val)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    auditSubj === val
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+          {(
+            [
+              {
+                key: 'class',
+                title: isSi ? 'පන්ති කාලය' : 'In Class',
+                total: hoursAudit.totalClass,
+                rows: hoursAudit.classRows,
+              },
+              {
+                key: 'papers',
+                title: isSi ? 'ප්‍රශ්න පත්‍ර හා පුහුණු' : 'Papers & Practice',
+                total: hoursAudit.totalPapers,
+                rows: hoursAudit.paperRows,
+              },
+              {
+                key: 'revision',
+                title: isSi ? 'ස්වයං පුනරීක්ෂණය' : 'Own Revision',
+                total: hoursAudit.totalRevision,
+                rows: hoursAudit.revisionRows,
+              },
+            ] as const
+          ).map((col) => (
+            <div key={col.key} className="space-y-3">
+              <div className="flex items-baseline justify-between border-b border-slate-200/70 pb-2 dark:border-white/10">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  {col.title}
+                </span>
+                <span className="font-serif text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {col.total.toFixed(1)}h
+                </span>
+              </div>
+              <div className="divide-y divide-slate-200/60 dark:divide-white/10">
+                {col.rows.map((r) => (
+                  <div key={r.key} className="flex items-center justify-between py-2 text-xs">
+                    <span className="text-slate-700 dark:text-slate-300">{r.label}</span>
+                    <span className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {r.hours.toFixed(1)}h
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <p className="border-t border-slate-200/70 pt-3 text-xs text-slate-600 dark:border-white/10 dark:text-slate-300">
+          {isSi ? hoursAudit.diagnosticSi : hoursAudit.diagnosticEn}
+        </p>
+      </section>
+
       {/* Transparent Mark Projection & Coach Readiness */}
       <section className="glass-panel panel-card space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -5,6 +5,7 @@
   :root {
     --font-sans: "Noto Sans Sinhala", "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --font-display: "Outfit", "Noto Sans Sinhala", sans-serif;
+    --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     --bg-canvas: #060913;
     --glass-surface: rgba(14, 19, 32, 0.78);
@@ -92,6 +93,11 @@
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-serif {
+    font-family: var(--font-serif);
     text-wrap: balance;
   }
 

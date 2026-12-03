@@ -17,7 +17,7 @@ import {
   getAllActiveSubjects,
   getCanonicalSubjectOptions,
 } from '../lib/examPrep.ts';
-import { getSubjectDisplayName } from '../lib/studyEngine.ts';
+import { computeWeightPlateauDiagnostic, getSubjectDisplayName } from '../lib/studyEngine.ts';
 import { calcUnitStats, computeStats, getBlockEffectiveSec, isPaperBlock } from '../lib/xp.ts';
 import { getRankLabelI18n, getSubjectLabelI18n, type Language } from '../lib/i18n.ts';
 import { useI18n } from '../hooks/useI18n.ts';
@@ -38,6 +38,7 @@ interface ProgressViewProps {
   onDeletePaperClassEntry: (classId: string, entryId: string) => void;
   onUpdateTermTest: (term: 1 | 2 | 3 | 4 | 5 | 6, patch: Partial<TermTestRecord>) => void;
   onUpdatePaperYears?: (startYear: number, endYear: number) => void;
+  onAddWeightLog?: (date: string, kg: number) => void;
   onImportError?: (message: string) => void;
 }
 
@@ -70,6 +71,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   onDeletePaperClassEntry,
   onUpdateTermTest,
   onUpdatePaperYears,
+  onAddWeightLog,
   onImportError,
 }) => {
   const { lang, t } = useI18n();
@@ -108,6 +110,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const [newTermSubjName, setNewTermSubjName] = useState('');
   const [newTermSubjGot, setNewTermSubjGot] = useState(70);
   const [newTermSubjTotal, setNewTermSubjTotal] = useState(100);
+
+  const weightDiag = useMemo(() => computeWeightPlateauDiagnostic(db, today), [db, today]);
+  const [weightDateInput, setWeightDateInput] = useState(today);
+  const [weightInput, setWeightInput] = useState<string>(() =>
+    weightDiag.latestWeightKg !== null ? String(weightDiag.latestWeightKg) : '68'
+  );
 
   // Build 14-day window ending today
   const chartDays = Array.from({ length: 14 }, (_, idx) => {
@@ -1278,9 +1286,117 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       </MagicCard>
 
+      {/* Weekly Sunday Weight Check */}
+      <MagicCard className="rounded-2xl border border-slate-200/70 p-5 dark:border-white/10">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-serif text-base font-semibold text-slate-900 dark:text-slate-100">
+              {lang === 'si' ? 'සතිපතා ඉරිදා බර පරීක්ෂාව' : 'Weekly Sunday Weight Check'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {lang === 'si'
+                ? 'සෑම ඉරිදාවකම උදෑසන බර සටහන් කර දින 14 ප්‍රගතිය මැන බලන්න.'
+                : 'Log a quick Sunday weigh-in to track lean trend vs. 14-day plateaus.'}
+            </p>
+          </div>
+          {weightDiag.latestWeightKg !== null && (
+            <div className="rounded-xl border border-slate-200/70 bg-white/60 px-3 py-1.5 text-right dark:border-white/10 dark:bg-white/[0.04]">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {lang === 'si' ? 'නවතම බර' : 'Latest'}
+              </div>
+              <div className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {weightDiag.latestWeightKg} kg
+                {weightDiag.weightDelta14dKg !== null && (
+                  <span
+                    className={`ml-1.5 text-[11px] font-semibold ${
+                      weightDiag.plateauFlagged
+                        ? 'text-amber-600 dark:text-amber-300'
+                        : 'text-emerald-600 dark:text-emerald-300'
+                    }`}
+                  >
+                    ({weightDiag.weightDelta14dKg > 0 ? '+' : ''}
+                    {weightDiag.weightDelta14dKg} kg / 14d)
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div
+          className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+            weightDiag.plateauFlagged
+              ? 'border-amber-300/70 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200'
+              : weightDiag.needsSundayCheck
+                ? 'border-sky-300/70 bg-sky-50/70 text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-200'
+                : 'border-slate-200/70 bg-slate-50/70 text-slate-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300'
+          }`}
+        >
+          {lang === 'si' ? weightDiag.noteSi : weightDiag.noteEn}
+        </div>
+
+        <form
+          className="mt-3 flex flex-wrap items-end gap-2.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const parsed = Number(weightInput);
+            if (!Number.isFinite(parsed) || parsed < 25 || parsed > 250) return;
+            onAddWeightLog?.(weightDateInput || today, parsed);
+          }}
+        >
+          <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+            <span>{t('common.date')}</span>
+            <input
+              type="date"
+              value={weightDateInput}
+              onChange={(e) => setWeightDateInput(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+            <span>{lang === 'si' ? 'බර (kg)' : 'Weight (kg)'}</span>
+            <input
+              type="number"
+              min={25}
+              max={250}
+              step={0.1}
+              value={weightInput}
+              onChange={(e) => setWeightInput(e.target.value)}
+              className="w-24 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-slate-900 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={!onAddWeightLog}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {lang === 'si' ? 'බර සටහන් කරන්න' : 'Log Weigh-In'}
+          </button>
+        </form>
+
+        {weightDiag.mergedLogs.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {weightDiag.mergedLogs.slice(-8).reverse().map((row) => (
+              <div
+                key={row.date}
+                className="rounded-lg border border-slate-200/70 bg-white/60 px-2.5 py-1 text-[11px] dark:border-white/10 dark:bg-white/[0.03]"
+              >
+                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {row.date.slice(5)}
+                </span>
+                <span className="ml-1.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {row.kg}kg
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </MagicCard>
+
       {/* Daily History Ledger */}
-      <MagicCard className="rounded-2xl p-5">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+      <MagicCard className="rounded-2xl border border-slate-200/70 p-5 dark:border-white/10">
+        <h3 className="font-serif text-base font-semibold text-slate-900 dark:text-slate-100">
           {t('progress.dailyPaperLog')} ({historyDates.length} {t('common.days')})
         </h3>
         <div className="mt-4 overflow-x-auto">

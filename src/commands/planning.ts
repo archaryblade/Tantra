@@ -6,6 +6,7 @@ import type {
   FsrsCard,
   IntensityMode,
   MistakeEntry,
+  MistakeRootCause,
   PaperAttemptRecord,
   PlanConfig,
   PlannerAction,
@@ -20,7 +21,7 @@ import {
   type ExamPrepRequest,
 } from '../lib/examPrep.ts';
 import { clamp } from '../lib/math.ts';
-import { ensureDayRecord, resetTimelineFromDate } from '../lib/migrate.ts';
+import { buildDayTemplate, ensureDayRecord, resetTimelineFromDate } from '../lib/migrate.ts';
 import { applyPlannerActions } from '../lib/nlp.ts';
 import {
   adjustScheduleForHardcoreHours,
@@ -208,6 +209,7 @@ export interface PaperCompletionArgs {
   unitId?: string;
   mistakeReason?: string;
   fixRule?: string;
+  rootCause?: MistakeRootCause;
 }
 
 export interface FsrsCompletionCardArgs {
@@ -515,7 +517,8 @@ export function performBlockAction(
           draft.units[unitId] = calcUnitStats(draft, unitId).mastered;
         }
         const reasonText = pc.mistakeReason?.trim() || '';
-        if (got / total < 0.95 && reasonText) {
+        const rootCause = pc.rootCause;
+        if (got / total < 0.95 && (reasonText || rootCause)) {
           const fixText = pc.fixRule?.trim() || '';
           const entry: MistakeEntry = {
             id: `mk_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
@@ -525,8 +528,9 @@ export function performBlockAction(
             prompt: b.title.slice(0, 300),
             userAns: `${got}/${total}`,
             expectedAns: `>=95%`,
-            errorType: 'concept_gap',
-            reason: reasonText.slice(0, 240),
+            errorType: rootCause || 'concept_gap',
+            ...(rootCause ? { rootCause } : {}),
+            reason: (reasonText || (rootCause ? rootCause.replace(/_/g, ' ') : '')).slice(0, 240),
             ...(fixText ? { fixRule: fixText.slice(0, 240) } : {}),
             resolved: false,
             createdAt: nowMs(),
@@ -538,7 +542,8 @@ export function performBlockAction(
           got,
           total,
           speedRatio,
-          mistakeLogged: Boolean(reasonText),
+          mistakeLogged: Boolean(reasonText || rootCause),
+          ...(rootCause ? { rootCause } : {}),
         };
       }
     }
@@ -598,7 +603,7 @@ export function performBlockAction(
         };
       }
     }
-    const xpEarned = Math.round(getBlockXpDelta(b) * currentLevelMods.xpGainMult);
+    const xpEarned = Math.round(getBlockXpDelta(b, draft, plan) * currentLevelMods.xpGainMult);
     if (targetIsToday && !isImmutableClass(b) && b.cat !== 'hobby') {
       const brkLen = getEffectiveBreakMin(day, draft, plan) + (b.loggedMin >= 60 ? 5 : 0);
       const brkStartMs = nowMs();
@@ -870,7 +875,52 @@ export function setFocus(
   if (args.date === getTodayKey()) {
     draft.focus = args.focus;
   }
+  const track = d.track;
+  const curList = d[track] || [];
+  if (
+    args.focus !== 'deep_focus' &&
+    curList.some((b) => b.id.includes('_df_') && !b.custom && (b.elapsedSec || 0) === 0 && b.status !== 'completed')
+  ) {
+    const kept = curList.filter(
+      (b) =>
+        b.status === 'completed' ||
+        b.status === 'running' ||
+        b.status === 'paused' ||
+        b.status === 'missed' ||
+        Boolean(b.custom) ||
+        Boolean(b.pin) ||
+        isImmutableClass(b)
+    );
+    const fresh = buildDayTemplate(args.date, track, plan, draft).filter(
+      (b) => !isImmutableClass(b) && !b.pin
+    );
+    d[track] = [...kept, ...fresh];
+  }
   packDaySchedule(args.date, draft, plan, { pullFromNow: args.date === getTodayKey() });
+}
+
+export function setBlockDuration(
+  draft: WorklogDB,
+  plan: PlanConfig,
+  args: { date: string; blockId: string; durMin: number }
+): { ok: boolean; durMin: number } {
+  const d = ensureDayRecord(draft, args.date, plan);
+  const list = d[d.track] || [];
+  const blk = list.find((x) => x.id === args.blockId);
+  if (!blk || isImmutableClass(blk) || blk.status === 'completed' || blk.status === 'missed') {
+    return { ok: false, durMin: 0 };
+  }
+  const durMin = clamp(Math.round(args.durMin / 5) * 5, 30, 480);
+  blk.ideal = durMin;
+  blk.baseIdeal = durMin;
+  blk.end = blk.start + durMin;
+  blk.fixed = true;
+  if (blk.status === 'unscheduled') {
+    blk.status = (blk.elapsedSec || 0) > 0 ? 'paused' : 'pending';
+    delete blk.reason;
+  }
+  packDaySchedule(args.date, draft, plan, { pullFromNow: args.date === getTodayKey() });
+  return { ok: true, durMin };
 }
 
 export function setBreakLen(
@@ -1150,7 +1200,7 @@ export function updateCoachGoals(
     bp.runwayWeights = normalizeRunwayWeights({ ...(bp.runwayWeights || {}), ...args.runwayWeights });
   }
   if (args.minSleepHours !== undefined && Number.isFinite(Number(args.minSleepHours))) {
-    const hrs = clamp(Math.round(Number(args.minSleepHours) * 2) / 2, 5, 11);
+    const hrs = clamp(Math.round(Number(args.minSleepHours) * 2) / 2, 4, 11);
     bp.minSleepHours = hrs;
     draft.minSleepHours = hrs;
   }

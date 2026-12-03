@@ -13,6 +13,17 @@ export function toggleLessonCheck(draft: WorklogDB, args: { unitId: string; leve
   draft.lessonChecks[key] = !draft.lessonChecks[key];
 }
 
+export function toggleEssayUnit(draft: WorklogDB, args: { unitId: string }): void {
+  const cur = Array.isArray(draft.selectedEssayUnitIds) ? [...draft.selectedEssayUnitIds] : [];
+  const idx = cur.indexOf(args.unitId);
+  if (idx >= 0) {
+    cur.splice(idx, 1);
+  } else {
+    cur.push(args.unitId);
+  }
+  draft.selectedEssayUnitIds = cur;
+}
+
 export function syncPaperSectionToUnit(
   draft: WorklogDB,
   args: {

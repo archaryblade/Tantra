@@ -120,7 +120,51 @@ export function getBlockCompletionRatio(b: ScheduleBlock): number {
   return Math.min(1, getBlockEffectiveSec(b) / Math.max(60, idealMin * 60));
 }
 
-export function getBlockXpDelta(b: ScheduleBlock): number {
+export function getUnitExamRoiMultiplier(
+  unitId: string | null | undefined,
+  db?: WorklogDB,
+  plan?: PlanConfig
+): number {
+  if (!unitId || !plan) return 1;
+  const u = plan.units.find((x) => x.id === unitId);
+  if (!u) return 1;
+  const marks =
+    typeof u.paperWeightMarks === 'number' && Number.isFinite(u.paperWeightMarks) && u.paperWeightMarks > 0
+      ? u.paperWeightMarks
+      : Math.max(2, Math.round((Number(u.periods) || 20) * 0.2));
+  let mult = clamp(0.8 + (marks / 25) * 0.5, 0.8, 1.5);
+
+  if (db) {
+    const st = calcUnitStats(db, unitId);
+    const pcts = [st.mcqPct, st.strPct, st.essPct].filter((v): v is number => v !== null);
+    const avgPct = pcts.length > 0 ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null;
+    const unresolvedMistakes = (db.mistakeNotebook || []).filter(
+      (m) => !m.resolved && m.unitId === unitId
+    ).length;
+    const isWeak20 = (avgPct !== null && avgPct < 60) || unresolvedMistakes > 0;
+    const isSelectedEssay = Boolean(db.selectedEssayUnitIds?.includes(unitId));
+    const hasDueFsrs = (db.fsrsCards || []).some(
+      (c) =>
+        c.dueAt <= clockNowMs() &&
+        (c.subject === u.subject ||
+          c.tags?.includes(unitId) ||
+          c.front.toLowerCase().includes(u.title.toLowerCase()))
+    );
+
+    if (st.mastered && !hasDueFsrs) {
+      mult = 0.75;
+    } else if (isWeak20 || isSelectedEssay) {
+      mult = Math.min(1.5, mult + 0.2);
+    }
+  }
+  return Number(mult.toFixed(2));
+}
+
+export function getBlockXpDelta(
+  b: ScheduleBlock,
+  db?: WorklogDB,
+  plan?: PlanConfig
+): number {
   if (b.cat === 'adaptive_buffer' || b.cat === 'free_time') return 0;
   const idealMin =
     b.ideal ||
@@ -139,9 +183,14 @@ export function getBlockXpDelta(b: ScheduleBlock): number {
     return 0;
   }
 
+  const roiMult =
+    db && plan && b.unit && b.cat !== 'vtaper'
+      ? getUnitExamRoiMultiplier(b.unit, db, plan)
+      : 1;
+
   if (b.status === 'completed') {
     if (actualSec < 60) return 0;
-    const rawXp = Math.round((actualSec / 60) * 10 + 180 * ratio);
+    const rawXp = Math.round(((actualSec / 60) * 10 + 180 * ratio) * roiMult);
     if (b.paperGate?.skipped) {
       return Math.max(0, Math.round(rawXp * 0.5));
     }
@@ -160,7 +209,7 @@ export function getBlockXpDelta(b: ScheduleBlock): number {
   }
   if (b.status === 'running' || b.status === 'paused') {
     const cappedSec = Math.min(actualSec, idealMin * 120);
-    return Math.round((cappedSec / 60) * 10);
+    return Math.round((cappedSec / 60) * 10 * roiMult);
   }
   return 0;
 }
@@ -414,7 +463,7 @@ export function computeStats(db: WorklogDB, plan: PlanConfig): ProgressStats {
       const mult = isPap ? 1.5 : 1.05;
 
       if (!isHobby) totalSec += sec;
-      const delta = getBlockXpDelta(j);
+      const delta = getBlockXpDelta(j, db, plan);
       if (delta >= 0) dayPosXp += delta;
       else dayNegXp += Math.abs(delta);
       if (j.status === 'missed' && j.needsTrade && j.cat !== 'adaptive_buffer' && !isHobby) lockedCount++;
@@ -504,9 +553,22 @@ export function computeStats(db: WorklogDB, plan: PlanConfig): ProgressStats {
   const rawXpPenalty = Number(db.xpPenalty) || 0;
   const recoveryOffset = Math.max(0, Math.round(Number(db.recoveryQuests?.xpOffset) || 0));
   const xpPenalty = Math.max(0, rawXpPenalty - recoveryOffset);
+  const unitById = new Map(plan.units.map((u) => [u.id, u]));
+  const unitWeightScale = (uid: string): number => {
+    const u = unitById.get(uid);
+    if (!u || typeof u.paperWeightMarks !== 'number' || u.paperWeightMarks <= 0) return 1;
+    return Math.min(1.5, Math.max(0.8, 0.8 + (u.paperWeightMarks / 25) * 0.5));
+  };
+  const masteredBonusXp = Object.entries(db.units || {})
+    .filter(([, done]) => Boolean(done))
+    .reduce((sum, [uid]) => sum + Math.round(500 * unitWeightScale(uid)), 0);
+  const theoryBonusXp = Object.entries(db.theoryUnits || {})
+    .filter(([, done]) => Boolean(done))
+    .reduce((sum, [uid]) => sum + Math.round(180 * unitWeightScale(uid)), 0);
+
   const netFromBonuses =
-    masteredCount * 500 +
-    theoryCount * 180 +
+    masteredBonusXp +
+    theoryBonusXp +
     Math.round(
       eqPapers * 450 +
         qDone * 4 +

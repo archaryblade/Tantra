@@ -454,9 +454,10 @@ export const SettingsWorkspaceSection: React.FC<SettingsWorkspaceSectionProps> =
           <div className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
             {isSi ? 'පෙරනිමි අවධාන මාදිලිය' : 'Global Focus Mode Default'}
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
             {(
               [
+                ['deep_focus', t('planner.focusDeepFocus')],
                 ['balanced', t('planner.focusBalanced')],
                 ['theory', t('planner.focusTheory')],
                 ['paper', t('planner.focusPaper')],

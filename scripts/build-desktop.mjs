@@ -1,13 +1,26 @@
 #!/usr/bin/env node
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { build as esbuildBuild } from 'esbuild';
 
+const require = createRequire(import.meta.url);
 const ROOT = process.cwd();
 const OUT_BASE = path.join(ROOT, 'dist-electron');
 const RUNTIME_DIR = path.join(OUT_BASE, 'app-runtime');
 const ICON_SIZES = [16, 32, 48, 64, 128, 256, 512];
+
+function resolveElectronBinary() {
+  const electronPath = require('electron');
+  if (typeof electronPath !== 'string' || !fs.existsSync(electronPath)) {
+    throw new Error(`Electron binary not found at resolved path: ${String(electronPath)}`);
+  }
+  return electronPath;
+}
 
 function runNodeTool(relScriptPath, args) {
   const fullScript = path.join(ROOT, relScriptPath);
@@ -18,6 +31,146 @@ function runNodeTool(relScriptPath, args) {
     cwd: ROOT,
     stdio: 'inherit',
   });
+}
+
+function getEphemeralPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
+      srv.close(() => {
+        if (!port) reject(new Error('Failed to allocate ephemeral port for smoke test'));
+        else resolve(port);
+      });
+    });
+  });
+}
+
+async function smokeTestBytenodeServer(electronBinary, runtimeDir) {
+  const serverEntry = path.join(runtimeDir, 'server.cjs');
+  const serverJsc = path.join(runtimeDir, 'server.jsc');
+  const serverBundle = path.join(runtimeDir, 'server.bundle.cjs');
+
+  if (fs.existsSync(serverBundle)) {
+    throw new Error(`Plaintext server bundle should have been removed: ${serverBundle}`);
+  }
+  if (!fs.existsSync(serverJsc) || !fs.existsSync(serverEntry)) {
+    throw new Error(`Missing compiled bytecode server artifacts in ${runtimeDir}`);
+  }
+
+  const smokePort = await getEphemeralPort();
+  const smokeDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tantra-bytenode-smoke-'));
+  const child = spawn(
+    electronBinary,
+    [serverEntry, '--port', String(smokePort), '--host', '127.0.0.1'],
+    {
+      cwd: runtimeDir,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        NODE_ENV: 'production',
+        TANTRA_APP_DIR: runtimeDir,
+        TANTRA_DATA_DIR: smokeDataDir,
+        TANTRA_PORT: String(smokePort),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk) => {
+    stdout += String(chunk);
+  });
+  child.stderr?.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+
+  const stopChild = () =>
+    new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve();
+        return;
+      }
+      const killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        resolve();
+      }, 1500);
+      child.once('exit', () => {
+        clearTimeout(killTimer);
+        resolve();
+      });
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        clearTimeout(killTimer);
+        resolve();
+      }
+    });
+
+  try {
+    const deadline = Date.now() + 15000;
+    await new Promise((resolve, reject) => {
+      const checkFailure = () => {
+        const combined = `${stdout}\n${stderr}`;
+        if (/ERR_INVALID_ARG_TYPE|Invalid or incompatible cached data|cachedDataRejected/i.test(combined)) {
+          reject(new Error(`Bytenode bytecode load failure:\n${combined}`));
+          return true;
+        }
+        if (child.exitCode !== null || child.signalCode !== null) {
+          reject(
+            new Error(
+              `Smoke server exited prematurely (code=${child.exitCode}, signal=${child.signalCode}):\n${combined}`
+            )
+          );
+          return true;
+        }
+        return false;
+      };
+
+      const poll = () => {
+        if (checkFailure()) return;
+        const req = http.get(`http://127.0.0.1:${smokePort}/api/bootstrap`, (res) => {
+          res.resume();
+          if (res.statusCode && res.statusCode < 500) {
+            resolve();
+            return;
+          }
+          scheduleNext();
+        });
+        req.on('error', scheduleNext);
+        req.setTimeout(500, () => {
+          req.destroy();
+          scheduleNext();
+        });
+      };
+
+      const scheduleNext = () => {
+        if (checkFailure()) return;
+        if (Date.now() >= deadline) {
+          reject(
+            new Error(
+              `Timed out waiting for bytenode server smoke check on port ${smokePort}.\nstdout: ${stdout}\nstderr: ${stderr}`
+            )
+          );
+          return;
+        }
+        setTimeout(poll, 120);
+      };
+
+      poll();
+    });
+  } finally {
+    await stopChild();
+    fs.rmSync(smokeDataDir, { recursive: true, force: true });
+  }
 }
 
 function writePngWrappedIco(pngPath, icoPath) {
@@ -100,16 +253,23 @@ function ensureDesktopIcons() {
   }
 }
 
-console.log('[1/4] Building frontend bundle with Vite...');
+const electronBinary = resolveElectronBinary();
+
+console.log('[1/5] Building frontend bundle with Vite...');
 runNodeTool(path.join('node_modules', 'vite', 'bin', 'vite.js'), ['build']);
 
-console.log('[2/4] Preparing desktop icons & Electron app-runtime...');
+console.log('[2/5] Preparing desktop icons & Electron app-runtime...');
 ensureDesktopIcons();
 fs.rmSync(RUNTIME_DIR, { recursive: true, force: true });
 fs.mkdirSync(path.join(RUNTIME_DIR, 'public', 'assets', 'aistudio'), { recursive: true });
 fs.mkdirSync(path.join(RUNTIME_DIR, 'public', 'mediapipe-wasm'), { recursive: true });
 
-console.log('[3/4] Bundling & minifying server.ts into dist-electron/app-runtime/server.cjs...');
+console.log('[3/5] Bundling server.ts and compiling V8 bytecode (server.jsc) via Electron...');
+const serverBundlePath = path.join(RUNTIME_DIR, 'server.bundle.cjs');
+const serverJscPath = path.join(RUNTIME_DIR, 'server.jsc');
+const serverLoaderPath = path.join(RUNTIME_DIR, 'server.cjs');
+const compileHelperPath = path.join(OUT_BASE, 'bytenode-compile.cjs');
+
 await esbuildBuild({
   entryPoints: [path.join(ROOT, 'server.ts')],
   bundle: true,
@@ -118,12 +278,63 @@ await esbuildBuild({
   format: 'cjs',
   minify: true,
   keepNames: true,
-  outfile: path.join(RUNTIME_DIR, 'server.cjs'),
+  outfile: serverBundlePath,
   external: ['vite'],
   logLevel: 'info',
 });
 
-console.log('[4/4] Copying minimal dist, icons, and MediaPipe WASM...');
+fs.writeFileSync(
+  compileHelperPath,
+  [
+    "'use strict';",
+    "const path = require('node:path');",
+    "const bytenode = require('bytenode');",
+    'const [inputFile, outputFile] = process.argv.slice(2);',
+    'Promise.resolve(',
+    '  bytenode.compileFile({',
+    '    filename: path.resolve(inputFile),',
+    '    output: path.resolve(outputFile),',
+    '    compileAsModule: true,',
+    '  })',
+    ').catch((err) => {',
+    '  console.error(err);',
+    '  process.exit(1);',
+    '});',
+  ].join('\n')
+);
+
+try {
+  execFileSync(electronBinary, [compileHelperPath, serverBundlePath, serverJscPath], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+    },
+    stdio: 'inherit',
+  });
+} finally {
+  fs.rmSync(compileHelperPath, { force: true });
+  fs.rmSync(serverBundlePath, { force: true });
+}
+
+await esbuildBuild({
+  stdin: {
+    contents: "require('bytenode');\nrequire('./server.jsc');\n",
+    resolveDir: ROOT,
+    sourcefile: 'server-loader.cjs',
+    loader: 'js',
+  },
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  format: 'cjs',
+  minify: true,
+  outfile: serverLoaderPath,
+  external: ['./server.jsc', 'electron'],
+  logLevel: 'info',
+});
+
+console.log('[4/5] Copying minimal dist, icons, and MediaPipe WASM...');
 const runtimeDistDir = path.join(RUNTIME_DIR, 'dist');
 fs.cpSync(path.join(ROOT, 'dist'), runtimeDistDir, { recursive: true });
 
@@ -163,4 +374,7 @@ if (fs.existsSync(wasmNodeSrc)) {
   fs.cpSync(wasmSrc, wasmDst, { recursive: true });
 }
 
-console.log(`Prepared Electron app-runtime at ${RUNTIME_DIR}`);
+console.log('[5/5] Verifying server.cjs + server.jsc under Electron V8 runtime...');
+await smokeTestBytenodeServer(electronBinary, RUNTIME_DIR);
+
+console.log(`Prepared and verified Electron app-runtime at ${RUNTIME_DIR}`);

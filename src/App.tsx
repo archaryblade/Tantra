@@ -2316,6 +2316,11 @@ export default function App() {
             onSetSleepCutoff={(min) =>
               mutateDb((draft, p) => planning.setSleepCutoff(draft, p, { date: selectedDate, min }))
             }
+            onSetBlockDuration={(blockId, durMin) =>
+              mutateDb((draft, p) =>
+                planning.setBlockDuration(draft, p, { date: selectedDate, blockId, durMin })
+              )
+            }
             onUpdateCoachGoals={(args: {
               targetExamDate?: string;
               subjectTargetMarks?: Record<string, number>;
@@ -2432,6 +2437,9 @@ export default function App() {
             onToggleLessonCheck={(unitId, level) =>
               mutateDb((draft) => curriculum.toggleLessonCheck(draft, { unitId, level }))
             }
+            onToggleEssayUnit={(unitId) =>
+              mutateDb((draft) => curriculum.toggleEssayUnit(draft, { unitId }))
+            }
             onOpenMarksModal={(u) => setMarksUnit(u)}
             onUpdatePaperYears={handleUpdatePaperYears}
             onOpenSetupModal={() => setShowAcademicSetup(true)}
@@ -2481,6 +2489,14 @@ export default function App() {
               mutateDb((draft, p) => progress.updateTermTest(draft, { term, patch }, p))
             }
             onUpdatePaperYears={handleUpdatePaperYears}
+            onAddWeightLog={(date, kg) => {
+              mutateDb((draft) => progress.addWeightLog(draft, { date, kg }));
+              showToast(
+                lang === 'si'
+                  ? `බර (${kg}kg) සුරකින ලදී.`
+                  : `Logged weight (${kg}kg) for ${date}.`
+              );
+            }}
           />
         )}
 

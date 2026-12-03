@@ -350,7 +350,7 @@ export function applyPlannerActions(
       }
 
       case 'focus': {
-        const f: FocusMode = a.focus || 'balanced';
+        const f: FocusMode = a.focus || 'deep_focus';
         day.focus = db.focus = f;
         packDaySchedule(dayKey, db, plan, { pullFromNow: isToday });
         summary.push(isSi ? 'අවධානය යාවත්කාලීන කරන ලදී.' : `Updated focus to ${f}.`);

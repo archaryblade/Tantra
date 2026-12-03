@@ -565,11 +565,86 @@ export function computeAdaptiveInsights(
     }
   }
 
+  // Deep Focus adaptive sustainable span tracking (420m -> 240m -> 120m -> 60m on fallbacks)
+  let deepFocusTargetMin = 420;
+  let deepFocusSamples = 0;
+  const sortedDayKeys = Object.keys(db.days || {}).sort();
+  for (const dk of sortedDayKeys) {
+    const dayRec = db.days[dk];
+    const dayBlocks: ScheduleBlock[] = dayRec?.[dayRec.track || 'home'] || [];
+    for (const b of dayBlocks) {
+      if (
+        b.cat === 'adaptive_buffer' ||
+        b.cat === 'free_time' ||
+        b.cat === 'class_session' ||
+        b.cat === 'vtaper' ||
+        b.cat === 'hobby' ||
+        b.cat === 'walk'
+      ) {
+        continue;
+      }
+      const ideal = b.baseIdeal || b.ideal || Math.max(15, b.end - b.start);
+      const isDeepBlock =
+        ideal >= 90 || b.id.includes('_df_') || dayRec?.focus === 'deep_focus';
+      if (!isDeepBlock) continue;
+      const effMin = getBlockEffectiveSec(b) / 60;
+      if (b.status === 'missed') {
+        deepFocusSamples++;
+        const stepped =
+          deepFocusTargetMin >= 360
+            ? 240
+            : deepFocusTargetMin >= 180
+              ? 120
+              : 60;
+        deepFocusTargetMin = Math.max(60, Math.min(stepped, Math.round((ideal * 0.6) / 15) * 15 || stepped));
+      } else if (b.status === 'paused' && ideal >= 120 && effMin >= 5 && effMin < ideal * 0.72) {
+        deepFocusSamples++;
+        const sustainable = clamp(Math.round((effMin * 1.15) / 15) * 15, 60, 420);
+        const stepped =
+          deepFocusTargetMin >= 360
+            ? 240
+            : deepFocusTargetMin >= 180
+              ? 120
+              : 60;
+        deepFocusTargetMin = Math.max(60, Math.min(deepFocusTargetMin, Math.max(stepped, sustainable)));
+      } else if (b.status === 'completed') {
+        deepFocusSamples++;
+        if (effMin >= ideal * 0.85) {
+          deepFocusTargetMin = clamp(
+            Math.max(deepFocusTargetMin, Math.round((deepFocusTargetMin + 60) / 15) * 15),
+            60,
+            420
+          );
+        } else if (effMin >= 5 && effMin < ideal * 0.72) {
+          const sustainable = clamp(Math.round((effMin * 1.1) / 15) * 15, 60, 420);
+          deepFocusTargetMin = Math.min(deepFocusTargetMin, sustainable);
+        }
+      }
+    }
+  }
+
+  let deepFocusAdaptiveNoteEn: string | undefined;
+  let deepFocusAdaptiveNoteSi: string | undefined;
+  if (deepFocusSamples > 0 && deepFocusTargetMin < 420) {
+    const hrsLbl = `${Number((deepFocusTargetMin / 60).toFixed(1))}h`;
+    deepFocusAdaptiveNoteEn = `Deep Focus span auto-tuned to ${hrsLbl} from recent session pace (editable).`;
+    deepFocusAdaptiveNoteSi = `මෑත සැසි වේගය අනුව ගැඹුරු අවධාන කාලය පැය ${Number((deepFocusTargetMin / 60).toFixed(1))} ලෙස සකස් විය (වෙනස් කළ හැක).`;
+  }
+
   const sleepConsistency = computeSleepConsistency(db);
   const runway = plan ? computeRunwayPlanForDb(db, plan) : undefined;
   const topicRanks = plan ? rankTopicsByMarksPerHour(db, plan) : undefined;
   const feasibility = plan ? evaluateCoachFeasibility(db, plan) : undefined;
   const subjectForecasts = plan ? computeSubjectMarkProjections(db, plan) : undefined;
+  const lowBalanceSubjects = topicRanks
+    ? Array.from(
+        new Set(
+          topicRanks
+            .filter((r) => r.subjectFloorBoostApplied)
+            .map((r) => r.subject)
+        )
+      )
+    : undefined;
 
   return {
     sampleSize,
@@ -578,6 +653,10 @@ export function computeAdaptiveInsights(
     categoryMultipliers,
     categoryMissRates,
     focusBoosts,
+    deepFocusTargetMin,
+    ...(deepFocusAdaptiveNoteEn ? { deepFocusAdaptiveNoteEn } : {}),
+    ...(deepFocusAdaptiveNoteSi ? { deepFocusAdaptiveNoteSi } : {}),
+    ...(lowBalanceSubjects && lowBalanceSubjects.length > 0 ? { lowBalanceSubjects } : {}),
     summaryLines,
     ...(runway ? { runway } : {}),
     ...(topicRanks ? { topicRanks } : {}),
@@ -1300,7 +1379,7 @@ export function computeRunwayPlanForDb(
 
 export function getMinSleepMinutes(db: WorklogDB): number {
   const hrs = db.routineBlueprint?.minSleepHours ?? db.minSleepHours ?? 7;
-  return clamp(Math.round(hrs * 60), 300, 660); // 5h to 11h, default 7h (420m)
+  return clamp(Math.round(hrs * 60), 240, 660); // 4h to 11h, default 7h (420m)
 }
 
 export function getNextDayWakeMin(dayKey: string, db: WorklogDB): number {
@@ -1568,9 +1647,27 @@ export function rankTopicsByMarksPerHour(
     const isUntested = currentPct === null;
     const isUntestedOrStale = isUntested || isStale;
 
-    const syllabusWeight = Number(
+    const isModernWorkspace = Boolean(
+      db.routineBlueprint ||
+        db.academicProfile?.setupCompleted ||
+        (db.paperAttempts?.length || 0) > 0 ||
+        (db.mistakeNotebook?.length || 0) > 0 ||
+        (db.sleepLogs && Object.keys(db.sleepLogs).length > 0) ||
+        (db.selectedEssayUnitIds?.length || 0) > 0 ||
+        (db.examCampaigns?.length || 0) > 0
+    );
+
+    const periodsWeight = Number(
       clamp((u.periods || 25) / Math.max(1, avgPeriods), 0.5, 2.2).toFixed(2)
     );
+    const hasMarkWeight =
+      isModernWorkspace &&
+      typeof u.paperWeightMarks === 'number' &&
+      Number.isFinite(u.paperWeightMarks) &&
+      u.paperWeightMarks > 0;
+    const syllabusWeight = hasMarkWeight
+      ? Number(clamp((u.paperWeightMarks || 10) / 10, 0.35, 2.4).toFixed(2))
+      : periodsWeight;
     const baselinePct = currentPct ?? (theoryDone ? 58 : 32);
     const roomToImprove = clamp(100 - baselinePct + Math.min(20, unresolvedMistakeCount * 5 + mistakeCount * 2), 5, 100);
     const allocMin = Math.max(60, u.allocMin || (u.periods || 25) * 25);
@@ -1580,16 +1677,47 @@ export function rankTopicsByMarksPerHour(
         : 0.45
       : 0.85;
     const hoursNeeded = Number(clamp((allocMin / 60) * remainingFrac, 0.75, 24).toFixed(2));
-    const marksPerHour = Number(((syllabusWeight * roomToImprove) / hoursNeeded).toFixed(2));
+    const rawMarkPoints = hasMarkWeight ? (u.paperWeightMarks || 10) * (roomToImprove / 100) : syllabusWeight * roomToImprove;
+    const marksPerHour = Number((rawMarkPoints / hoursNeeded).toFixed(2));
 
     const untestedOrStaleBoost = isUntested ? 8 : isStale ? 5 : 0;
     const fsrsBoost = directDueFsrs > 0 ? Math.min(14, directDueFsrs * 4) : subjectDueFsrs > 0 ? 2 : 0;
     const errorBoost = Math.min(20, unresolvedMistakeCount * 4 + Math.round(errorDensity * 3));
     const highYieldBoost = highYieldOnly && syllabusWeight >= 1 ? 4 : 0;
-    const score = Number((marksPerHour + untestedOrStaleBoost + fsrsBoost + errorBoost + highYieldBoost).toFixed(2));
+    const isSelectedEssay = Boolean(db.selectedEssayUnitIds?.includes(u.id));
+    const roleBoost = !isModernWorkspace
+      ? 0
+      : u.isPractical
+        ? 6
+        : u.examRole === 'compulsory_core'
+          ? 4
+          : u.examRole === 'essay_choice'
+            ? isSelectedEssay
+              ? 5
+              : (db.selectedEssayUnitIds?.length || 0) > 0
+                ? -4
+                : 0
+            : 0;
+    const score = Number(
+      (marksPerHour + untestedOrStaleBoost + fsrsBoost + errorBoost + highYieldBoost + roleBoost).toFixed(2)
+    );
 
     const reasonsEn: string[] = [];
     const reasonsSi: string[] = [];
+    if (hasMarkWeight) {
+      reasonsEn.push(`${u.paperWeightMarks}m exam weight`);
+      reasonsSi.push(`විභාග ලකුණු ${u.paperWeightMarks}`);
+    }
+    if (isModernWorkspace && u.isPractical) {
+      reasonsEn.push('Lab / Practical');
+      reasonsSi.push('ප්‍රායෝගික පරීක්ෂණ');
+    } else if (isModernWorkspace && u.examRole === 'compulsory_core') {
+      reasonsEn.push('Core');
+      reasonsSi.push('අනිවාර්ය');
+    } else if (isModernWorkspace && isSelectedEssay) {
+      reasonsEn.push('Essay Choice');
+      reasonsSi.push('රචනා තේරීම');
+    }
     if (currentPct !== null) {
       reasonsEn.push(`${currentPct}% marks`);
       reasonsSi.push(`ලකුණු ${currentPct}%`);
@@ -1615,13 +1743,13 @@ export function rankTopicsByMarksPerHour(
       reasonsEn.push(`${daysSinceStudied}d stale`);
       reasonsSi.push(`දින ${daysSinceStudied} පැරණි`);
     }
-    if (syllabusWeight >= 1.15) {
-      reasonsEn.push(`${syllabusWeight.toFixed(1)}× weight`);
-      reasonsSi.push(`${syllabusWeight.toFixed(1)}× බර`);
-    }
 
-    const whyEn = `${reasonsEn.join(' · ')} (~${Math.round(marksPerHour)} pts/hr)`;
-    const whySi = `${reasonsSi.join(' · ')} (පැයට ~${Math.round(marksPerHour)} ලකුණු)`;
+    const whyEn = isModernWorkspace
+      ? `${reasonsEn.join(' · ')} (~${marksPerHour.toFixed(1)} marks/hr)`
+      : `${reasonsEn.join(' · ')} (~${Math.round(marksPerHour)} pts/hr)`;
+    const whySi = isModernWorkspace
+      ? `${reasonsSi.join(' · ')} (පැයට ~${marksPerHour.toFixed(1)} ලකුණු)`
+      : `${reasonsSi.join(' · ')} (පැයට ~${Math.round(marksPerHour)} ලකුණු)`;
 
     return {
       unitId: u.id,
@@ -1639,6 +1767,9 @@ export function rankTopicsByMarksPerHour(
       unresolvedMistakeCount,
       errorDensity,
       isWeak20: false,
+      ...(hasMarkWeight ? { paperWeightMarks: u.paperWeightMarks } : {}),
+      ...(u.examRole ? { examRole: u.examRole } : {}),
+      ...(u.isPractical ? { isPractical: true } : {}),
       daysSinceStudied,
       isUntestedOrStale,
       theoryDone,
@@ -1671,6 +1802,61 @@ export function rankTopicsByMarksPerHour(
       item.score = Number((item.score + 12).toFixed(2));
       item.whyEn = `Weak-20% priority · ${item.whyEn}`;
       item.whySi = `දුර්වල 20% ප්‍රමුඛතාව · ${item.whySi}`;
+    }
+  }
+
+  // Safeguard 1: 7-Day Subject-Balance Floor (< 20% of recent 7d hours outside deep_focus override)
+  const todayFocus = db.days?.[today]?.focus || db.focus || 'deep_focus';
+  if ((!opts.subject || opts.subject === 'all') && todayFocus !== 'deep_focus') {
+    const coreActive = (['maths', 'physics', 'chemistry'] as const).filter((s) =>
+      activeSubjects.includes(s)
+    );
+    if (coreActive.length >= 2) {
+      const sec7d: Record<'maths' | 'physics' | 'chemistry', number> = {
+        maths: 0,
+        physics: 0,
+        chemistry: 0,
+      };
+      const windowStart = addDays(today, -6);
+      for (const [dk, dayRec] of Object.entries(db.days || {})) {
+        if (dk < windowStart || dk > today) continue;
+        for (const b of [...(dayRec.class || []), ...(dayRec.home || [])]) {
+          if (b.status !== 'completed') continue;
+          if (
+            b.cat === 'class_session' ||
+            b.cat === 'vtaper' ||
+            b.cat === 'hobby' ||
+            b.cat === 'adaptive_buffer' ||
+            b.cat === 'free_time' ||
+            b.cat === 'walk'
+          ) {
+            continue;
+          }
+          const catSubj = plan.categories[b.cat]?.subj;
+          const unitSubj = b.unit ? plan.units.find((x) => x.id === b.unit)?.subject : undefined;
+          const sKey = unitSubj || (catSubj === 'maths' || catSubj === 'physics' || catSubj === 'chemistry' ? catSubj : undefined);
+          if (sKey) {
+            sec7d[sKey] += getBlockEffectiveSec(b);
+          }
+        }
+      }
+      const total7dSec = coreActive.reduce((acc, s) => acc + sec7d[s], 0);
+      if (total7dSec > 0) {
+        const preSorted = [...ranked].sort(
+          (a, b) => b.score - a.score || b.marksPerHour - a.marksPerHour || a.unitId.localeCompare(b.unitId)
+        );
+        for (const s of coreActive) {
+          if (sec7d[s] / total7dSec < 0.2) {
+            const topForSubj = preSorted.find((r) => r.subject === s);
+            if (topForSubj) {
+              topForSubj.score = Number((topForSubj.score + 30).toFixed(2));
+              topForSubj.subjectFloorBoostApplied = true;
+              topForSubj.whyEn = `7d balance floor (<20%) · ${topForSubj.whyEn}`;
+              topForSubj.whySi = `දින 7 විෂය සමබරතා ආරක්ෂාව (<20%) · ${topForSubj.whySi}`;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -2063,4 +2249,97 @@ export function isTemptationBundleTimerActive(
     }
   }
   return false;
+}
+
+export interface WeightPlateauDiagnostic {
+  latestWeightKg: number | null;
+  weightDelta14dKg: number | null;
+  deficitDays14d: number;
+  plateauFlagged: boolean;
+  isSunday: boolean;
+  needsSundayCheck: boolean;
+  mergedLogs: Array<{ date: string; kg: number }>;
+  noteEn: string;
+  noteSi: string;
+}
+
+export function computeWeightPlateauDiagnostic(
+  db: WorklogDB,
+  referenceDayKey = getTodayKey()
+): WeightPlateauDiagnostic {
+  const byDate = new Map<string, number>();
+  for (const [dk, dayRec] of Object.entries(db.days || {})) {
+    const w = dayRec?.bodyCheckIn?.weightKg ?? dayRec?.fitnessLog?.weightKg;
+    if (typeof w === 'number' && Number.isFinite(w) && w > 0) {
+      byDate.set(dk, Number(w.toFixed(1)));
+    }
+  }
+  for (const wl of db.weightLogs || []) {
+    if (wl && typeof wl.date === 'string' && typeof wl.kg === 'number' && wl.kg > 0) {
+      byDate.set(wl.date, Number(wl.kg.toFixed(1)));
+    }
+  }
+  const mergedLogs = Array.from(byDate.entries())
+    .filter(([d]) => d <= referenceDayKey)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, kg]) => ({ date, kg }));
+
+  const latestWeightKg = mergedLogs.length > 0 ? mergedLogs[mergedLogs.length - 1].kg : null;
+  const latestDate = mergedLogs.length > 0 ? mergedLogs[mergedLogs.length - 1].date : null;
+
+  const windowStart = addDays(referenceDayKey, -14);
+  let deficitDays14d = 0;
+  for (const [dk, dayRec] of Object.entries(db.days || {})) {
+    if (dk < windowStart || dk > referenceDayKey) continue;
+    const hit = dayRec?.bodyCheckIn?.calorieDeficitHit ?? dayRec?.fitnessLog?.calorieDeficitHit;
+    if (hit) deficitDays14d++;
+  }
+
+  let weightDelta14dKg: number | null = null;
+  let plateauFlagged = false;
+  if (mergedLogs.length >= 2) {
+    const baselineBeforeWindow = [...mergedLogs].reverse().find((x) => x.date <= windowStart);
+    const oldestInOrBeforeWindow =
+      baselineBeforeWindow || mergedLogs.find((x) => x.date >= windowStart) || mergedLogs[0];
+    const newest = mergedLogs[mergedLogs.length - 1];
+    if (newest.date !== oldestInOrBeforeWindow.date) {
+      weightDelta14dKg = Number((newest.kg - oldestInOrBeforeWindow.kg).toFixed(1));
+      const spanDays = diffDays(oldestInOrBeforeWindow.date, newest.date);
+      if (deficitDays14d >= 10 && spanDays >= 10 && weightDelta14dKg >= 0) {
+        plateauFlagged = true;
+      }
+    }
+  }
+
+  const isSunday = parseDateKey(referenceDayKey).getDay() === 0;
+  const daysSinceWeight = latestDate ? diffDays(latestDate, referenceDayKey) : 99;
+  const needsSundayCheck = isSunday ? latestDate !== referenceDayKey : daysSinceWeight >= 7;
+
+  const noteEn = plateauFlagged
+    ? `${deficitDays14d} deficit days logged with zero drop (${weightDelta14dKg! >= 0 ? `+${weightDelta14dKg}` : weightDelta14dKg} kg) — verify food tracking accuracy or lower intake by ~150 kcal.`
+    : needsSundayCheck
+      ? 'Sunday weekly weigh-in due — log morning fasted weight (kg) to verify fat-loss trend.'
+      : latestWeightKg !== null
+        ? `Latest logged: ${latestWeightKg} kg${weightDelta14dKg !== null ? ` (${weightDelta14dKg >= 0 ? '+' : ''}${weightDelta14dKg} kg over recent logs)` : ''}.`
+        : 'Log weekly Sunday morning weight (kg) to calibrate calorie deficit.';
+
+  const noteSi = plateauFlagged
+    ? `කැලරි අඩු දින ${deficitDays14d} ක් සමඟ බර අඩු නොවීය (${weightDelta14dKg! >= 0 ? `+${weightDelta14dKg}` : weightDelta14dKg} kg) — ආහාර ගණනය පරීක්ෂා කර ~150 kcal කපා හරින්න.`
+    : needsSundayCheck
+      ? 'ඉරිදා සතිපතා බර පරීක්ෂාව — ප්‍රගතිය තහවුරු කිරීමට උදෑසන බර (kg) සටහන් කරන්න.'
+      : latestWeightKg !== null
+        ? `අවසන් බර: ${latestWeightKg} kg${weightDelta14dKg !== null ? ` (වෙනස ${weightDelta14dKg >= 0 ? '+' : ''}${weightDelta14dKg} kg)` : ''}.`
+        : 'සතිපතා ඉරිදා උදෑසන බර (kg) සටහන් කරන්න.';
+
+  return {
+    latestWeightKg,
+    weightDelta14dKg,
+    deficitDays14d,
+    plateauFlagged,
+    isSunday,
+    needsSundayCheck,
+    mergedLogs,
+    noteEn,
+    noteSi,
+  };
 }

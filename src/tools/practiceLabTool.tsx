@@ -58,6 +58,9 @@ const MISTAKE_LABELS: Record<MistakeEntry['errorType'], { label: string; labelSi
   transcription_error: { label: 'Digit Swap', labelSi: 'ඉලක්කම් මාරුව', cls: 'text-orange-500 border-orange-500/40 bg-orange-500/10' },
   skipped_step: { label: 'Skipped Step', labelSi: 'පියවර මඟහැරීම', cls: 'text-sky-500 border-sky-500/40 bg-sky-500/10' },
   concept_gap: { label: 'Formula / Setup', labelSi: 'සූත්‍ර / සැකසුම් දෝෂය', cls: 'text-purple-500 border-purple-500/40 bg-purple-500/10' },
+  speed_timeout: { label: 'Speed / Timeout', labelSi: 'වේගය / කාලය මදි', cls: 'text-amber-500 border-amber-500/40 bg-amber-500/10' },
+  careless_slip: { label: 'Careless Slip', labelSi: 'අතපසුවීම', cls: 'text-rose-500 border-rose-500/40 bg-rose-500/10' },
+  marking_keyword: { label: 'Marking Keyword', labelSi: 'ලකුණු පද', cls: 'text-indigo-500 border-indigo-500/40 bg-indigo-500/10' },
 };
 
 const MODE_LABELS: Array<[PracticeProblemMode, string, string]> = [

@@ -7,6 +7,10 @@ import type {
   DayRecord,
   FocusMode,
   IntensityMode,
+  ModelWeekDay,
+  ModelWeekPlan,
+  ModelWeekSlot,
+  ModelWeekSubjectBudget,
   PlanConfig,
   RunwayPhaseId,
   ScheduleBlock,
@@ -25,6 +29,7 @@ import {
   getHardSleepCutoffMin,
   getMinSleepMinutes,
   getNextDayWakeMin,
+  getSubjectDisplayName,
   getWakeMinForTrack,
   rankTopicsByMarksPerHour,
   recordSleepNightEntry,
@@ -70,7 +75,7 @@ export function getEffectiveIntensity(day: DayRecord | undefined, db: WorklogDB)
 }
 
 export function getEffectiveFocus(day: DayRecord | undefined, db: WorklogDB): FocusMode {
-  return day?.focus || db.focus || 'balanced';
+  return day?.focus || db.focus || 'deep_focus';
 }
 
 export function getEffectiveBreakMin(
@@ -290,7 +295,10 @@ function scoreBlockPriority(
     if (b.cat === 'walk' || b.cat === 'english') s -= 40;
   }
 
-  if (focus === 'theory') {
+  if (focus === 'deep_focus') {
+    if (b.id.includes('_df_')) s += 45;
+    if (isTh || isPap || b.cat === 'special_study') s += 24;
+  } else if (focus === 'theory') {
     if (isTh) s += 45;
     if (b.cat === 'recall') s += 15;
     if (isPap) s -= 35;
@@ -330,6 +338,7 @@ export function packDaySchedule(
   const buf = getEffectiveBreakMin(day, db, plan);
   const autoAdapt = db.routineBlueprint ? db.routineBlueprint.autoAdaptEnabled !== false : false;
   const insights = autoAdapt ? computeAdaptiveInsights(db, plan) : null;
+  const deepFocusInsights = insights || (focus === 'deep_focus' ? computeAdaptiveInsights(db, plan) : null);
   const sleepStats = computeSleepConsistency(db, dayKey);
   const runway = computeRunwayPlanForDb(db, plan);
   const isModernWorkspace = Boolean(
@@ -478,8 +487,9 @@ export function packDaySchedule(
       });
     }
 
-    // 3. Weak-20% Unit Hunter daily allocation guarantee
+    // 3. Weak-20% Unit Hunter daily allocation guarantee (skipped in deep_focus so single-topic block isn't fragmented)
     if (
+      focus !== 'deep_focus' &&
       isModernWorkspace &&
       weak20Units.length > 0 &&
       !list.some((b) => b.status !== 'missed' && b.unit && weak20IdSet.has(b.unit))
@@ -528,7 +538,7 @@ export function packDaySchedule(
       const hasPendingTheory = list.some(
         (b) => b.status !== 'missed' && /_theory$/.test(b.cat) && !db.theoryUnits?.[b.unit || '']
       );
-      if (!hasPendingTheory) {
+      if (!hasPendingTheory && focus !== 'deep_focus') {
         const topTheory = rankedTopics.find((r) => !db.theoryUnits?.[r.unitId]);
         if (topTheory) {
           const thCat: CategoryId =
@@ -604,6 +614,103 @@ export function packDaySchedule(
     .map((b) => b.cat)
     .slice(-2);
 
+  // Deep Focus consolidation when a day has fragmented untouched template study slices
+  if (focus === 'deep_focus') {
+    const untouchedTemplateStudy = list.filter(
+      (b) =>
+        ['pending', 'unscheduled'].includes(b.status) &&
+        !isFixedAnchor(b) &&
+        !b.custom &&
+        !b.fixed &&
+        (b.elapsedSec || 0) === 0 &&
+        !b.id.includes('_df_') &&
+        /_theory$|_practice$|recall|special_study/.test(b.cat)
+    );
+    const hasActiveDf = list.some((b) => b.id.includes('_df_') && b.status !== 'missed');
+    if (!hasActiveDf && untouchedTemplateStudy.length >= 2) {
+      const dfDropIds = new Set(untouchedTemplateStudy.map((b) => b.id));
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (dfDropIds.has(list[i].id)) list.splice(i, 1);
+      }
+      const allRankedForDf =
+        rankedTopics.length > 0 ? rankedTopics : rankTopicsByMarksPerHour(db, plan, { todayKey: dayKey });
+      const activeCampaign = (db.examCampaigns || []).find(
+        (c) => dayKey >= c.startDate && dayKey <= c.targetDate
+      );
+      const campPool = activeCampaign
+        ? allRankedForDf.filter((r) => {
+            if (activeCampaign.subject !== 'all' && r.subject !== activeCampaign.subject) return false;
+            if (activeCampaign.subject === 'maths' && activeCampaign.part && activeCampaign.part !== 'all') {
+              const u = plan.units.find((x) => x.id === r.unitId);
+              if (u?.part && u.part !== activeCampaign.part) return false;
+            }
+            return true;
+          })
+        : [];
+      const dfPool = campPool.length > 0 ? campPool : allRankedForDf.filter((r) => r.isWeak20);
+      const topRank = (dfPool.length > 0 ? dfPool : allRankedForDf)[0] || null;
+      const topUnit = topRank ? plan.units.find((u) => u.id === topRank.unitId) || null : null;
+      const bestFreeSpan = gaps.reduce((mx, [g0, g1]) => Math.max(mx, g1 - g0), 0);
+      const adaptiveTarget =
+        (deepFocusInsights?.deepFocusTargetMin ?? 420) >= 420
+          ? 450
+          : Math.max(60, deepFocusInsights?.deepFocusTargetMin ?? 420);
+      const levelPeriodsSum = (topUnit?.levels || []).reduce(
+        (sum, lv) => sum + (Number(lv.periods) || 0),
+        0
+      );
+      const effectivePeriods = Math.max(topUnit?.periods || 25, levelPeriodsSum);
+      const topicNeed = topUnit
+        ? clamp(
+            Math.round((effectivePeriods * (topRank?.theoryDone ? 6 : 10)) / 15) * 15,
+            60,
+            450
+          )
+        : adaptiveTarget;
+      const dfDur = clamp(
+        Math.floor(Math.min(topicNeed, adaptiveTarget, Math.max(60, bestFreeSpan - 10)) / 5) * 5,
+        45,
+        450
+      );
+      const dfCat: CategoryId = topUnit
+        ? topRank?.theoryDone
+          ? topUnit.subject === 'maths'
+            ? 'maths_practice'
+            : topUnit.subject === 'physics'
+              ? 'physics_practice'
+              : 'chem_practice'
+          : topUnit.subject === 'maths'
+            ? 'maths_theory'
+            : topUnit.subject === 'physics'
+              ? 'physics_theory'
+              : 'chem_theory'
+        : untouchedTemplateStudy[0].cat;
+      const bestGapStart = gaps.slice().sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0]?.[0] ?? nowMin;
+      list.push({
+        id: `${dayKey}${track[0]}_df_${nowMs().toString(36)}`,
+        start: bestGapStart,
+        end: bestGapStart + dfDur,
+        orig: [bestGapStart, bestGapStart + dfDur],
+        ideal: dfDur,
+        baseIdeal: topicNeed,
+        cat: dfCat,
+        unit: topUnit ? topUnit.id : untouchedTemplateStudy[0].unit,
+        stage: null,
+        status: 'pending',
+        elapsedSec: 0,
+        title: topUnit
+          ? `Deep Focus Mastery: ${topUnit.title}`.slice(0, 120)
+          : untouchedTemplateStudy[0].title,
+        whyThisTopic: topRank
+          ? `${topRank.whyEn} · Full topic completion block`
+          : 'Deep Focus single-topic completion block',
+        whyThisTopicSi: topRank
+          ? `${topRank.whySi} · සම්පූර්ණ ඒකක අවධාන සැසිය`
+          : 'ගැඹුරු අවධානය — එක් ඒකකයක් සම්පූර්ණ කිරීම',
+      });
+    }
+  }
+
   // Gather movable candidate blocks
   const candidates = list
     .filter(
@@ -614,25 +721,37 @@ export function packDaySchedule(
       let ideal =
         b.ideal ||
         (b.orig ? Math.max(15, b.orig[1] - b.orig[0]) : Math.max(15, b.end - b.start));
+      const isDfBlock = b.id.includes('_df_');
       if (
         autoAdapt &&
         insights &&
-        insights.categoryMultipliers[b.cat] &&
         !b.custom &&
+        !b.fixed &&
         (b.elapsedSec || 0) === 0 &&
         b.loggedMin === undefined &&
         b.cat !== 'class_session' &&
         b.cat !== 'free_time'
       ) {
         if (!b.baseIdeal) b.baseIdeal = ideal;
-        ideal = clamp(Math.round((b.baseIdeal * insights.categoryMultipliers[b.cat]) / 5) * 5, 20, 120);
-        b.ideal = ideal;
+        if (isDfBlock && focus === 'deep_focus') {
+          const adaptiveCap =
+            (insights.deepFocusTargetMin ?? 420) >= 420
+              ? 450
+              : Math.max(60, insights.deepFocusTargetMin ?? 420);
+          ideal = clamp(Math.min(b.baseIdeal, adaptiveCap), 60, 480);
+          b.ideal = ideal;
+        } else if (!isDfBlock && insights.categoryMultipliers[b.cat]) {
+          ideal = clamp(Math.round((b.baseIdeal * insights.categoryMultipliers[b.cat]) / 5) * 5, 20, 120);
+          b.ideal = ideal;
+        }
       }
       const cf = plan.scheduler.cats[b.cat] || { rigid: b.cat === 'hobby' };
       const isRigid = b.fixed ?? cf.rigid ?? (cf.minFrac === undefined);
-      const minDur = isRigid
-        ? ideal
-        : clamp(Math.round((ideal * (cf.minFrac ?? 0.6)) / 5) * 5, 15, ideal);
+      const minDur = isDfBlock && !b.fixed
+        ? clamp(Math.round((ideal * 0.5) / 5) * 5, 45, ideal)
+        : isRigid
+          ? ideal
+          : clamp(Math.round((ideal * (cf.minFrac ?? 0.6)) / 5) * 5, 15, ideal);
       let prio = scoreBlockPriority(
         b,
         intensity,
@@ -1578,7 +1697,7 @@ export function replanFromToday(
         : {
             track,
             intensity: db.intensity || 'normal',
-            focus: db.focus || 'balanced',
+            focus: db.focus || 'deep_focus',
           };
       nextDay[track] = buildDayTemplate(dk, track, plan, db);
       db.days[dk] = nextDay;
@@ -1862,5 +1981,420 @@ export function reorderBlockToSlot(
     moved: true,
     title: dragged.title,
     newStart: dragged.start,
+  };
+}
+
+type CoreSubjectKey = 'maths' | 'physics' | 'chemistry';
+const MODEL_WEEK_CORE_SUBJECTS: CoreSubjectKey[] = ['maths', 'physics', 'chemistry'];
+
+function resolveModelWeekSubject(
+  b: Pick<ScheduleBlock, 'cat' | 'title' | 'customSubject' | 'unit'>,
+  plan: PlanConfig
+): CoreSubjectKey | 'general' {
+  const unitSubj = b.unit ? plan.units.find((u) => u.id === b.unit)?.subject : undefined;
+  if (unitSubj) return unitSubj;
+  const catSubj = plan.categories[b.cat]?.subj;
+  if (catSubj === 'maths' || catSubj === 'physics' || catSubj === 'chemistry') return catSubj;
+  const txt = `${b.customSubject || ''} ${b.title || ''}`.toLowerCase();
+  if (/\b(math|maths|pure|applied|calculus|algebra|trig)\b/.test(txt)) return 'maths';
+  if (/\b(phys|physics|mechanics|electro|waves|optics|field)\b/.test(txt)) return 'physics';
+  if (/\b(chem|chemistry|organic|inorganic|stoich|equilibrium|kinetics)\b/.test(txt)) return 'chemistry';
+  return 'general';
+}
+
+function detectClassStyleAndFollowUp(title: string): {
+  classStyle: 'theory' | 'revision' | 'discussion';
+  pairedFollowUpEn: string;
+  pairedFollowUpSi: string;
+} {
+  if (/discussion|paper\s*class/i.test(title)) {
+    return {
+      classStyle: 'discussion',
+      pairedFollowUpEn: 'Paper follow-up: analyze marking scheme & re-solve missed questions',
+      pairedFollowUpSi: 'විවරණ පසු-වැඩ: ලකුණු පටිපාටිය පරීක්ෂා කර වැරදුණු ප්‍රශ්න නැවත විසඳන්න',
+    };
+  }
+  if (/revision|rev\b/i.test(title)) {
+    return {
+      classStyle: 'revision',
+      pairedFollowUpEn: 'Revision homework: rapid recall & weak-unit practice drills',
+      pairedFollowUpSi: 'පුනරීක්ෂණ ගෙදර වැඩ: වේගවත් මතක පරීක්ෂාව සහ දුර්වල ඒකක පුහුණුව',
+    };
+  }
+  return {
+    classStyle: 'theory',
+    pairedFollowUpEn: 'Theory homework: consolidate class notes & core worked examples',
+    pairedFollowUpSi: 'සිද්ධාන්ත ගෙදර වැඩ: පන්ති සටහන් සහ මූලික ගැටලු සම්පූර්ණ කරන්න',
+  };
+}
+
+function getMondayOfWeek(anchorKey: string): string {
+  const dow = parseDateKey(anchorKey).getDay(); // 0=Sun..6=Sat
+  const offsetFromMonday = (dow + 6) % 7;
+  return addDays(anchorKey, -offsetFromMonday);
+}
+
+/**
+ * Computes a Mon-Sun Model Week plan:
+ * - Tallies weekly class_session hours per core subject (maths, physics, chemistry)
+ * - Subtracts class hours from each subject's weekly target -> ownWorkNeededHours
+ * - Ensures 1 full timed past paper per core subject on 3 separate days
+ * - Pairs each class style (Theory / Revision / Discussion) with matching follow-up work
+ * - Rotates evening study away from that day's class & paper subject(s)
+ */
+export function allocateModelWeek(
+  db: WorklogDB,
+  plan: PlanConfig,
+  weekStartKey?: string
+): ModelWeekPlan {
+  const weekStart = getMondayOfWeek(weekStartKey || getTodayKey());
+  const weekEnd = addDays(weekStart, 6);
+  const dayKeys = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+
+  const fixedSlotsByDay = new Map<string, ModelWeekSlot[]>();
+  const classBlocksMetaByDay = new Map<
+    string,
+    Array<{ subject: CoreSubjectKey; classStyle: 'theory' | 'revision' | 'discussion'; pairedFollowUpEn: string; pairedFollowUpSi: string }>
+  >();
+  const classHoursBySubj: Record<CoreSubjectKey, number> = { maths: 0, physics: 0, chemistry: 0 };
+  const existingPaperDays = new Map<CoreSubjectKey, string>();
+
+  for (const dk of dayKeys) {
+    const existingDay = db.days?.[dk];
+    const track: TrackType = existingDay?.track || inferTrackForDate(dk, db);
+    const rawBlocks =
+      existingDay?.[track] && existingDay[track]!.length > 0
+        ? existingDay[track]!
+        : buildDayTemplate(dk, track, plan, db);
+
+    const slots: ModelWeekSlot[] = [];
+    const clsMeta: Array<{
+      subject: CoreSubjectKey;
+      classStyle: 'theory' | 'revision' | 'discussion';
+      pairedFollowUpEn: string;
+      pairedFollowUpSi: string;
+    }> = [];
+
+    for (const b of rawBlocks) {
+      if (b.status === 'missed' || b.status === 'unscheduled') continue;
+      if (b.cat === 'adaptive_buffer') continue;
+      const startMin = clamp(b.start, 360, 1320);
+      const endMin = clamp(b.end, startMin + 15, 1380);
+      const subj = resolveModelWeekSubject(b, plan);
+
+      if (b.cat === 'class_session') {
+        const pair = detectClassStyleAndFollowUp(b.title);
+        if (subj !== 'general') {
+          classHoursBySubj[subj] += (endMin - startMin) / 60;
+          clsMeta.push({ subject: subj, ...pair });
+        }
+        slots.push({
+          id: `mw_${dk}_${b.id}`,
+          dayKey: dk,
+          startMin,
+          endMin,
+          title: b.title,
+          subject: subj,
+          kind: 'class',
+          cat: 'class_session',
+          classStyle: pair.classStyle,
+          pairedFollowUpEn: pair.pairedFollowUpEn,
+          pairedFollowUpSi: pair.pairedFollowUpSi,
+          blockId: b.id,
+        });
+      } else if (isImmutableClass(b) || b.pin || b.cat === 'vtaper' || b.status === 'completed' || b.custom) {
+        const isTimedPap =
+          isPaperBlock(b, plan) && endMin - startMin >= 90 && subj !== 'general';
+        if (isTimedPap && !existingPaperDays.has(subj) && !Array.from(existingPaperDays.values()).includes(dk)) {
+          existingPaperDays.set(subj, dk);
+        }
+        slots.push({
+          id: `mw_${dk}_${b.id}`,
+          dayKey: dk,
+          startMin,
+          endMin,
+          title: b.title,
+          subject: subj,
+          kind: 'own_work',
+          cat: b.cat,
+          ...(isTimedPap ? { isTimedPaper: true } : {}),
+          blockId: b.id,
+        });
+      }
+    }
+
+    fixedSlotsByDay.set(dk, slots);
+    classBlocksMetaByDay.set(dk, clsMeta);
+  }
+
+  // Compute weekly targets and remaining own work needed per subject
+  const weeklyTargetBySubj: Record<CoreSubjectKey, number> = {
+    maths: clamp(Number(db.routineBlueprint?.weeklySubjectHours?.maths ?? 18), 4, 45),
+    physics: clamp(Number(db.routineBlueprint?.weeklySubjectHours?.physics ?? 18), 4, 45),
+    chemistry: clamp(Number(db.routineBlueprint?.weeklySubjectHours?.chemistry ?? 18), 4, 45),
+  };
+  const ownWorkNeededBySubj: Record<CoreSubjectKey, number> = {
+    maths: Math.max(0, Number((weeklyTargetBySubj.maths - classHoursBySubj.maths).toFixed(1))),
+    physics: Math.max(0, Number((weeklyTargetBySubj.physics - classHoursBySubj.physics).toFixed(1))),
+    chemistry: Math.max(0, Number((weeklyTargetBySubj.chemistry - classHoursBySubj.chemistry).toFixed(1))),
+  };
+  const remainingOwnMin: Record<CoreSubjectKey, number> = {
+    maths: Math.round(ownWorkNeededBySubj.maths * 60),
+    physics: Math.round(ownWorkNeededBySubj.physics * 60),
+    chemistry: Math.round(ownWorkNeededBySubj.chemistry * 60),
+  };
+
+  // Pick 3 separate days for the 3 full timed papers (one per core subject)
+  const usedPaperDays = new Set<string>(existingPaperDays.values());
+  const paperDayBySubj = new Map<CoreSubjectKey, string>(existingPaperDays);
+
+  const dayFreeEstimate = (dk: string): number => {
+    const busy = (fixedSlotsByDay.get(dk) || []).reduce((acc, s) => acc + (s.endMin - s.startMin), 0);
+    return Math.max(0, 960 - busy);
+  };
+
+  for (const subj of MODEL_WEEK_CORE_SUBJECTS) {
+    if (paperDayBySubj.has(subj)) continue;
+    const candidates = dayKeys
+      .filter((dk) => !usedPaperDays.has(dk))
+      .sort((a, b) => {
+        const aClassCnt = new Set((classBlocksMetaByDay.get(a) || []).map((m) => m.subject)).size;
+        const bClassCnt = new Set((classBlocksMetaByDay.get(b) || []).map((m) => m.subject)).size;
+        const aHeavy = aClassCnt >= 2 ? 1 : 0;
+        const bHeavy = bClassCnt >= 2 ? 1 : 0;
+        if (aHeavy !== bHeavy) return aHeavy - bHeavy;
+        const aHasSameClass = (classBlocksMetaByDay.get(a) || []).some((m) => m.subject === subj) ? 1 : 0;
+        const bHasSameClass = (classBlocksMetaByDay.get(b) || []).some((m) => m.subject === subj) ? 1 : 0;
+        if (aHasSameClass !== bHasSameClass) return aHasSameClass - bHasSameClass;
+        return dayFreeEstimate(b) - dayFreeEstimate(a);
+      });
+    const chosenDay = candidates[0] || dayKeys[MODEL_WEEK_CORE_SUBJECTS.indexOf(subj) * 2];
+    paperDayBySubj.set(subj, chosenDay);
+    usedPaperDays.add(chosenDay);
+  }
+
+  const placeSlotInGaps = (
+    occupied: ModelWeekSlot[],
+    minStart: number,
+    maxEnd: number,
+    desiredDur: number,
+    minDur: number
+  ): { startMin: number; endMin: number } | null => {
+    const sorted = [...occupied].sort((a, b) => a.startMin - b.startMin);
+    let cursor = minStart;
+    for (const occ of sorted) {
+      if (occ.endMin + 10 <= cursor) continue;
+      if (occ.startMin > cursor) {
+        const avail = Math.min(maxEnd, occ.startMin - 5) - cursor;
+        if (avail >= minDur) {
+          const dur = Math.min(desiredDur, Math.floor(avail / 15) * 15 || avail);
+          return { startMin: cursor, endMin: cursor + Math.max(minDur, dur) };
+        }
+      }
+      cursor = Math.max(cursor, occ.endMin + (occ.cat === 'class_session' && occ.endMin - occ.startMin >= 180 ? 15 : 10));
+    }
+    if (maxEnd - cursor >= minDur) {
+      const avail = maxEnd - cursor;
+      const dur = Math.min(desiredDur, Math.floor(avail / 15) * 15 || avail);
+      return { startMin: cursor, endMin: cursor + Math.max(minDur, dur) };
+    }
+    return null;
+  };
+
+  const practiceCat = (s: CoreSubjectKey): CategoryId =>
+    s === 'maths' ? 'maths_practice' : s === 'physics' ? 'physics_practice' : 'chem_practice';
+  const theoryCat = (s: CoreSubjectKey): CategoryId =>
+    s === 'maths' ? 'maths_theory' : s === 'physics' ? 'physics_theory' : 'chem_theory';
+
+  const days: ModelWeekDay[] = [];
+  const plannedOwnHoursBySubj: Record<CoreSubjectKey, number> = { maths: 0, physics: 0, chemistry: 0 };
+  const fullPapersBySubj: Record<CoreSubjectKey, number> = { maths: 0, physics: 0, chemistry: 0 };
+
+  dayKeys.forEach((dk, dayIdx) => {
+    const dow = parseDateKey(dk).getDay();
+    const dayTrack: TrackType = db.days?.[dk]?.track || inferTrackForDate(dk, db);
+    const wakeMin = clamp(getWakeMinForTrack(dayTrack, db), 300, 540);
+    const cutoffMin = clamp(getHardSleepCutoffMin(dk, db.sleepCutoffMin, db, plan.scheduler.cutoff), 1200, 1440);
+    const slots: ModelWeekSlot[] = [...(fixedSlotsByDay.get(dk) || [])];
+    const clsMeta = classBlocksMetaByDay.get(dk) || [];
+    const classSubjects = Array.from(new Set(clsMeta.map((m) => m.subject)));
+    const paperSubjects: CoreSubjectKey[] = [];
+
+    // Check if an existing timed paper is already placed on dk
+    for (const s of slots) {
+      if (s.isTimedPaper && s.subject !== 'general') {
+        paperSubjects.push(s.subject);
+        fullPapersBySubj[s.subject] += 1;
+        plannedOwnHoursBySubj[s.subject] += (s.endMin - s.startMin) / 60;
+        remainingOwnMin[s.subject] = Math.max(0, remainingOwnMin[s.subject] - (s.endMin - s.startMin));
+      }
+    }
+
+    // 1. Place the scheduled Full Timed Past Paper assigned to dk (if any and not already placed)
+    for (const subj of MODEL_WEEK_CORE_SUBJECTS) {
+      if (paperDayBySubj.get(subj) === dk && !paperSubjects.includes(subj)) {
+        const span = placeSlotInGaps(slots, Math.max(wakeMin, 420), Math.min(cutoffMin, 1140), 180, 90)
+          || placeSlotInGaps(slots, wakeMin, cutoffMin, 120, 60);
+        if (span) {
+          const dur = span.endMin - span.startMin;
+          const subjLabel = getSubjectDisplayName(subj, db);
+          slots.push({
+            id: `mw_${dk}_paper_${subj}`,
+            dayKey: dk,
+            startMin: span.startMin,
+            endMin: span.endMin,
+            title: `${subjLabel} Full Timed Past Paper`,
+            subject: subj,
+            kind: 'own_work',
+            cat: practiceCat(subj),
+            isTimedPaper: true,
+          });
+          paperSubjects.push(subj);
+          fullPapersBySubj[subj] += 1;
+          plannedOwnHoursBySubj[subj] += dur / 60;
+          remainingOwnMin[subj] = Math.max(0, remainingOwnMin[subj] - dur);
+        }
+      }
+    }
+
+    // 2. Pair each class type to its matching Own Work follow-up block
+    for (const cls of clsMeta) {
+      const followDur = remainingOwnMin[cls.subject] >= 90 ? 90 : 60;
+      const span = placeSlotInGaps(slots, wakeMin, Math.min(cutoffMin, 1140), followDur, 45);
+      if (span) {
+        const dur = span.endMin - span.startMin;
+        const subjLabel = getSubjectDisplayName(cls.subject, db);
+        const followTitle =
+          cls.classStyle === 'discussion'
+            ? `${subjLabel} Paper Follow-up (After Discussion)`
+            : cls.classStyle === 'revision'
+              ? `${subjLabel} Revision Homework`
+              : `${subjLabel} Theory Homework`;
+        slots.push({
+          id: `mw_${dk}_follow_${cls.subject}_${slots.length}`,
+          dayKey: dk,
+          startMin: span.startMin,
+          endMin: span.endMin,
+          title: followTitle,
+          subject: cls.subject,
+          kind: 'own_work',
+          cat: cls.classStyle === 'discussion' ? practiceCat(cls.subject) : theoryCat(cls.subject),
+          classStyle: cls.classStyle,
+          pairedFollowUpEn: cls.pairedFollowUpEn,
+          pairedFollowUpSi: cls.pairedFollowUpSi,
+        });
+        plannedOwnHoursBySubj[cls.subject] += dur / 60;
+        remainingOwnMin[cls.subject] = Math.max(0, remainingOwnMin[cls.subject] - dur);
+      }
+    }
+
+    // 3. Allocate daytime Own Work blocks for subjects that still need weekly hours
+    const daytimeTargets = [...MODEL_WEEK_CORE_SUBJECTS].sort(
+      (a, b) => remainingOwnMin[b] - remainingOwnMin[a]
+    );
+    for (let pass = 0; pass < 3; pass++) {
+      const pick = daytimeTargets[pass % daytimeTargets.length];
+      if (remainingOwnMin[pick] < 45) continue;
+      const span = placeSlotInGaps(
+        slots,
+        wakeMin,
+        Math.min(cutoffMin, 1080),
+        Math.min(180, Math.max(60, remainingOwnMin[pick])),
+        45
+      );
+      if (!span) break;
+      const dur = span.endMin - span.startMin;
+      const subjLabel = getSubjectDisplayName(pick, db);
+      slots.push({
+        id: `mw_${dk}_own_${pick}_${slots.length}`,
+        dayKey: dk,
+        startMin: span.startMin,
+        endMin: span.endMin,
+        title: `${subjLabel} Deep Focus Mastery`,
+        subject: pick,
+        kind: 'own_work',
+        cat: theoryCat(pick),
+      });
+      plannedOwnHoursBySubj[pick] += dur / 60;
+      remainingOwnMin[pick] = Math.max(0, remainingOwnMin[pick] - dur);
+    }
+
+    // 4. Rotate evening study away from today's class & paper subject(s)
+    const avoidEvening = new Set<CoreSubjectKey>([...classSubjects, ...paperSubjects]);
+    const eveningCandidates = MODEL_WEEK_CORE_SUBJECTS.filter((s) => !avoidEvening.has(s));
+    const rotatedPool = eveningCandidates.length > 0
+      ? eveningCandidates
+      : MODEL_WEEK_CORE_SUBJECTS.filter((s) => !paperSubjects.includes(s));
+    const eveningSubject: CoreSubjectKey =
+      rotatedPool.length > 0
+        ? rotatedPool.sort((a, b) => remainingOwnMin[b] - remainingOwnMin[a])[dayIdx % rotatedPool.length] || rotatedPool[0]
+        : MODEL_WEEK_CORE_SUBJECTS[(dayIdx + 1) % MODEL_WEEK_CORE_SUBJECTS.length];
+
+    const eveningSpan = placeSlotInGaps(
+      slots,
+      Math.max(wakeMin, 1080),
+      cutoffMin,
+      Math.min(180, Math.max(60, remainingOwnMin[eveningSubject] || 90)),
+      45
+    );
+    if (eveningSpan) {
+      const dur = eveningSpan.endMin - eveningSpan.startMin;
+      const subjLabel = getSubjectDisplayName(eveningSubject, db);
+      slots.push({
+        id: `mw_${dk}_eve_${eveningSubject}`,
+        dayKey: dk,
+        startMin: eveningSpan.startMin,
+        endMin: eveningSpan.endMin,
+        title: `${subjLabel} Evening Rotation Focus`,
+        subject: eveningSubject,
+        kind: 'own_work',
+        cat: theoryCat(eveningSubject),
+      });
+      plannedOwnHoursBySubj[eveningSubject] += dur / 60;
+      remainingOwnMin[eveningSubject] = Math.max(0, remainingOwnMin[eveningSubject] - dur);
+    }
+
+    slots.sort((a, b) => a.startMin - b.startMin);
+    const dayClassHrs = Number(
+      (
+        slots
+          .filter((s) => s.kind === 'class')
+          .reduce((acc, s) => acc + (s.endMin - s.startMin), 0) / 60
+      ).toFixed(1)
+    );
+    const dayOwnHrs = Number(
+      (
+        slots
+          .filter((s) => s.kind === 'own_work')
+          .reduce((acc, s) => acc + (s.endMin - s.startMin), 0) / 60
+      ).toFixed(1)
+    );
+    days.push({
+      dayKey: dk,
+      dayOfWeek: dow,
+      totalHours: Number((dayClassHrs + dayOwnHrs).toFixed(1)),
+      classHours: dayClassHrs,
+      ownWorkHours: dayOwnHrs,
+      classSubjects,
+      paperSubjects,
+      eveningSubject,
+      slots,
+    });
+  });
+
+  const budgets: ModelWeekSubjectBudget[] = MODEL_WEEK_CORE_SUBJECTS.map((subj) => ({
+    subject: subj,
+    weeklyTargetHours: weeklyTargetBySubj[subj],
+    classHours: Number(classHoursBySubj[subj].toFixed(1)),
+    ownWorkNeededHours: ownWorkNeededBySubj[subj],
+    ownWorkPlannedHours: Number(plannedOwnHoursBySubj[subj].toFixed(1)),
+    fullPapersCount: fullPapersBySubj[subj],
+  }));
+
+  return {
+    weekStartKey: weekStart,
+    weekEndKey: weekEnd,
+    days,
+    budgets,
   };
 }

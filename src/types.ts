@@ -28,7 +28,7 @@ export type CategoryId =
   | 'free_time';
 
 export type IntensityMode = 'light' | 'normal' | 'hard';
-export type FocusMode = 'balanced' | 'theory' | 'paper' | 'workout';
+export type FocusMode = 'deep_focus' | 'balanced' | 'theory' | 'paper' | 'workout';
 export type TrackType = 'class' | 'home';
 export type BlockStatus =
   | 'pending'
@@ -93,6 +93,7 @@ export interface ScheduleBlock {
     total?: number;
     speedRatio?: number;
     mistakeLogged?: boolean;
+    rootCause?: MistakeRootCause;
   };
   retrievalCheck?: {
     required?: boolean;
@@ -149,6 +150,10 @@ export interface TopicRankEntry {
   unresolvedMistakeCount?: number;
   errorDensity?: number;
   isWeak20?: boolean;
+  paperWeightMarks?: number;
+  examRole?: 'compulsory_core' | 'essay_choice' | 'mixed';
+  isPractical?: boolean;
+  subjectFloorBoostApplied?: boolean;
   daysSinceStudied: number | null;
   isUntestedOrStale: boolean;
   theoryDone: boolean;
@@ -520,6 +525,7 @@ export interface RoutineBlueprint {
   runwayWeights?: RunwayWeights;
   minSleepHours?: number;
   highYieldOnly?: boolean;
+  weeklySubjectHours?: Partial<Record<'maths' | 'physics' | 'chemistry', number>>;
 }
 
 export type AdaptiveWindowKey = 'morning' | 'afternoon' | 'evening';
@@ -531,6 +537,10 @@ export interface AdaptiveInsights {
   categoryMultipliers: Record<string, number>;
   categoryMissRates: Record<string, number>;
   focusBoosts: Record<string, number>;
+  deepFocusTargetMin?: number;
+  deepFocusAdaptiveNoteEn?: string;
+  deepFocusAdaptiveNoteSi?: string;
+  lowBalanceSubjects?: Array<'maths' | 'physics' | 'chemistry'>;
   summaryLines: string[];
   runway?: RunwayPlan;
   topicRanks?: TopicRankEntry[];
@@ -772,12 +782,19 @@ export interface MockExamResult {
   byTopic: MockExamTopicScore[];
 }
 
+export type MistakeRootCause =
+  | 'concept_gap'
+  | 'speed_timeout'
+  | 'careless_slip'
+  | 'marking_keyword';
+
 export type MistakeErrorType =
   | 'unit_slip'
   | 'sign_error'
   | 'transcription_error'
   | 'skipped_step'
-  | 'concept_gap';
+  | 'concept_gap'
+  | MistakeRootCause;
 
 export interface MistakeEntry {
   id: string;
@@ -788,6 +805,7 @@ export interface MistakeEntry {
   userAns: string;
   expectedAns: string;
   errorType: MistakeErrorType;
+  rootCause?: MistakeRootCause;
   reason: string;
   fixRule?: string;
   resolved?: boolean;
@@ -1010,6 +1028,52 @@ export interface WorklogDB {
     xpOffset?: number;
   };
   temptationBundlingEnabled?: boolean;
+  selectedEssayUnitIds?: string[];
+  weightLogs?: Array<{ date: string; kg: number }>;
+}
+
+export interface ModelWeekSlot {
+  id: string;
+  dayKey: string;
+  startMin: number;
+  endMin: number;
+  title: string;
+  subject: 'maths' | 'physics' | 'chemistry' | 'general';
+  kind: 'class' | 'own_work';
+  cat: CategoryId;
+  classStyle?: 'theory' | 'revision' | 'discussion';
+  pairedFollowUpEn?: string;
+  pairedFollowUpSi?: string;
+  isTimedPaper?: boolean;
+  blockId?: string;
+}
+
+export interface ModelWeekSubjectBudget {
+  subject: 'maths' | 'physics' | 'chemistry';
+  weeklyTargetHours: number;
+  classHours: number;
+  ownWorkNeededHours: number;
+  ownWorkPlannedHours: number;
+  fullPapersCount: number;
+}
+
+export interface ModelWeekDay {
+  dayKey: string;
+  dayOfWeek: number;
+  totalHours: number;
+  classHours: number;
+  ownWorkHours: number;
+  classSubjects: Array<'maths' | 'physics' | 'chemistry'>;
+  paperSubjects: Array<'maths' | 'physics' | 'chemistry'>;
+  eveningSubject: 'maths' | 'physics' | 'chemistry';
+  slots: ModelWeekSlot[];
+}
+
+export interface ModelWeekPlan {
+  weekStartKey: string;
+  weekEndKey: string;
+  days: ModelWeekDay[];
+  budgets: ModelWeekSubjectBudget[];
 }
 
 export interface SyllabusLevel {
@@ -1027,6 +1091,9 @@ export interface UnifiedUnit {
   title: string;
   periods: number;
   allocMin: number;
+  paperWeightMarks?: number;
+  examRole?: 'compulsory_core' | 'essay_choice' | 'mixed';
+  isPractical?: boolean;
   nieIds: string[];
   levels: SyllabusLevel[];
 }

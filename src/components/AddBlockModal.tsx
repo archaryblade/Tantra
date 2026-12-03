@@ -147,7 +147,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
 
     const clampedDur = isClassBlock
       ? clamp(Math.round(durMin / 30) * 30, 60, 600)
-      : clamp(durMin, 15, 360);
+      : clamp(durMin, 15, 480);
     onAdd({
       title: finalTitle,
       cat,
@@ -209,7 +209,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                   if (nextCat === 'class_session') {
                     setDurMin((prev) => clamp(Math.round(prev / 30) * 30, 60, 600));
                   } else {
-                    setDurMin((prev) => clamp(prev, 15, 360));
+                    setDurMin((prev) => clamp(prev, 15, 480));
                   }
                 }}
                 ariaLabel={isSi ? 'ප්‍රවර්ගය' : 'Category'}
@@ -308,15 +308,33 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
                   })}
                 />
               ) : (
-                <input
-                  type="number"
-                  min={15}
-                  max={360}
-                  step={5}
-                  value={durMin}
-                  onChange={(e) => setDurMin(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
-                />
+                <div className="space-y-1.5">
+                  <input
+                    type="number"
+                    min={15}
+                    max={480}
+                    step={5}
+                    value={durMin}
+                    onChange={(e) => setDurMin(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300/70 bg-white/80 px-3 py-2 font-mono text-sm text-slate-900 focus:border-[var(--accent-primary)] focus:outline-none dark:border-white/15 dark:bg-slate-950/60 dark:text-slate-100"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {[60, 120, 240, 420].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setDurMin(m)}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          durMin === m
+                            ? 'accent-btn'
+                            : 'glass-subtle text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {m / 60}{t('common.hoursShort')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
 

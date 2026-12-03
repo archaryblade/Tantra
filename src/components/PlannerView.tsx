@@ -18,9 +18,11 @@ import {
   Flame,
   GraduationCap,
   GripVertical,
+  Info,
   ListChecks,
   Lock,
   MoonStar,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -41,7 +43,6 @@ import {
 import { motion } from 'motion/react';
 import {
   AnimatedCircularProgressBar,
-  BorderBeam,
   MagicCard,
   NumberTicker,
   ShimmerButton,
@@ -56,6 +57,7 @@ import type {
   FeasibilityOption,
   FocusMode,
   IntensityMode,
+  MistakeRootCause,
   PaperSectionLog,
   PlanConfig,
   RunwayWeights,
@@ -65,6 +67,7 @@ import type {
   WorklogDB,
 } from '../types.ts';
 import {
+  allocateModelWeek,
   computeDayWarnings,
   getDayCapacityInfo,
   getEffectiveBreakMin,
@@ -117,6 +120,7 @@ import {
   getBlockXpDelta,
   getBreakRemainingSec,
   getMinCompleteSec,
+  getUnitExamRoiMultiplier,
   isPaperBlock,
   type RecoveryQuestId,
 } from '../lib/xp.ts';
@@ -160,6 +164,7 @@ interface PlannerViewProps {
         unitId?: string;
         mistakeReason?: string;
         fixRule?: string;
+        rootCause?: MistakeRootCause;
       };
       fsrsCard?: {
         front: string;
@@ -190,6 +195,7 @@ interface PlannerViewProps {
   onOpenWizard: (flow?: WizardFlow, query?: string) => void;
   onReorderToSlot: (blockId: string, targetFullIndex: number) => void;
   onSetSleepCutoff: (min: number) => void;
+  onSetBlockDuration?: (blockId: string, durMin: number) => void;
   onExportIcs: () => void;
   onUpdateCoachGoals?: (args: {
     targetExamDate?: string;
@@ -492,6 +498,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onOpenWizard,
   onReorderToSlot,
   onSetSleepCutoff,
+  onSetBlockDuration,
   onExportIcs,
   onUpdateCoachGoals,
   onAddStrengthTarget,
@@ -534,7 +541,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [paperUnitId, setPaperUnitId] = useState('');
   const [paperMistakeReason, setPaperMistakeReason] = useState('');
   const [paperFixRule, setPaperFixRule] = useState('');
+  const [paperRootCause, setPaperRootCause] = useState<MistakeRootCause | ''>('');
   const [paperGateErr, setPaperGateErr] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [expandedWhyId, setExpandedWhyId] = useState<string | null>(null);
+  const [customDurInput, setCustomDurInput] = useState<string>('');
   const [theoryGateBlock, setTheoryGateBlock] = useState<ScheduleBlock | null>(null);
   const [theoryGateMode, setTheoryGateMode] = useState<'summary' | 'fsrs'>('summary');
   const [theorySummaryText, setTheorySummaryText] = useState('');
@@ -599,6 +611,24 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     };
   }, [showBreakPicker]);
 
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-block-menu="true"]')) return;
+      setOpenMenuId(null);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [openMenuId]);
+
   const today = getTodayKey();
   const isToday = selectedDate === today;
   const nowMin = getNowMinutes(today);
@@ -647,6 +677,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const eduLevel = db.academicProfile?.educationLevel || 'al';
   const isTraditionalPaperTrack = eduLevel === 'al' || eduLevel === 'ol';
   const adaptiveInsights = useMemo(() => computeAdaptiveInsights(db, plan, lang), [db, plan, lang]);
+  const modelWeek = useMemo(() => allocateModelWeek(db, plan, selectedDate), [db, plan, selectedDate]);
   const behavioralInsights = useMemo(() => computeBehavioralAnalytics(db, plan), [db, plan]);
   const runway = useMemo(() => computeRunwayPlanForDb(db, plan), [db, plan]);
   const feasibility = useMemo(() => evaluateCoachFeasibility(db, plan), [db, plan]);
@@ -1102,8 +1133,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             >
               {(
                 [
+                  ['deep_focus', isSi ? 'ගැඹුරු අවධානය' : 'Deep Focus'],
                   ['balanced', isSi ? 'සමතුලිත' : 'Balanced'],
-                  ['theory', isSi ? 'සිද්ධාන්ත / ගැඹුරු' : 'Theory / Deep'],
+                  ['theory', isSi ? 'සිද්ධාන්ත' : 'Theory'],
                   [
                     'paper',
                     isTraditionalPaperTrack
@@ -1248,6 +1280,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </button>
           </div>
         </div>
+
+        {focus === 'deep_focus' && adaptiveInsights.deepFocusAdaptiveNoteEn && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-900/[0.03] px-3.5 py-2 text-xs text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300">
+            <span>
+              {isSi ? adaptiveInsights.deepFocusAdaptiveNoteSi : adaptiveInsights.deepFocusAdaptiveNoteEn}
+            </span>
+            <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+              {adaptiveInsights.deepFocusTargetMin ?? 420}m
+            </span>
+          </div>
+        )}
 
         {/* Hardcore Daily Hours Slider (ONLY visible on Today when Hardcore Mode is active) */}
         {isToday && intensity === 'hard' && (() => {
@@ -1693,7 +1736,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     prefix={isSi ? 'අවම නින්ද' : 'Min Sleep'}
                     variant="inline"
                     size="sm"
-                    options={[6, 6.5, 7, 7.5, 8, 8.5, 9].map((h) => ({
+                    options={Array.from({ length: 15 }, (_, i) => 4 + i * 0.5).map((h) => ({
                       value: String(h),
                       label: `${h}${hrUnit}`,
                     }))}
@@ -1947,6 +1990,35 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </button>
           </div>
 
+          <div
+            role="group"
+            aria-label={isSi ? 'දසුන් මාදිලිය' : 'Schedule view'}
+            className="glass-subtle flex items-center gap-0.5 rounded-xl p-1 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('day')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                viewMode === 'day'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {isSi ? 'දිනය' : 'Day'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('week')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                viewMode === 'week'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {isSi ? 'සතිය' : 'Week'}
+            </button>
+          </div>
+
           <LiveClockBadge clockFormat={clockFmt} showSeconds={showClockSec} />
         </div>
 
@@ -2145,7 +2217,187 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </section>
       )}
 
-      {/* Main Split Workspace: Timeline + Sidebar */}
+      {/* Model Week (Mon-Sun) Grid or Main Split Workspace */}
+      {viewMode === 'week' ? (
+        <section className="glass-panel rounded-2xl border border-slate-200/70 p-5 dark:border-white/10 space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                {isSi ? 'ආදර්ශ සති සැලසුම (සඳුදා–ඉරිදා)' : 'Model Week Allocation'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {isSi
+                  ? 'තද වර්ණ = පන්ති සැසි · ලා වර්ණ = ස්වයං අධ්‍යයනය / ප්‍රශ්න පත්‍ර · දිනය විවෘත කිරීමට කොටුවක් ක්ලික් කරන්න.'
+                  : 'Dark = Class · Light = Own Work · 1 timed paper per core subject on separate days. Click any block to inspect that day.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+              <span>{modelWeek.weekStartKey} – {modelWeek.days[6]?.dayKey}</span>
+            </div>
+          </div>
+
+          {/* Weekly Subject Budget Strip */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {modelWeek.budgets.map((b) => {
+              const clsStyle =
+                b.subject === 'maths'
+                  ? 'border-indigo-500/30 bg-indigo-500/[0.06]'
+                  : b.subject === 'physics'
+                    ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
+                    : 'border-amber-500/30 bg-amber-500/[0.06]';
+              return (
+                <div
+                  key={b.subject}
+                  className={`rounded-xl border px-3.5 py-2.5 ${clsStyle}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {getSubjectLabelI18n(b.subject, lang)}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+                      {b.weeklyTargetHours}{hrUnit} {isSi ? 'ඉලක්කය' : 'target'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                    <span>{isSi ? `පන්ති ${b.classHours}${hrUnit}` : `Class ${b.classHours}h`}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {isSi ? `ස්වයං ${b.ownWorkNeededHours}${hrUnit}` : `Own Work ${b.ownWorkNeededHours}h`}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {b.fullPapersCount > 0
+                        ? isSi
+                          ? `ප්‍රශ්න පත්‍ර ${b.fullPapersCount} ✓`
+                          : `1 Paper (${modelWeek.days.find((d) => d.paperSubjects.includes(b.subject))?.dayKey.slice(5) || 'Scheduled'})`
+                        : isSi ? 'ප්‍රශ්න පත්‍ර 0' : '0 Papers'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 7-Day Proportional Time-Block Grid (6 AM - 10 PM) */}
+          <div className="overflow-x-auto">
+            <div className="min-w-[820px]">
+              {/* Day Headers */}
+              <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] gap-1.5 border-b border-slate-200/70 pb-2 dark:border-white/10">
+                <div />
+                {modelWeek.days.map((wd) => {
+                  const isSel = wd.dayKey === selectedDate;
+                  return (
+                    <button
+                      key={wd.dayKey}
+                      type="button"
+                      onClick={() => {
+                        onSelectDate(wd.dayKey);
+                        setViewMode('day');
+                      }}
+                      className={`rounded-lg px-2 py-1.5 text-left transition hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] ${
+                        isSel ? 'ring-1 ring-[var(--accent-primary)] bg-slate-900/[0.03] dark:bg-white/[0.04]' : ''
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {getDayNameI18n(wd.dayOfWeek, lang, true)}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {wd.totalHours}{hrUnit}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                        {wd.dayKey.slice(5)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Timeline Body */}
+              <div className="mt-2 grid grid-cols-[56px_repeat(7,minmax(0,1fr))] gap-1.5">
+                {/* Hour Ruler */}
+                <div className="relative h-[640px]">
+                  {[360, 480, 600, 720, 840, 960, 1080, 1200, 1320].map((m) => (
+                    <div
+                      key={m}
+                      style={{ top: `${((m - 360) / 960) * 100}%` }}
+                      className="absolute right-2 -translate-y-1/2 font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500"
+                    >
+                      {formatClockTime(m, clockFmt, lang)}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 7 Columns */}
+                {modelWeek.days.map((wd) => (
+                  <div
+                    key={wd.dayKey}
+                    className="relative h-[640px] rounded-xl border border-slate-200/60 bg-slate-900/[0.015] dark:border-white/10 dark:bg-white/[0.015]"
+                  >
+                    {[480, 600, 720, 840, 960, 1080, 1200].map((m) => (
+                      <div
+                        key={m}
+                        style={{ top: `${((m - 360) / 960) * 100}%` }}
+                        className="pointer-events-none absolute inset-x-0 border-t border-slate-200/50 dark:border-white/[0.05]"
+                      />
+                    ))}
+
+                    {wd.slots.map((slot) => {
+                      const visStart = clamp(slot.startMin, 360, 1310);
+                      const visEnd = clamp(slot.endMin, visStart + 25, 1320);
+                      const topPct = ((visStart - 360) / 960) * 100;
+                      const heightPct = Math.max(3.4, ((visEnd - visStart) / 960) * 100);
+                      const isCls = slot.kind === 'class';
+                      const colorCls =
+                        slot.subject === 'maths'
+                          ? isCls
+                            ? 'border-indigo-500/70 bg-indigo-700 text-white'
+                            : 'border-indigo-400/50 bg-indigo-500/15 text-indigo-950 dark:bg-indigo-500/20 dark:text-indigo-100'
+                          : slot.subject === 'physics'
+                            ? isCls
+                              ? 'border-emerald-500/70 bg-emerald-700 text-white'
+                              : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-950 dark:bg-emerald-500/20 dark:text-emerald-100'
+                            : slot.subject === 'chemistry'
+                              ? isCls
+                                ? 'border-amber-500/70 bg-amber-700 text-white'
+                                : 'border-amber-400/50 bg-amber-500/15 text-amber-950 dark:bg-amber-500/20 dark:text-amber-100'
+                              : slot.cat === 'vtaper'
+                                ? 'border-rose-400/50 bg-rose-500/15 text-rose-950 dark:bg-rose-500/20 dark:text-rose-100'
+                                : isCls
+                                  ? 'border-slate-600 bg-slate-800 text-white'
+                                  : 'border-slate-400/40 bg-slate-500/15 text-slate-900 dark:bg-white/10 dark:text-slate-100';
+
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectDate(slot.dayKey);
+                            setViewMode('day');
+                          }}
+                          style={{ top: `${topPct}%`, height: `${heightPct}%` }}
+                          title={`${formatClockTime(slot.startMin, clockFmt, lang)}–${formatClockTime(slot.endMin, clockFmt, lang)} · ${slot.title}`}
+                          className={`absolute inset-x-1 flex flex-col justify-start overflow-hidden rounded-lg border px-1.5 py-1 text-left transition hover:brightness-105 ${colorCls}`}
+                        >
+                          <div className="truncate text-[10px] font-semibold leading-tight">
+                            {slot.title}
+                          </div>
+                          {visEnd - visStart >= 50 && (
+                            <div className="mt-0.5 truncate font-mono text-[9px] tabular-nums opacity-80">
+                              {formatClockTime(slot.startMin, clockFmt, lang)}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Timeline List */}
         <div
@@ -2164,12 +2416,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             if (targetIdx >= 0) onReorderToSlot(id, targetIdx);
           }}
         >
-          {/* Up Next / Active / Resume Paused Spotlight Card (Magic UI BorderBeam focal anchor) */}
+          {/* Up Next / Active / Resume Paused Spotlight Card */}
           {recBlock && (
-            <div className="glass-panel relative flex flex-col gap-3 overflow-hidden rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-              {appearance.animations !== 'reduced' && (
-                <BorderBeam size={80} duration={5.5} borderWidth={1.5} />
-              )}
+            <div className="glass-panel relative flex flex-col gap-3 overflow-hidden rounded-2xl border border-slate-200/70 px-4 py-3.5 dark:border-white/10 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative z-10 min-w-0">
                 <div className="accent-text text-xs font-semibold">
                   {recBlock.status === 'running'
@@ -2351,10 +2600,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <SpotlightCard
                     spotlightColor={
                       isRunning
-                        ? 'rgba(59, 130, 246, 0.22)'
+                        ? 'rgba(59, 130, 246, 0.16)'
                         : isDone
-                          ? 'rgba(16, 185, 129, 0.12)'
-                          : 'rgba(148, 163, 184, 0.11)'
+                          ? 'rgba(16, 185, 129, 0.10)'
+                          : 'rgba(148, 163, 184, 0.08)'
                     }
                     draggable={canDrag}
                     onDragStart={(e) => {
@@ -2379,18 +2628,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         setPreviewIds(null);
                       }
                     }}
-                    className={`rounded-2xl p-4 transition-all duration-150 ${
+                    className={`group rounded-2xl border p-4 transition-all duration-150 ${
                       canDrag ? 'cursor-grab active:cursor-grabbing' : ''
                     } ${
                       isDragging
-                        ? 'scale-[1.01] opacity-75 ring-2 ring-[var(--accent-primary)] shadow-2xl'
+                        ? 'scale-[1.01] border-[var(--accent-primary)] opacity-75 ring-2 ring-[var(--accent-primary)] shadow-2xl'
                         : isRunning
-                          ? 'ring-2 ring-[var(--accent-primary)]'
+                          ? 'border-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]'
                           : isMissed
                             ? 'border-rose-500/45 bg-rose-500/10'
                             : isDone
                               ? 'border-emerald-500/35'
-                              : ''
+                              : 'border-slate-200/70 dark:border-white/10'
                     }`}
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -2436,44 +2685,73 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             )}
                           </div>
 
-                        <div
-                          className={`mt-1 text-sm font-semibold ${
-                            isDone
-                              ? 'text-slate-500 line-through dark:text-slate-400'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {translateBlockTitle(
-                            b.title,
-                            {
-                              cat: b.cat,
-                              unitId: b.unit,
-                              customSubject: b.customSubject,
-                              stage: b.stage,
-                            },
-                            lang,
-                            plan,
-                            db
-                          )}
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <div
+                            className={`text-sm font-semibold ${
+                              isDone
+                                ? 'text-slate-500 line-through dark:text-slate-400'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {translateBlockTitle(
+                              b.title,
+                              {
+                                cat: b.cat,
+                                unitId: b.unit,
+                                customSubject: b.customSubject,
+                                stage: b.stage,
+                              },
+                              lang,
+                              plan,
+                              db
+                            )}
+                          </div>
+                          {(() => {
+                            const roiMult = b.unit ? getUnitExamRoiMultiplier(b.unit, db, plan) : 1;
+                            if (!b.unit || roiMult < 1.25) return null;
+                            return (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                                {roiMult.toFixed(1)}× ROI
+                              </span>
+                            );
+                          })()}
+                          {(() => {
+                            const topicHint = b.unit ? topicWhyByUnit.get(b.unit) : undefined;
+                            const whyText = isSi
+                              ? b.whyThisTopicSi || topicHint?.whySi
+                              : b.whyThisTopic || topicHint?.whyEn;
+                            if (!whyText) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedWhyId(expandedWhyId === b.id ? null : b.id)}
+                                title={whyText}
+                                aria-label={isSi ? 'මෙම මාතෘකාව තෝරාගත් හේතුව' : 'Why this topic'}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-slate-400 hover:bg-slate-900/5 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/10 dark:hover:text-slate-200"
+                              >
+                                <Info className="h-3.5 w-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
 
-                        {(() => {
+                        {expandedWhyId === b.id && (() => {
                           const topicHint = b.unit ? topicWhyByUnit.get(b.unit) : undefined;
                           const whyText = isSi
                             ? b.whyThisTopicSi || topicHint?.whySi
                             : b.whyThisTopic || topicHint?.whyEn;
                           if (!whyText) return null;
                           return (
-                            <div className="mt-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            <div className="mt-1 rounded-lg border border-slate-200/70 bg-slate-900/[0.025] px-2.5 py-1.5 text-[11px] text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300">
                               <span className="accent-text font-semibold">
-                                {isSi ? 'අද මේ මාතෘකාව: ' : 'Why this topic today: '}
+                                {isSi ? 'අද මේ මාතෘකාව: ' : 'Why this topic: '}
                               </span>
                               {whyText}
                             </div>
                           );
                         })()}
 
-                        {b.ifCue && (
+                        {b.ifCue && (isRunning || isPaused) && (
                           <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
                             <Zap className="h-3 w-3 shrink-0" />
                             <span>
@@ -2484,7 +2762,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         )}
 
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                          {b.unit && topicWhyByUnit.get(b.unit)?.isWeak20 && (
+                          {b.unit && topicWhyByUnit.get(b.unit)?.isWeak20 && (expandedWhyId === b.id || isRunning || isPaused) && (
                             <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
                               <Target className="h-3 w-3" />
                               {isSi ? 'දුර්වල 20%' : 'Weak-20%'}
@@ -2739,7 +3017,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             </button>
                           </>
                         ) : (
-                          <>
+                          <div className="relative flex flex-wrap items-center gap-1.5">
                             {isRunning ? (
                               <button
                                 type="button"
@@ -2750,165 +3028,277 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 {isSi ? 'විරාමය' : 'Pause'}
                               </button>
                             ) : (
-                              <>
-                                {!isPaused && !isPenaltyFreeCat && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onBlockAction(b.id, 'ignite_2m')}
-                                    title={
-                                      isSi
-                                        ? 'මිනිත්තු 2 කින් ක්ෂණිකව අරඹන්න (ආරම්භක බාධාව ඉවත් කරන්න)'
-                                        : '2-Minute Ignition: start immediately to beat initiation friction'
-                                    }
-                                    className="glass-subtle inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap"
-                                  >
-                                    <Zap className="h-3.5 w-3.5" />
-                                    {isSi ? '2මි අරඹන්න' : '2m Ignite'}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => onBlockAction(b.id, 'start')}
-                                  className="accent-btn inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
-                                >
-                                  <Play className="h-3.5 w-3.5" />
-                                  {isPaused ? (isSi ? 'යළි අරඹන්න' : 'Resume') : isSi ? 'අරඹන්න' : 'Start'}
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() => onBlockAction(b.id, 'start')}
+                                className="accent-btn inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                {isPaused ? (isSi ? 'යළි අරඹන්න' : 'Resume') : isSi ? 'අරඹන්න' : 'Start'}
+                              </button>
                             )}
 
-                            <BlockDoneButton
-                              block={b}
-                              onDone={() => {
-                                if (getBlockLiveSec(b) < getMinCompleteSec(b)) {
-                                  onBlockAction(b.id, 'done');
-                                  return;
-                                }
-                                if (isPaperBlock(b, plan)) {
-                                  setPaperGateBlock(b);
-                                  setPaperGot('');
-                                  setPaperTotal('100');
-                                  setPaperUnitId(b.unit || '');
-                                  setPaperMistakeReason('');
-                                  setPaperFixRule('');
-                                  setPaperGateErr(null);
-                                  return;
-                                }
-                                if (/_theory$/.test(b.cat)) {
-                                  setTheoryGateBlock(b);
-                                  setTheoryGateMode('summary');
-                                  setTheorySummaryText('');
-                                  setFsrsFront('');
-                                  setFsrsBack('');
-                                  setTheoryGateErr(null);
-                                  return;
-                                }
-                                const ok = onBlockAction(b.id, 'done');
-                                if (b.cat === 'vtaper' && ok !== false) {
-                                  const w =
-                                    day?.fitnessLog?.weightKg ||
-                                    day?.bodyCheckIn?.weightKg ||
-                                    db.userProfile?.bodyWeightKg ||
-                                    68;
-                                  setFitDeficit(
-                                    day?.fitnessLog?.calorieDeficitHit ??
-                                      day?.bodyCheckIn?.calorieDeficitHit ??
-                                      true
-                                  );
-                                  setFitProtein(
-                                    String(
-                                      day?.fitnessLog?.proteinGrams ??
-                                        day?.bodyCheckIn?.proteinGrams ??
-                                        Math.round(1.6 * w)
-                                    )
-                                  );
-                                  setFitWeight(String(w));
-                                  setFitOverload(
-                                    day?.fitnessLog?.overloadBeatLast ??
-                                      day?.bodyCheckIn?.overloadBeatLast ??
-                                      true
-                                  );
-                                  setFitnessGateOpen(true);
-                                }
-                              }}
-                            />
+                            {(isRunning || isPaused) && (
+                              <BlockDoneButton
+                                block={b}
+                                onDone={() => {
+                                  if (getBlockLiveSec(b) < getMinCompleteSec(b)) {
+                                    onBlockAction(b.id, 'done');
+                                    return;
+                                  }
+                                  if (isPaperBlock(b, plan)) {
+                                    setPaperGateBlock(b);
+                                    setPaperGot('');
+                                    setPaperTotal('100');
+                                    setPaperUnitId(b.unit || '');
+                                    setPaperMistakeReason('');
+                                    setPaperFixRule('');
+                                    setPaperRootCause('');
+                                    setPaperGateErr(null);
+                                    return;
+                                  }
+                                  if (/_theory$/.test(b.cat)) {
+                                    setTheoryGateBlock(b);
+                                    setTheoryGateMode('summary');
+                                    setTheorySummaryText('');
+                                    setFsrsFront('');
+                                    setFsrsBack('');
+                                    setTheoryGateErr(null);
+                                    return;
+                                  }
+                                  const ok = onBlockAction(b.id, 'done');
+                                  if (b.cat === 'vtaper' && ok !== false) {
+                                    const w =
+                                      day?.fitnessLog?.weightKg ||
+                                      day?.bodyCheckIn?.weightKg ||
+                                      db.userProfile?.bodyWeightKg ||
+                                      68;
+                                    setFitDeficit(
+                                      day?.fitnessLog?.calorieDeficitHit ??
+                                        day?.bodyCheckIn?.calorieDeficitHit ??
+                                        true
+                                    );
+                                    setFitProtein(
+                                      String(
+                                        day?.fitnessLog?.proteinGrams ??
+                                          day?.bodyCheckIn?.proteinGrams ??
+                                          Math.round(1.6 * w)
+                                      )
+                                    );
+                                    setFitWeight(String(w));
+                                    setFitOverload(
+                                      day?.fitnessLog?.overloadBeatLast ??
+                                        day?.bodyCheckIn?.overloadBeatLast ??
+                                        true
+                                    );
+                                    setFitnessGateOpen(true);
+                                  }
+                                }}
+                              />
+                            )}
 
+                            {confirmMissId === b.id && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onBlockAction(b.id, 'miss');
+                                    setConfirmMissId(null);
+                                  }}
+                                  className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap"
+                                >
+                                  {isSi ? 'මඟහැරීම තහවුරු' : 'Confirm Miss'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmMissId(null)}
+                                  className="glass-subtle rounded-lg px-2 py-1.5 text-xs text-slate-600 dark:text-slate-300"
+                                >
+                                  {isSi ? 'අවලංගු' : 'Cancel'}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Compact hover-only quick icon actions */}
+                            {!isRunning && !isPaused && !isPenaltyFreeCat && (
+                              <button
+                                type="button"
+                                onClick={() => onBlockAction(b.id, 'ignite_2m')}
+                                title={isSi ? '2මි අරඹන්න' : '2m Ignite'}
+                                aria-label={isSi ? '2මි අරඹන්න' : '2m Ignite'}
+                                className="hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-amber-600 opacity-0 transition-opacity hover:bg-amber-500/10 group-hover:opacity-100 focus-visible:opacity-100 dark:text-amber-300"
+                              >
+                                <Zap className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             {!immutable && !isPenaltyFreeCat && (
                               <button
                                 type="button"
                                 onClick={() => onBlockAction(b.id, 'rollover_one')}
-                                title={
-                                  isNoPaywallCat
-                                    ? isSi ? 'හෙටට ගෙන යන්න' : 'Move to tomorrow'
-                                    : isSi
-                                      ? `හෙටට ගෙන යන්න (ගාස්තුව ලකුණු -${PENALTY_DEFER})`
-                                      : `Move to tomorrow (-${PENALTY_DEFER} XP fee)`
-                                }
-                                className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:brightness-110 dark:text-slate-200 whitespace-nowrap"
+                                title={isSi ? 'හෙටට ගෙන යන්න' : 'Defer to tomorrow'}
+                                aria-label={isSi ? 'හෙටට ගෙන යන්න' : 'Defer to tomorrow'}
+                                className="hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-slate-400 opacity-0 transition-opacity hover:bg-slate-200/50 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 dark:hover:bg-white/10 dark:hover:text-slate-200"
                               >
                                 <SkipForward className="h-3.5 w-3.5" />
-                                {isSi ? 'හෙටට' : 'Tomorrow'}
                               </button>
                             )}
-
-                            {b.cat !== 'adaptive_buffer' && (
-                              isNoPaywallCat ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onBlockAction(b.id, 'miss')}
-                                  className="glass-subtle rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:brightness-110 dark:text-slate-300 whitespace-nowrap"
-                                >
-                                  {isSi ? 'මඟහරින්න' : 'Skip'}
-                                </button>
-                              ) : confirmMissId === b.id ? (
-                                <div className="flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onBlockAction(b.id, 'miss');
-                                      setConfirmMissId(null);
-                                    }}
-                                    className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap"
-                                  >
-                                    {isSi ? 'මඟහැරීම තහවුරු (අගුළු වේ!)' : 'Confirm Miss (Locks!)'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmMissId(null)}
-                                    className="glass-subtle rounded-lg px-2 py-1.5 text-xs text-slate-600 dark:text-slate-300"
-                                  >
-                                    {isSi ? 'අවලංගු' : 'Cancel'}
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmMissId(b.id)}
-                                  className="rounded-lg border border-rose-500/40 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 whitespace-nowrap"
-                                >
-                                  {isSi ? 'මඟහැරුණා' : 'Miss'}
-                                </button>
-                              )
-                            )}
-
                             {!immutable && (
                               <button
                                 type="button"
                                 onClick={() => onBlockAction(b.id, 'delete')}
-                                title={
-                                  isPenaltyFreeCat
-                                    ? isSi ? 'සැසිය ඉවත් කරන්න' : 'Remove block'
-                                    : isSi
-                                      ? `සැසිය ඉවත් කරන්න (දඩය ලකුණු -${PENALTY_DELETE})`
-                                      : `Remove block (-${PENALTY_DELETE} XP penalty)`
-                                }
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/50 hover:text-rose-600 dark:hover:bg-white/10"
+                                title={isSi ? 'සැසිය මකන්න' : 'Delete block'}
                                 aria-label={isSi ? 'සැසිය මකන්න' : 'Delete block'}
+                                className="hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-slate-400 opacity-0 transition-opacity hover:bg-slate-200/50 hover:text-rose-600 group-hover:opacity-100 focus-visible:opacity-100 dark:hover:bg-white/10"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             )}
-                          </>
+
+                            {/* Overflow Menu Button */}
+                            <div data-block-menu="true" className="relative">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomDurInput(String(durMin));
+                                  setOpenMenuId(openMenuId === b.id ? null : b.id);
+                                }}
+                                aria-label={isSi ? 'තවත් ක්‍රියා' : 'More block actions'}
+                                aria-expanded={openMenuId === b.id}
+                                className="glass-subtle inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                              >
+                                <MoreHorizontal className="h-4 w-4" />
+                              </button>
+
+                              {openMenuId === b.id && (
+                                <div className="glass-panel absolute right-0 top-9 z-30 w-56 rounded-xl border border-slate-200/80 p-1.5 shadow-xl dark:border-white/15">
+                                  {!isRunning && !isPaused && !isPenaltyFreeCat && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onBlockAction(b.id, 'ignite_2m');
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                                    >
+                                      <Zap className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{isSi ? '2මි ක්ෂණිකව අරඹන්න' : '2m Ignite'}</span>
+                                    </button>
+                                  )}
+
+                                  {!immutable && !isDone && onSetBlockDuration && (
+                                    <div className="my-1 border-y border-slate-200/60 px-2 py-1.5 dark:border-white/10">
+                                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                        {isSi ? 'කාලසීමාව වෙනස් කරන්න' : 'Adjust Duration'}
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {[60, 120, 240, 420].map((m) => (
+                                          <button
+                                            key={m}
+                                            type="button"
+                                            onClick={() => {
+                                              onSetBlockDuration(b.id, m);
+                                              setOpenMenuId(null);
+                                            }}
+                                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                                              durMin === m
+                                                ? 'accent-btn'
+                                                : 'bg-slate-900/5 text-slate-700 hover:bg-slate-900/10 dark:bg-white/10 dark:text-slate-200'
+                                            }`}
+                                          >
+                                            {m / 60}h
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <form
+                                        className="mt-1.5 flex items-center gap-1"
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          const parsed = Math.round(Number(customDurInput));
+                                          if (Number.isFinite(parsed) && parsed >= 30 && parsed <= 480) {
+                                            onSetBlockDuration(b.id, parsed);
+                                            setOpenMenuId(null);
+                                          }
+                                        }}
+                                      >
+                                        <input
+                                          type="number"
+                                          min={30}
+                                          max={480}
+                                          step={15}
+                                          value={customDurInput}
+                                          onChange={(e) => setCustomDurInput(e.target.value)}
+                                          className="w-16 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-slate-900 dark:border-white/15 dark:bg-slate-900 dark:text-slate-100"
+                                        />
+                                        <span className="text-[10px] text-slate-500">m</span>
+                                        <button
+                                          type="submit"
+                                          className="ml-auto rounded bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white dark:bg-white dark:text-slate-900"
+                                        >
+                                          {isSi ? 'සකසන්න' : 'Set'}
+                                        </button>
+                                      </form>
+                                    </div>
+                                  )}
+
+                                  {!immutable && !isPenaltyFreeCat && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onBlockAction(b.id, 'rollover_one');
+                                      }}
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-900/5 dark:text-slate-200 dark:hover:bg-white/10"
+                                    >
+                                      <span className="inline-flex items-center gap-2">
+                                        <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                                        {isSi ? 'හෙටට ගෙන යන්න' : 'Defer to Tomorrow'}
+                                      </span>
+                                      {!isNoPaywallCat && (
+                                        <span className="font-mono text-[10px] text-slate-400">-{PENALTY_DEFER}</span>
+                                      )}
+                                    </button>
+                                  )}
+
+                                  {b.cat !== 'adaptive_buffer' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        if (isNoPaywallCat) {
+                                          onBlockAction(b.id, 'miss');
+                                        } else {
+                                          setConfirmMissId(b.id);
+                                        }
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                                    >
+                                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{isNoPaywallCat ? (isSi ? 'මඟහරින්න' : 'Skip') : (isSi ? 'මඟහැරුණා' : 'Mark Missed')}</span>
+                                    </button>
+                                  )}
+
+                                  {!immutable && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onBlockAction(b.id, 'delete');
+                                      }}
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                                    >
+                                      <span className="inline-flex items-center gap-2">
+                                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                                        {isSi ? 'සැසිය මකන්න' : 'Delete Block'}
+                                      </span>
+                                      {!isPenaltyFreeCat && (
+                                        <span className="font-mono text-[10px] opacity-75">-{PENALTY_DELETE}</span>
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -3435,6 +3825,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           })()}
         </aside>
       </div>
+      )}
 
       {/* Paper Completion Gate Modal */}
       {paperGateBlock &&
@@ -3524,6 +3915,32 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           ? '95% ට අඩු නිසා අවම වශයෙන් එක් වැරැද්දක් හා නිවැරදි කිරීමේ නීතියක් එක් කරන්න:'
                           : 'Score < 95% — log 1 mistake & fix rule for your Error-Fix queue:'}
                       </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['concept_gap', isSi ? 'සංකල්ප හිඩැස' : 'Concept Gap'],
+                            ['speed_timeout', isSi ? 'වේගය / කාලය මදි' : 'Speed / Timeout'],
+                            ['careless_slip', isSi ? 'අතපසුවීම' : 'Careless Slip'],
+                            ['marking_keyword', isSi ? 'ලකුණු පද' : 'Marking Keyword'],
+                          ] as Array<[MistakeRootCause, string]>
+                        ).map(([rc, label]) => {
+                          const active = paperRootCause === rc;
+                          return (
+                            <button
+                              key={rc}
+                              type="button"
+                              onClick={() => setPaperRootCause(active ? '' : rc)}
+                              className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                active
+                                  ? 'border-amber-600 bg-amber-600 text-white'
+                                  : 'border-amber-500/40 bg-white/70 text-amber-900 hover:bg-amber-500/15 dark:bg-slate-900/60 dark:text-amber-200'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
                       <input
                         type="text"
                         value={paperMistakeReason}
@@ -3600,6 +4017,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           ...(paperUnitId ? { unitId: paperUnitId } : {}),
                           ...(paperMistakeReason.trim() ? { mistakeReason: paperMistakeReason.trim() } : {}),
                           ...(paperFixRule.trim() ? { fixRule: paperFixRule.trim() } : {}),
+                          ...(paperRootCause ? { rootCause: paperRootCause } : {}),
                         },
                       });
                     }}

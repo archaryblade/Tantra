@@ -57,6 +57,7 @@ import {
   computeStats,
   computeWeeklySprintStats,
   getBlockXpDelta,
+  getUnitExamRoiMultiplier,
   isPaperBlock,
 } from '../src/lib/xp.ts';
 import {
@@ -66,18 +67,21 @@ import {
   scoreMockExam,
 } from '../src/lib/mockExamBank.ts';
 import {
+  computeAdaptiveInsights,
   computeBjorkInterleavingBonus,
   computeCircadianUltradianFactor,
   computeRunwayPlan,
   computeRunwayPlanForDb,
   computeSleepConsistency,
   computeSubjectMarkProjections,
+  computeWeightPlateauDiagnostic,
   computeZpdPriorityBoost,
   estimateCognitiveState,
   evaluateBodyCheckIn,
   evaluateCoachFeasibility,
   getConfiguredPaperYears,
   getHardSleepCutoffMin,
+  getMinSleepMinutes,
   getRunwayPhaseForDayOffset,
   isTemptationBundleTimerActive,
   rankTopicsByMarksPerHour,
@@ -112,6 +116,7 @@ import {
 } from '../src/lib/practiceEngine.ts';
 import {
   adjustScheduleForHardcoreHours,
+  allocateModelWeek,
   captureCoachReplanSnapshot,
   computeDayWarnings,
   getDayCapacityInfo,
@@ -2337,6 +2342,232 @@ async function main() {
       const dayHome = behindDb.days['2026-12-02'].home || [];
       assert.ok(!dayHome.some((b) => b.id === 'hb_drop' && b.status !== 'unscheduled'), 'hobby should be dropped when theoryBehindPace');
       assert.ok(dayHome.some((b) => b.title.includes('Rapid Theory Sweep')), 'Rapid Theory Sweep should be injected when behind theory runway');
+    } finally {
+      setNowProvider(null);
+    }
+  });
+
+  await test('31. Deep Focus mode, 4h sleep floor, Model Week allocator, Exam ROI XP & Weight Plateau diagnostics', () => {
+    const fixedMs = Date.UTC(2026, 11, 2, 4, 0, 0); // 2026-12-02 (Wednesday)
+    setNowProvider(() => fixedMs);
+    try {
+      const blankPlan = createBlankPlanConfig();
+      const blankDb = sanitizeWorklogDB(createEmptyWorklogDb(), blankPlan, {
+        preserveRunningTimers: false,
+      });
+      assert.equal(blankDb.focus, 'deep_focus');
+
+      const planRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'plan.json'), 'utf8'));
+      const sylRaw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'fixtures', 'syllabus.json'), 'utf8'));
+      const plan = buildEffectivePlan(planRaw, sylRaw);
+
+      // 1) 4h sleep floor allowed and respected
+      const sleep4Db = sanitizeWorklogDB(
+        { ...createEmptyWorklogDb(), minSleepHours: 4 },
+        plan,
+        { preserveRunningTimers: false }
+      );
+      assert.equal(sleep4Db.minSleepHours, 4);
+      assert.equal(getMinSleepMinutes(sleep4Db), 240);
+
+      // 2) Deep Focus single-topic contiguous block (bounded by pinned class, vtaper & sleep cutoff)
+      const dfDb = createEmptyWorklogDb();
+      dfDb.focus = 'deep_focus';
+      dfDb.academicProfile = {
+        setupCompleted: true,
+        educationLevel: 'al',
+        streamId: 'physical_science',
+        subjects: ['maths', 'physics', 'chemistry'],
+      };
+      dfDb.routineBlueprint = {
+        wakeUpClassMin: 360,
+        wakeUpHomeMin: 360,
+        goalTitle: 'A/L Deep Focus',
+        targetExamDate: '2027-08-01',
+        paperGoal: 40,
+        studyBlockMin: 60,
+        hasSchool: false,
+        schoolLabel: 'School',
+        schoolDays: [],
+        schoolStartMin: 450,
+        schoolEndMin: 810,
+        recurringClasses: [
+          {
+            id: 'rc_wed_phys',
+            title: 'Physics Revision',
+            subject: 'physics',
+            days: [3],
+            startMin: 540,
+            durationMin: 120,
+          },
+          {
+            id: 'rc_fri_chem',
+            title: 'Chemistry Discussion',
+            subject: 'chemistry',
+            days: [5],
+            startMin: 600,
+            durationMin: 120,
+          },
+        ],
+        freeTimes: [],
+        hobbies: [],
+        bodyTraining: {
+          enabled: true,
+          style: 'vtaper_calisthenics',
+          title: 'V-Taper Calisthenics',
+          days: [0, 1, 2, 3, 4, 5, 6],
+          durationMin: 45,
+          preferredStartMin: 1080,
+          exercises: [],
+        },
+        autoAdaptEnabled: true,
+        minSleepHours: 6,
+      };
+      dfDb.minSleepHours = 6;
+      const dfBlocks = buildDayTemplate('2026-12-03', 'home', plan, dfDb); // Thursday (no class)
+      const dfStudy = dfBlocks.filter(
+        (b) => b.cat !== 'vtaper' && b.cat !== 'adaptive_buffer' && b.cat !== 'class_session'
+      );
+      assert.equal(dfStudy.length, 1, 'Deep Focus on home day allocates single contiguous topic block');
+      assert.ok((dfStudy[0].end - dfStudy[0].start) >= 180, 'Deep Focus block expands to multi-hour span');
+      assert.ok(dfBlocks.some((b) => b.cat === 'vtaper' && b.pin === true), 'vtaper remains pinned in Deep Focus');
+
+      // Adaptive scale-down: missed deep focus blocks scale span down from 420 -> <=240 -> 120 -> 60
+      dfDb.days['2026-11-30'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'deep_focus',
+        hardcoreHours: 6,
+        home: [
+          {
+            id: 'df_m1',
+            start: 420,
+            end: 840,
+            orig: [420, 840],
+            ideal: 420,
+            cat: 'maths_practice',
+            unit: plan.units[0]?.id || null,
+            stage: null,
+            status: 'missed',
+            elapsedSec: 0,
+            title: 'Deep Focus Miss 1',
+          },
+          {
+            id: 'df_m2',
+            start: 420,
+            end: 660,
+            orig: [420, 660],
+            ideal: 240,
+            cat: 'maths_practice',
+            unit: plan.units[0]?.id || null,
+            stage: null,
+            status: 'missed',
+            elapsedSec: 0,
+            title: 'Deep Focus Miss 2',
+          },
+        ],
+        class: [],
+      };
+      const adaptDf = computeAdaptiveInsights(dfDb, plan, 'en');
+      assert.ok((adaptDf.deepFocusTargetMin ?? 420) < 420, 'Adaptive Deep Focus span should scale down after fallbacks');
+
+      // 3) Model Week allocator (Mon-Sun)
+      const week = allocateModelWeek(dfDb, plan, '2026-12-02');
+      assert.equal(week.days.length, 7);
+      assert.equal(week.budgets.length, 3);
+      assert.ok(week.budgets.every((b) => b.fullPapersCount >= 1), 'All 3 core subjects get a timed paper slot');
+      const paperDays = week.days.filter((d) => d.paperSubjects.length > 0).map((d) => d.dayKey);
+      assert.ok(paperDays.length >= 3, '3 timed papers scheduled on 3 separate days');
+      const physBudget = week.budgets.find((b) => b.subject === 'physics');
+      assert.ok(physBudget && physBudget.classHours === 2);
+      assert.equal(physBudget.ownWorkNeededHours, Math.max(0, physBudget.weeklyTargetHours - physBudget.classHours));
+
+      // 4) Exam-mark ROI XP scaling & Practical / Essay weights
+      const heavyUnit = plan.units.find((u) => (u.paperWeightMarks || 0) >= 18) || plan.units[0];
+      assert.ok(heavyUnit);
+      heavyUnit.paperWeightMarks = 23;
+      const mult = getUnitExamRoiMultiplier(heavyUnit.id, dfDb, plan);
+      assert.ok(mult > 1, `High-weight unit (${heavyUnit.id}) should give >1.0x ROI multiplier (got ${mult})`);
+      const xpWeighted = getBlockXpDelta({
+        id: 'x1',
+        start: 480,
+        end: 540,
+        orig: [480, 540],
+        ideal: 60,
+        cat: 'maths_practice',
+        unit: heavyUnit.id,
+        stage: null,
+        status: 'completed',
+        elapsedSec: 3600,
+        loggedMin: 60,
+        title: 'Heavy Unit Drill',
+      }, dfDb, plan);
+      const xpUnweighted = getBlockXpDelta({
+        id: 'x2',
+        start: 480,
+        end: 540,
+        orig: [480, 540],
+        ideal: 60,
+        cat: 'maths_practice',
+        unit: null,
+        stage: null,
+        status: 'completed',
+        elapsedSec: 3600,
+        loggedMin: 60,
+        title: 'Generic Drill',
+      });
+      assert.ok(xpWeighted > xpUnweighted, 'Exam-mark weighted XP should exceed unweighted XP');
+
+      // 5) 7-day <20% subject floor outside deep_focus & 14-day weight plateau diagnostic
+      const floorDb = structuredClone(dfDb);
+      floorDb.focus = 'balanced';
+      floorDb.days['2026-12-01'] = {
+        track: 'home',
+        intensity: 'normal',
+        focus: 'balanced',
+        hardcoreHours: 6,
+        home: [
+          {
+            id: 'h_m1',
+            start: 480,
+            end: 960,
+            orig: [480, 960],
+            ideal: 480,
+            cat: 'maths_practice',
+            unit: null,
+            stage: null,
+            status: 'completed',
+            elapsedSec: 28800,
+            loggedMin: 480,
+            title: 'Maths Heavy Block',
+          },
+        ],
+        class: [],
+      };
+      const balBlocks = buildDayTemplate('2026-12-03', 'home', plan, floorDb);
+      assert.ok(
+        balBlocks.some((b) => b.cat.startsWith('physics') || b.cat.startsWith('chem')),
+        'Balanced mode should inject neglected (<20%) physics/chemistry blocks'
+      );
+
+      // Weight plateau diagnostic (14+ days of calorie deficit with zero drop)
+      for (let d = 18; d <= 28; d++) {
+        const dk = `2026-11-${String(d).padStart(2, '0')}`;
+        floorDb.days[dk] = {
+          track: 'home',
+          intensity: 'normal',
+          focus: 'balanced',
+          bodyCheckIn: { calorieDeficitHit: true },
+        };
+      }
+      floorDb.weightLogs = [
+        { date: '2026-11-16', kg: 70.0 },
+        { date: '2026-11-23', kg: 70.1 },
+        { date: '2026-11-30', kg: 70.0 },
+      ];
+      const diag = computeWeightPlateauDiagnostic(floorDb, '2026-12-02');
+      assert.equal(diag.plateauFlagged, true);
+      assert.ok(Math.abs(diag.weightDelta14dKg ?? 99) < 0.25);
     } finally {
       setNowProvider(null);
     }
